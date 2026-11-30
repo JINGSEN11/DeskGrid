@@ -61,6 +61,7 @@ public sealed class AppConfig
     public int SchemaVersion { get; set; } = 2;
     public bool ShowDock { get; set; } = true;
     public bool HideNativeDesktopIcons { get; set; } = false;
+    public bool HasCompletedFirstRunPrompt { get; set; } = false;
     public AppearanceSettings Appearance { get; set; } = new();
     public BehaviorSettings Behavior { get; set; } = new();
     public DockConfig Dock { get; set; } = new();
@@ -123,6 +124,7 @@ public sealed class DockConfig
     public bool ClockUse24Hour { get; set; } = true;
     public bool ClockShowSeconds { get; set; } = false;
     public bool ClockShowDate { get; set; } = true;
+    public bool EnableWindowThumbnailPreview { get; set; } = true;
     public List<DockPinnedItem> PinnedItems { get; set; } = [];
 }
 

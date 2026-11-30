@@ -41,12 +41,32 @@ public sealed class ConfigService
         return Path.Combine(appData, "DeskGrid");
     }
 
-    public AppConfig LoadOrCreate(Func<AppConfig> defaultFactory)
+    public bool HasPersistedConfig()
+    {
+        if (File.Exists(ConfigFilePath))
+            return true;
+
+        for (var i = 1; i <= MaxBackups; i++)
+        {
+            if (File.Exists(GetBackupPath(i)))
+                return true;
+        }
+
+        return false;
+    }
+
+    public AppConfig LoadOrCreate(Func<AppConfig> defaultFactory) =>
+        LoadOrCreate(defaultFactory, out _);
+
+    public AppConfig LoadOrCreate(Func<AppConfig> defaultFactory, out bool createdNew)
     {
         lock (_syncLock)
         {
             if (TryLoadFromFile(ConfigFilePath, out var config))
+            {
+                createdNew = false;
                 return Sanitize(config);
+            }
 
             for (var i = 1; i <= MaxBackups; i++)
             {
@@ -55,12 +75,14 @@ public sealed class ConfigService
                 {
                     var sanitized = Sanitize(recovered);
                     SaveCore(sanitized);
+                    createdNew = false;
                     return sanitized;
                 }
             }
 
             var fresh = Sanitize(defaultFactory());
             SaveCore(fresh);
+            createdNew = true;
             return fresh;
         }
     }
@@ -155,6 +177,12 @@ public sealed class ConfigService
             else if (parsed.Dock is not null)
             {
                 parsed.Dock.Enabled = parsed.ShowDock;
+            }
+
+            // Legacy configs upgrading from earlier versions without this flag already have an established layout.
+            if (!HasRootProperty(json, "hasCompletedFirstRunPrompt"))
+            {
+                parsed.HasCompletedFirstRunPrompt = true;
             }
 
             config = parsed;

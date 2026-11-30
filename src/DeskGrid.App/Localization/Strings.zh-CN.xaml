@@ -23,6 +23,23 @@
     <sys:String x:Key="StrSettingsDockMultiMonitorAllMonitors">所有显示器</sys:String>
     <sys:String x:Key="StrSettingsDockMultiMonitorFollowMouse">跟随鼠标所在屏幕</sys:String>
     <sys:String x:Key="StrSettingsDockScaleLabel">Dock 栏尺寸大小</sys:String>
+    <sys:String x:Key="StrSettingsDockWindowThumbnailPreview">多窗口实时画面预览（关闭时自动回退为紧凑文字列表模式）</sys:String>
     <sys:String x:Key="StrSettingsDockRevealOnBottomEdge">全屏隐藏或贴桌面时，鼠标滑到停靠屏幕边缘临时置顶呼出 Dock 栏</sys:String>
+
+    <!-- 多窗口预览弹窗（简体中文） -->
+    <sys:String x:Key="StrPopupWindowMinimized">已最小化</sys:String>
+    <sys:String x:Key="StrPopupPreviewUnavailable">无法预览</sys:String>
+    <sys:String x:Key="StrPopupCloseWindowTooltip">关闭此窗口</sys:String>
+
+    <!-- 首次启动欢迎引导弹窗（简体中文） -->
+    <sys:String x:Key="StrFirstRunWindowTitle">欢迎使用 DeskGrid</sys:String>
+    <sys:String x:Key="StrFirstRunTitle">欢迎使用 DeskGrid</sys:String>
+    <sys:String x:Key="StrFirstRunSubtitle">轻量级液态毛玻璃桌面整理与悬浮 Dock 助手</sys:String>
+    <sys:String x:Key="StrFirstRunScanSummaryFormat">欢迎使用 DeskGrid！检测到桌面共有 {0} 个快捷方式与文件，是否立即按类型无损归类进毛玻璃盒子？（不改动磁盘原文件路径）</sys:String>
+    <sys:String x:Key="StrFirstRunScanEmpty">检测到当前桌面非常整洁，暂无待归类的快捷方式或文件。你可以直接使用标准默认布局开始体验。</sys:String>
+    <sys:String x:Key="StrFirstRunSafeHint">安全无损：一键整理仅创建虚拟快捷索引并隐藏原生桌面图标，不会移动或删除任何真实文件；随时可在 Dock 或设置中一键恢复。</sys:String>
+    <sys:String x:Key="StrFirstRunOrganizeButton">立即一键智能整理</sys:String>
+    <sys:String x:Key="StrFirstRunUseDefaultButton">暂不整理，使用默认布局</sys:String>
+    <sys:String x:Key="StrFirstRunCloseTooltip">关闭并使用默认布局</sys:String>
 
 </ResourceDictionary>

@@ -409,6 +409,12 @@ public partial class DockWindow : Window
         }
 
         ApplyEffectiveLayerMode();
+        if (_activePopup is not null)
+        {
+            try { _activePopup.Dismiss(); } catch { }
+            _activePopup = null;
+            UpdateGlobalMouseDismissSubscription();
+        }
         RepositionDock();
     }
 
@@ -1029,8 +1035,9 @@ public partial class DockWindow : Window
         RunningPanel.StopAndCleanup();
         PowerMenuPopup.IsOpen = false;
         CloseActiveContextMenu();
-        try { _activePopup?.Close(); } catch { }
+        try { _activePopup?.Dismiss(); } catch { }
         _activePopup = null;
+        UpdateGlobalMouseDismissSubscription();
         if (IsVisible)
             Hide();
     }
@@ -1407,22 +1414,15 @@ public partial class DockWindow : Window
         PowerMenuPopup.IsOpen = false;
         PinnedPanel.SmoothResetScales();
         RunningPanel.SmoothResetScales();
-        try { _activePopup?.Close(); } catch { }
+        try { _activePopup?.Dismiss(); } catch { }
+        _activePopup = null;
 
-        var popup = new WindowListPopup(
-            slot.DisplayName,
-            slot.RunningWindows,
-            hwnd => _windowTracker.ActivateWindow(hwnd),
-            hwnd => _windowTracker.CloseWindow(hwnd));
-
-        _activePopup = popup;
-        popup.Closed += (_, _) =>
+        var monitor = _targetMonitor;
+        if (monitor.Handle != 0 && DisplayMonitorService.TryGetMonitorInfoByHandle(monitor.Handle, out var liveMonitor))
         {
-            if (ReferenceEquals(_activePopup, popup))
-                _activePopup = null;
-            UpdateGlobalMouseDismissSubscription();
-        };
-        UpdateGlobalMouseDismissSubscription();
+            monitor = liveMonitor;
+            _targetMonitor = liveMonitor;
+        }
 
         PhysicalRect anchorRect;
         if (!TryGetElementPhysicalBounds(anchor, out anchorRect))
@@ -1437,27 +1437,66 @@ public partial class DockWindow : Window
         }
 
         var dpi = VisualTreeHelper.GetDpi(this);
+        var dpiX = Math.Max(0.5, dpi.DpiScaleX);
         var edge = _appConfig.Dock.DockEdge;
+        var work = monitor.WorkingAreaPx.Width > 0 && monitor.WorkingAreaPx.Height > 0
+            ? monitor.WorkingAreaPx
+            : monitor.BoundsPx;
 
-        popup.Loaded += (_, _) =>
+        var availableHorizontalPx = edge switch
         {
-            var popupPhysW = (int)Math.Round(popup.ActualWidth * dpi.DpiScaleX);
-            var popupPhysH = (int)Math.Round(popup.ActualHeight * dpi.DpiScaleY);
+            DockEdge.Left => Math.Max(240, work.Right - anchorRect.Right - (int)Math.Round(26 * dpiX)),
+            DockEdge.Right => Math.Max(240, anchorRect.Left - work.Left - (int)Math.Round(26 * dpiX)),
+            _ => Math.Max(240, work.Width - (int)Math.Round(24 * dpiX))
+        };
+        var maxContentDipWidth = Math.Max(216.0, availableHorizontalPx / dpiX - 48.0);
+
+        void RepositionPopup(WindowListPopup targetPopup)
+        {
+            var popupDpi = VisualTreeHelper.GetDpi(targetPopup);
+            var scaleX = popupDpi.DpiScaleX > 0.1 ? popupDpi.DpiScaleX : dpiX;
+            var scaleY = popupDpi.DpiScaleY > 0.1 ? popupDpi.DpiScaleY : Math.Max(0.5, dpi.DpiScaleY);
+
+            var popupPhysW = (int)Math.Round(targetPopup.ActualWidth * scaleX);
+            var popupPhysH = (int)Math.Round(targetPopup.ActualHeight * scaleY);
+            if (popupPhysW <= 0 || popupPhysH <= 0)
+                return;
+
             var (physLeft, physTop) = DockPositionCalculator.ClampPopupForDockEdge(
-                _targetMonitor,
+                monitor,
                 anchorRect,
                 edge,
                 popupPhysW,
                 popupPhysH,
-                marginPx: (int)Math.Round(8 * dpi.DpiScaleX),
-                gapPx: (int)Math.Round(10 * Math.Max(dpi.DpiScaleX, dpi.DpiScaleY)));
+                marginPx: (int)Math.Round(8 * scaleX),
+                gapPx: (int)Math.Round(10 * Math.Max(scaleX, scaleY)));
 
-            if (!DisplayMonitorService.MoveWindowPhysical(popup, physLeft, physTop))
+            if (!DisplayMonitorService.MoveWindowPhysical(targetPopup, physLeft, physTop))
             {
-                popup.Left = physLeft / dpi.DpiScaleX;
-                popup.Top = physTop / dpi.DpiScaleY;
+                targetPopup.Left = physLeft / scaleX;
+                targetPopup.Top = physTop / scaleY;
             }
+        }
+
+        var popup = new WindowListPopup(
+            slot.DisplayName,
+            slot.RunningWindows,
+            hwnd => _windowTracker.ActivateWindow(hwnd),
+            hwnd => _windowTracker.CloseWindow(hwnd),
+            enableThumbnailPreview: _appConfig.Dock.EnableWindowThumbnailPreview,
+            shellIconService: _shellService,
+            maxContentDipWidth: maxContentDipWidth,
+            onRepositionRequested: RepositionPopup);
+
+        _activePopup = popup;
+        popup.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_activePopup, popup))
+                _activePopup = null;
+            UpdateGlobalMouseDismissSubscription();
         };
+        UpdateGlobalMouseDismissSubscription();
+
         popup.Show();
     }
 
@@ -2000,8 +2039,9 @@ public partial class DockWindow : Window
         CloseActiveContextMenu();
         PinnedPanel.SmoothResetScales();
         RunningPanel.SmoothResetScales();
-        try { _activePopup?.Close(); } catch { }
+        try { _activePopup?.Dismiss(); } catch { }
         _activePopup = null;
+        UpdateGlobalMouseDismissSubscription();
 
         var menu = ThemePalette.CreateThemedContextMenu();
         ApplyContextMenuPlacementForEdge(menu, SettingsButton);

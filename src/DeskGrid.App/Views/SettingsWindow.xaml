@@ -461,6 +461,12 @@
                                 <TextBlock x:Name="MagScaleValueText" Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right"/>
                             </Grid>
 
+                            <CheckBox x:Name="WindowThumbnailPreviewCheck"
+                                      Content="{DynamicResource StrSettingsDockWindowThumbnailPreview}"
+                                      Margin="0,0,0,10"
+                                      Checked="OnSettingChanged"
+                                      Unchecked="OnSettingChanged"/>
+
                             <Separator Margin="0,4,0,14"/>
                             <TextBlock Text="防打扰与任务栏协同" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,8"/>
 

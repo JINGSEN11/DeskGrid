@@ -717,4 +717,102 @@ public sealed class DockEnhancementTests
         AssertEx.False(cancelledResult);
         AssertEx.True(neverReadySvc.IconsVisible);
     }
+
+    [TestFact]
+    public void DwmThumbnailLayoutCalculator_PreservesAspectRatioCentersAndClipsToScrollViewport()
+    {
+        var container = new PhysicalRect(100, 50, 270, 150); // 170 x 100
+
+        // 16:9 landscape source -> fits width 170, height 96, vertically centered (+2)
+        var landscape = DwmThumbnailLayoutCalculator.CalculateFittedRect(1920, 1080, container);
+        AssertEx.True(landscape.IsVisible);
+        AssertEx.False(landscape.HasSourceCrop);
+        AssertEx.Equal(170, landscape.DestinationRect.Width);
+        AssertEx.Equal(96, landscape.DestinationRect.Height);
+        AssertEx.Equal(100, landscape.DestinationRect.Left);
+        AssertEx.Equal(52, landscape.DestinationRect.Top);
+
+        // Portrait source (600x1000) -> fits height 100, width 60, horizontally centered (+55)
+        var portrait = DwmThumbnailLayoutCalculator.CalculateFittedRect(600, 1000, container);
+        AssertEx.True(portrait.IsVisible);
+        AssertEx.False(portrait.HasSourceCrop);
+        AssertEx.Equal(60, portrait.DestinationRect.Width);
+        AssertEx.Equal(100, portrait.DestinationRect.Height);
+        AssertEx.Equal(155, portrait.DestinationRect.Left);
+        AssertEx.Equal(50, portrait.DestinationRect.Top);
+
+        // Ultra-wide source (3440x1440) -> fits width 170, height 71, vertically centered (+14)
+        var ultrawide = DwmThumbnailLayoutCalculator.CalculateFittedRect(3440, 1440, container);
+        AssertEx.True(ultrawide.IsVisible);
+        AssertEx.Equal(170, ultrawide.DestinationRect.Width);
+        AssertEx.Equal(71, ultrawide.DestinationRect.Height);
+        AssertEx.Equal(64, ultrawide.DestinationRect.Top);
+
+        // Invalid dimensions return Hidden
+        AssertEx.False(DwmThumbnailLayoutCalculator.CalculateFittedRect(0, 1080, container).IsVisible);
+        AssertEx.False(DwmThumbnailLayoutCalculator.CalculateFittedRect(1920, 0, container).IsVisible);
+        AssertEx.False(DwmThumbnailLayoutCalculator.CalculateFittedRect(1920, 1080, new PhysicalRect(10, 10, 10, 100)).IsVisible);
+
+        // Fully inside viewport -> no source crop
+        var wideViewport = new PhysicalRect(0, 0, 800, 300);
+        var unclipped = DwmThumbnailLayoutCalculator.CalculateFittedRect(1600, 1000, container, wideViewport);
+        AssertEx.True(unclipped.IsVisible);
+        AssertEx.False(unclipped.HasSourceCrop);
+        AssertEx.Equal(160, unclipped.DestinationRect.Width);
+        AssertEx.Equal(100, unclipped.DestinationRect.Height);
+
+        // Completely outside scroll viewport -> Hidden
+        var offRightViewport = new PhysicalRect(300, 0, 800, 300);
+        AssertEx.False(DwmThumbnailLayoutCalculator.CalculateFittedRect(1600, 1000, container, offRightViewport).IsVisible);
+
+        // Partially clipped on the left (fitted rect is 105..265, viewport starts at 185 -> right half visible)
+        var leftClippedViewport = new PhysicalRect(185, 0, 800, 300);
+        var leftClipped = DwmThumbnailLayoutCalculator.CalculateFittedRect(1600, 1000, container, leftClippedViewport);
+        AssertEx.True(leftClipped.IsVisible);
+        AssertEx.True(leftClipped.HasSourceCrop);
+        AssertEx.Equal(185, leftClipped.DestinationRect.Left);
+        AssertEx.Equal(265, leftClipped.DestinationRect.Right);
+        AssertEx.Equal(800, leftClipped.SourceRect.Left);
+        AssertEx.Equal(1600, leftClipped.SourceRect.Right);
+
+        // Partially clipped on the right (fitted rect is 105..265, viewport ends at 185 -> left half visible)
+        var rightClippedViewport = new PhysicalRect(0, 0, 185, 300);
+        var rightClipped = DwmThumbnailLayoutCalculator.CalculateFittedRect(1600, 1000, container, rightClippedViewport);
+        AssertEx.True(rightClipped.IsVisible);
+        AssertEx.True(rightClipped.HasSourceCrop);
+        AssertEx.Equal(105, rightClipped.DestinationRect.Left);
+        AssertEx.Equal(185, rightClipped.DestinationRect.Right);
+        AssertEx.Equal(0, rightClipped.SourceRect.Left);
+        AssertEx.Equal(800, rightClipped.SourceRect.Right);
+    }
+
+    [TestFact]
+    public void WindowThumbnailPreviewConfig_DefaultsToTruePersistsAndFallsBackOnLegacyJson()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "DeskGridTests_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var svc = new ConfigService(tempDir);
+            var cfg = svc.LoadOrCreate(FirstRunInitializer.CreateDefaultConfig);
+            AssertEx.True(cfg.Dock.EnableWindowThumbnailPreview, "EnableWindowThumbnailPreview must default to true.");
+
+            cfg.Dock.EnableWindowThumbnailPreview = false;
+            svc.Save(cfg);
+
+            var reloaded = svc.LoadOrCreate(() => new AppConfig());
+            AssertEx.False(reloaded.Dock.EnableWindowThumbnailPreview, "Persisted false value must reload cleanly.");
+
+            // Legacy JSON without enableWindowThumbnailPreview falls back to true
+            File.WriteAllText(
+                svc.ConfigFilePath,
+                """{ "schemaVersion": 2, "showDock": true, "dock": { "enableMagnification": true } }""");
+            var legacy = svc.LoadOrCreate(() => new AppConfig());
+            AssertEx.True(legacy.Dock.EnableWindowThumbnailPreview, "Legacy JSON missing field must default to true.");
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
 }

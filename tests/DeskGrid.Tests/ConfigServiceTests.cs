@@ -194,4 +194,123 @@ public sealed class ConfigServiceTests
                 Directory.Delete(tempDir, recursive: true);
         }
     }
+
+    [TestFact]
+    public void DesktopOrganizerService_ScansBothDesktopsCategorizesNonEmptyBoxesAndFitsGridLayout()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "DeskGridOrganizeTests_" + Guid.NewGuid().ToString("N"));
+        var personalDesktop = Path.Combine(tempRoot, "UserDesktop");
+        var publicDesktop = Path.Combine(tempRoot, "PublicDesktop");
+        try
+        {
+            Directory.CreateDirectory(personalDesktop);
+            Directory.CreateDirectory(publicDesktop);
+
+            // Personal desktop items
+            File.WriteAllText(Path.Combine(personalDesktop, "Chrome.lnk"), "shortcut");
+            File.WriteAllText(Path.Combine(personalDesktop, "DeskGrid.lnk"), "self-shortcut");
+            File.WriteAllText(Path.Combine(personalDesktop, "desktop.ini"), "[.ShellClassInfo]");
+            File.WriteAllText(Path.Combine(personalDesktop, "Report.pdf"), "pdf");
+            File.WriteAllText(Path.Combine(personalDesktop, "Notes.md"), "markdown");
+            File.WriteAllText(Path.Combine(personalDesktop, "Wallpaper.png"), "img");
+            Directory.CreateDirectory(Path.Combine(personalDesktop, "Projects"));
+
+            // Public desktop items (including duplicate shortcut name Chrome.lnk that should be deduplicated)
+            File.WriteAllText(Path.Combine(publicDesktop, "Chrome.lnk"), "dup-shortcut");
+            File.WriteAllText(Path.Combine(publicDesktop, "VSCode.lnk"), "vscode");
+            File.WriteAllText(Path.Combine(publicDesktop, "Archive.zip"), "zip");
+
+            var dirs = new[] { personalDesktop, publicDesktop };
+            var scan = DesktopOrganizerService.ScanDesktop(dirs);
+
+            // Expected: Chrome.lnk, VSCode.lnk (Apps=2), Projects (Folders=1), Report.pdf + Notes.md (Docs=2),
+            // Wallpaper.png (Media=1), Archive.zip (Archives=1) => Total = 7, non-empty categories = 5 (no Others)
+            AssertEx.Equal(7, scan.TotalCount, "Should scan both desktops, skip desktop.ini & DeskGrid.lnk, and dedupe shortcut names.");
+            AssertEx.Equal(5, scan.CategorySummaries.Count, "Only non-empty categories should appear.");
+
+            var boxes = DesktopOrganizerService.OrganizeDesktop(
+                workAreaWidth: 1280,
+                workAreaHeight: 680,
+                defaultOpacity: 0.35,
+                defaultIconSize: BoxIconSize.Medium,
+                desktopDirectories: dirs);
+
+            AssertEx.Equal(5, boxes.Count);
+            foreach (var box in boxes)
+            {
+                AssertEx.Equal(BoxMode.Virtual, box.Mode, "Organized boxes must be lossless Virtual boxes.");
+                AssertEx.True(box.VirtualItems.Count > 0, $"Category box '{box.Title}' must be non-empty.");
+                AssertEx.True(box.Left >= 0 && box.Left + box.Width <= 1280, $"Box '{box.Title}' exceeds 1280 width.");
+                AssertEx.True(box.Top >= 0 && box.Top + box.Height <= 680 - 104, $"Box '{box.Title}' overlaps Dock reserve.");
+            }
+
+            // Verify zero files on disk were moved or deleted
+            AssertEx.True(File.Exists(Path.Combine(personalDesktop, "Report.pdf")));
+            AssertEx.True(File.Exists(Path.Combine(publicDesktop, "Archive.zip")));
+            AssertEx.True(Directory.Exists(Path.Combine(personalDesktop, "Projects")));
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [TestFact]
+    public void FirstRunPrompt_LegacyUpgradeDefaultsTrueAndBothChoicesPersistCleanly()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "DeskGridFirstRunTests_" + Guid.NewGuid().ToString("N"));
+        var cfgDir = Path.Combine(tempRoot, "cfg");
+        var desktopDir = Path.Combine(tempRoot, "desktop");
+        try
+        {
+            Directory.CreateDirectory(desktopDir);
+            File.WriteAllText(Path.Combine(desktopDir, "AppA.lnk"), "a");
+            File.WriteAllText(Path.Combine(desktopDir, "Doc1.docx"), "d");
+
+            // 1. Brand new install has no persisted config and HasCompletedFirstRunPrompt = false
+            var svc = new ConfigService(cfgDir);
+            AssertEx.False(svc.HasPersistedConfig());
+
+            var fresh = svc.LoadOrCreate(() => FirstRunInitializer.CreateFirstRunShellConfig(1920, 1040), out var createdNew);
+            AssertEx.True(createdNew);
+            AssertEx.False(fresh.HasCompletedFirstRunPrompt);
+            AssertEx.Equal(0, fresh.Boxes.Count);
+
+            // 2. User selects "Smart Organize Now" -> non-empty virtual boxes, HideNativeDesktopIcons=true, HasCompletedFirstRunPrompt=true
+            FirstRunInitializer.ApplyFirstRunChoice(fresh, organizeDesktop: true, 1920, 1040, [desktopDir]);
+            AssertEx.True(fresh.HasCompletedFirstRunPrompt);
+            AssertEx.True(fresh.HideNativeDesktopIcons);
+            AssertEx.Equal(2, fresh.Boxes.Count);
+            AssertEx.True(fresh.Boxes.All(b => b.Mode == BoxMode.Virtual));
+            AssertEx.False(fresh.Boxes.Any(b => b.Id == "box-desktop-portal"));
+
+            svc.Save(fresh);
+            var reloadedOrganized = svc.LoadOrCreate(() => new AppConfig(), out var createdOnReload);
+            AssertEx.False(createdOnReload);
+            AssertEx.True(reloadedOrganized.HasCompletedFirstRunPrompt);
+            AssertEx.True(reloadedOrganized.HideNativeDesktopIcons);
+            AssertEx.Equal(2, reloadedOrganized.Boxes.Count);
+
+            // 3. User selects "Not Now, Use Default Layout" -> standard default boxes, HideNativeDesktopIcons=false, HasCompletedFirstRunPrompt=true
+            var declined = FirstRunInitializer.CreateFirstRunShellConfig(1920, 1040);
+            FirstRunInitializer.ApplyFirstRunChoice(declined, organizeDesktop: false, 1920, 1040, [desktopDir]);
+            AssertEx.True(declined.HasCompletedFirstRunPrompt);
+            AssertEx.False(declined.HideNativeDesktopIcons);
+            AssertEx.Equal(2, declined.Boxes.Count);
+            AssertEx.Equal("box-desktop-portal", declined.Boxes[0].Id);
+            AssertEx.Equal("box-quick-virtual", declined.Boxes[1].Id);
+
+            // 4. Existing legacy user upgrading without hasCompletedFirstRunPrompt in config.json -> treated as true
+            File.WriteAllText(svc.ConfigFilePath, """{ "schemaVersion": 2, "showDock": true, "boxes": [] }""");
+            var legacyLoaded = svc.LoadOrCreate(() => new AppConfig(), out var legacyCreatedNew);
+            AssertEx.False(legacyCreatedNew);
+            AssertEx.True(legacyLoaded.HasCompletedFirstRunPrompt, "Legacy config without flag must default to true to avoid interrupting existing users.");
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
+        }
+    }
 }

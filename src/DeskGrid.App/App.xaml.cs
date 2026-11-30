@@ -51,6 +51,7 @@ public partial class App : Application
     private bool _displaySettingsSubscribed;
     private bool _isAutostartLaunch;
     private bool _backgroundMonitorsStarted;
+    private bool _firstRunPromptShown;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -82,8 +83,11 @@ public partial class App : Application
             args.Handled = true;
         };
 
+        var hadPersistedConfig = _configService.HasPersistedConfig();
         _config = _configService.LoadOrCreate(() =>
-            FirstRunInitializer.CreateDefaultConfig(SystemParameters.WorkArea.Width, SystemParameters.WorkArea.Height));
+            hadPersistedConfig
+                ? FirstRunInitializer.CreateDefaultConfig(SystemParameters.WorkArea.Width, SystemParameters.WorkArea.Height)
+                : FirstRunInitializer.CreateFirstRunShellConfig(SystemParameters.WorkArea.Width, SystemParameters.WorkArea.Height));
 
         // Earliest stage: restore persisted "Hide Native Desktop Icons" preference immediately
         // (with brief 300ms / 5s retry polling if Windows Explorer SHELLDLL_DefView is still initializing on boot).
@@ -164,6 +168,49 @@ public partial class App : Application
         Dispatcher.BeginInvoke(
             _isAutostartLaunch ? DispatcherPriority.ApplicationIdle : DispatcherPriority.Background,
             StartDeferredBackgroundMonitors);
+
+        if (!_config.HasCompletedFirstRunPrompt)
+        {
+            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, ShowFirstRunWelcomePrompt);
+        }
+    }
+
+    private void ShowFirstRunWelcomePrompt()
+    {
+        if (_firstRunPromptShown || _config is null || _config.HasCompletedFirstRunPrompt)
+            return;
+
+        _firstRunPromptShown = true;
+
+        var scanResult = DesktopOrganizerService.ScanDesktop();
+        var dialog = new FirstRunWelcomeDialog(scanResult, _config.Appearance.Theme);
+        var shouldOrganize = dialog.ShowDialog() == true && dialog.ShouldOrganizeDesktop;
+
+        var workArea = SystemParameters.WorkArea;
+        FirstRunInitializer.ApplyFirstRunChoice(
+            _config,
+            organizeDesktop: shouldOrganize,
+            workAreaWidth: workArea.Width,
+            workAreaHeight: workArea.Height,
+            preScanned: scanResult);
+
+        _configService.Save(_config);
+
+        foreach (var existing in _boxWindows.Values.ToList())
+            existing.Close();
+        _boxWindows.Clear();
+
+        _boxManager.SyncWatchers();
+        foreach (var box in _config.Boxes)
+            SpawnBoxWindow(box);
+
+        if (shouldOrganize)
+            ApplyConfiguredNativeIconVisibility(retryIfNotReady: true);
+        else
+            UpdateAllDockQuickToolStates();
+
+        if (_settingsWindow is { IsClosed: false, IsLoaded: true })
+            _settingsWindow.SyncFromConfig();
     }
 
     private void StartDeferredBackgroundMonitors()

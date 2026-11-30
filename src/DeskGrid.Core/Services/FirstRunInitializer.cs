@@ -8,27 +8,22 @@ public static class FirstRunInitializer
 
     public static AppConfig CreateDefaultConfig(double? workAreaWidth, double? workAreaHeight)
     {
-        var desktopPath = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-        if (string.IsNullOrWhiteSpace(desktopPath))
-            desktopPath = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
+        var config = CreateFirstRunShellConfig(workAreaWidth, workAreaHeight);
+        config.Boxes = CreateDefaultBoxes(workAreaWidth, workAreaHeight);
+        return config;
+    }
 
-        // Adaptive box sizing for 1080p / 2K / 4K (and HiDPI scaling): never exceeds screen bounds or overlaps Dock
-        const double margin = 36.0;
-        const double verticalGap = 20.0;
-        const double dockReserve = 104.0;
-
-        var safeWorkWidth = workAreaWidth is > 400 ? workAreaWidth.Value : 1920.0;
-        var safeWorkHeight = workAreaHeight is > 300 ? workAreaHeight.Value : 1040.0;
-
-        var boxWidth = Math.Clamp(340.0, 260.0, Math.Max(260.0, Math.Floor(safeWorkWidth - margin * 2)));
-        var usableHeight = Math.Max(360.0, safeWorkHeight - dockReserve);
-        var maxEachBoxHeight = Math.Floor((usableHeight - margin - verticalGap - 12.0) / 2.0);
-        var boxHeight = Math.Clamp(260.0, 180.0, Math.Max(180.0, maxEachBoxHeight));
-
-        var config = new AppConfig
+    /// <summary>
+    /// Creates a clean initial AppConfig without spawning default boxes yet,
+    /// used on first run while waiting for the user's FirstRunWelcomeDialog choice.
+    /// </summary>
+    public static AppConfig CreateFirstRunShellConfig(double? workAreaWidth, double? workAreaHeight)
+    {
+        return new AppConfig
         {
             ShowDock = true,
             HideNativeDesktopIcons = false,
+            HasCompletedFirstRunPrompt = false,
             Appearance = new AppearanceSettings
             {
                 Theme = ThemePreference.System,
@@ -64,48 +59,116 @@ public static class FirstRunInitializer
                 ClockUse24Hour = true,
                 ClockShowSeconds = false,
                 ClockShowDate = true,
+                EnableWindowThumbnailPreview = true,
                 PinnedItems = BuildDefaultPinnedItems()
             },
-            Boxes =
-            [
-                new BoxConfig
-                {
-                    Id = "box-desktop-portal",
-                    Title = "桌面文件",
-                    Mode = BoxMode.FolderPortal,
-                    FolderPath = desktopPath,
-                    Left = margin,
-                    Top = margin,
-                    Width = boxWidth,
-                    Height = boxHeight,
-                    AutoFitHeight = false,
-                    IsCollapsed = false,
-                    IsLocked = false,
-                    IconSize = BoxIconSize.Medium,
-                    Opacity = 0.35,
-                    SortMode = BoxSortMode.NameAsc
-                },
-                new BoxConfig
-                {
-                    Id = "box-quick-virtual",
-                    Title = "常用快捷",
-                    Mode = BoxMode.Virtual,
-                    Left = margin,
-                    Top = margin + boxHeight + verticalGap,
-                    Width = boxWidth,
-                    Height = boxHeight,
-                    AutoFitHeight = false,
-                    IsCollapsed = false,
-                    IsLocked = false,
-                    IconSize = BoxIconSize.Medium,
-                    Opacity = 0.35,
-                    SortMode = BoxSortMode.Manual,
-                    VirtualItems = ScanDesktopShortcuts(desktopPath, maxCount: 8)
-                }
-            ]
+            Boxes = []
         };
+    }
 
-        return config;
+    public static List<BoxConfig> CreateDefaultBoxes(double? workAreaWidth = null, double? workAreaHeight = null)
+    {
+        var desktopPath = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+        if (string.IsNullOrWhiteSpace(desktopPath))
+            desktopPath = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
+
+        // Adaptive box sizing for 1080p / 2K / 4K (and HiDPI scaling): never exceeds screen bounds or overlaps Dock
+        const double margin = 36.0;
+        const double verticalGap = 20.0;
+        const double dockReserve = 104.0;
+
+        var safeWorkWidth = workAreaWidth is > 400 ? workAreaWidth.Value : 1920.0;
+        var safeWorkHeight = workAreaHeight is > 300 ? workAreaHeight.Value : 1040.0;
+
+        var boxWidth = Math.Clamp(340.0, 260.0, Math.Max(260.0, Math.Floor(safeWorkWidth - margin * 2)));
+        var usableHeight = Math.Max(360.0, safeWorkHeight - dockReserve);
+        var maxEachBoxHeight = Math.Floor((usableHeight - margin - verticalGap - 12.0) / 2.0);
+        var boxHeight = Math.Clamp(260.0, 180.0, Math.Max(180.0, maxEachBoxHeight));
+
+        return
+        [
+            new BoxConfig
+            {
+                Id = "box-desktop-portal",
+                Title = "桌面文件",
+                Mode = BoxMode.FolderPortal,
+                FolderPath = desktopPath,
+                Left = margin,
+                Top = margin,
+                Width = boxWidth,
+                Height = boxHeight,
+                AutoFitHeight = false,
+                IsCollapsed = false,
+                IsLocked = false,
+                IconSize = BoxIconSize.Medium,
+                Opacity = 0.35,
+                SortMode = BoxSortMode.NameAsc
+            },
+            new BoxConfig
+            {
+                Id = "box-quick-virtual",
+                Title = "常用快捷",
+                Mode = BoxMode.Virtual,
+                Left = margin,
+                Top = margin + boxHeight + verticalGap,
+                Width = boxWidth,
+                Height = boxHeight,
+                AutoFitHeight = false,
+                IsCollapsed = false,
+                IsLocked = false,
+                IconSize = BoxIconSize.Medium,
+                Opacity = 0.35,
+                SortMode = BoxSortMode.Manual,
+                VirtualItems = ScanDesktopShortcuts(desktopPath, maxCount: 8)
+            }
+        ];
+    }
+
+    /// <summary>
+    /// Applies the user's decision from the first-run welcome prompt to <paramref name="config"/>.
+    /// </summary>
+    public static void ApplyFirstRunChoice(
+        AppConfig config,
+        bool organizeDesktop,
+        double? workAreaWidth = null,
+        double? workAreaHeight = null,
+        IEnumerable<string>? desktopDirectories = null,
+        DesktopScanResult? preScanned = null)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        config.Appearance ??= new AppearanceSettings();
+        config.Behavior ??= new BehaviorSettings();
+
+        if (organizeDesktop)
+        {
+            var organizedBoxes = preScanned is not null
+                ? DesktopOrganizerService.BuildOrganizedBoxes(
+                    preScanned,
+                    workAreaWidth,
+                    workAreaHeight,
+                    config.Appearance.DefaultBoxOpacity,
+                    config.Appearance.DefaultIconSize)
+                : DesktopOrganizerService.OrganizeDesktop(
+                    workAreaWidth,
+                    workAreaHeight,
+                    config.Appearance.DefaultBoxOpacity,
+                    config.Appearance.DefaultIconSize,
+                    desktopDirectories);
+
+            config.Boxes = organizedBoxes.Count > 0
+                ? organizedBoxes
+                : CreateDefaultBoxes(workAreaWidth, workAreaHeight);
+            config.HideNativeDesktopIcons = true;
+            config.Behavior.BoxesVisible = true;
+        }
+        else
+        {
+            if (config.Boxes is null || config.Boxes.Count == 0)
+                config.Boxes = CreateDefaultBoxes(workAreaWidth, workAreaHeight);
+            config.HideNativeDesktopIcons = false;
+        }
+
+        config.HasCompletedFirstRunPrompt = true;
     }
 
     private static List<VirtualBoxItemConfig> ScanDesktopShortcuts(string userDesktopPath, int maxCount)

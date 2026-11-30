@@ -23,6 +23,23 @@
     <sys:String x:Key="StrSettingsDockMultiMonitorAllMonitors">All Displays</sys:String>
     <sys:String x:Key="StrSettingsDockMultiMonitorFollowMouse">Follow Mouse Display</sys:String>
     <sys:String x:Key="StrSettingsDockScaleLabel">Dock Size Scale</sys:String>
+    <sys:String x:Key="StrSettingsDockWindowThumbnailPreview">Live window thumbnail previews (falls back to compact text list when disabled)</sys:String>
     <sys:String x:Key="StrSettingsDockRevealOnBottomEdge">Temporarily reveal Dock on top at the docked screen edge while hidden in fullscreen or pinned to desktop</sys:String>
+
+    <!-- Multi-Window Preview Popup (English) -->
+    <sys:String x:Key="StrPopupWindowMinimized">Minimized</sys:String>
+    <sys:String x:Key="StrPopupPreviewUnavailable">Preview unavailable</sys:String>
+    <sys:String x:Key="StrPopupCloseWindowTooltip">Close window</sys:String>
+
+    <!-- First-Run Welcome Dialog (English) -->
+    <sys:String x:Key="StrFirstRunWindowTitle">Welcome to DeskGrid</sys:String>
+    <sys:String x:Key="StrFirstRunTitle">Welcome to DeskGrid</sys:String>
+    <sys:String x:Key="StrFirstRunSubtitle">Lightweight Liquid Glass desktop organizer &amp; floating Dock</sys:String>
+    <sys:String x:Key="StrFirstRunScanSummaryFormat">Welcome to DeskGrid! Found {0} shortcuts and files on your desktop. Organize them losslessly by type into frosted glass boxes now? (Original file paths on disk will not be modified)</sys:String>
+    <sys:String x:Key="StrFirstRunScanEmpty">Your desktop is already tidy with no shortcuts or files to categorize. You can start right away with the standard default layout.</sys:String>
+    <sys:String x:Key="StrFirstRunSafeHint">Safe &amp; lossless: Smart Organize creates virtual shortcut references only without moving or deleting real files, and hides native desktop icons (reversible anytime in Dock or Settings).</sys:String>
+    <sys:String x:Key="StrFirstRunOrganizeButton">Smart Organize Now</sys:String>
+    <sys:String x:Key="StrFirstRunUseDefaultButton">Not Now, Use Default Layout</sys:String>
+    <sys:String x:Key="StrFirstRunCloseTooltip">Close and use default layout</sys:String>
 
 </ResourceDictionary>

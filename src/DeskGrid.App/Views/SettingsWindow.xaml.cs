@@ -329,6 +329,7 @@ public partial class SettingsWindow : Window
             : 1.42;
         MagScaleSlider.Value = magScale;
         MagScaleValueText.Text = $"{magScale:0.00}x";
+        WindowThumbnailPreviewCheck.IsChecked = _config.Dock.EnableWindowThumbnailPreview;
 
         FullscreenHideCheck.IsChecked = _config.Dock.AutoHideOnFullscreen;
         RevealOnBottomEdgeCheck.IsChecked = _config.Dock.RevealDockOnBottomEdge;
@@ -511,6 +512,7 @@ public partial class SettingsWindow : Window
         _config.Dock.EnableMagnification = MagnificationCheck.IsChecked == true;
         _config.Dock.MagnificationScale = Math.Round(MagScaleSlider.Value, 2);
         MagScaleValueText.Text = $"{_config.Dock.MagnificationScale:0.00}x";
+        _config.Dock.EnableWindowThumbnailPreview = WindowThumbnailPreviewCheck.IsChecked == true;
         _config.Dock.AutoHideOnFullscreen = FullscreenHideCheck.IsChecked == true;
         RevealOnBottomEdgeCheck.IsEnabled = _config.Dock.AutoHideOnFullscreen || _config.Dock.LayerMode == DockLayerMode.DesktopOnly;
         _config.Dock.RevealDockOnBottomEdge = RevealOnBottomEdgeCheck.IsChecked == true;
@@ -645,6 +647,7 @@ public partial class SettingsWindow : Window
             _sliderSaveDebounceTimer.Stop();
             _hasPendingSliderSave = false;
             var fresh = FirstRunInitializer.CreateDefaultConfig(SystemParameters.WorkArea.Width, SystemParameters.WorkArea.Height);
+            fresh.HasCompletedFirstRunPrompt = true;
             _configService.Save(fresh);
             _onConfigReplaced(fresh);
             Close();

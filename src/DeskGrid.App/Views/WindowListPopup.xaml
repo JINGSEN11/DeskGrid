@@ -19,15 +19,16 @@
             <Setter Property="TextOptions.TextRenderingMode" Value="Grayscale"/>
         </Style>
 
-        <!-- High-contrast light close button tailored for the dark frosted popup card -->
+        <!-- Crisp vector X close button (zero font dependency, red highlight on hover) -->
         <Style x:Key="PopupCloseButtonStyle" TargetType="Button">
-            <Setter Property="Width" Value="24"/>
-            <Setter Property="Height" Value="24"/>
+            <Setter Property="Width" Value="20"/>
+            <Setter Property="Height" Value="20"/>
             <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="Foreground" Value="#F3F4F6"/>
+            <Setter Property="Foreground" Value="#B8F3F4F6"/>
             <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="FontSize" Value="10"/>
             <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="IsTabStop" Value="False"/>
             <Setter Property="UseLayoutRounding" Value="True"/>
             <Setter Property="SnapsToDevicePixels" Value="True"/>
             <Setter Property="Template">
@@ -35,31 +36,153 @@
                     <ControlTemplate TargetType="Button">
                         <Border x:Name="Bd"
                                 Background="{TemplateBinding Background}"
-                                CornerRadius="6"
+                                CornerRadius="5"
                                 SnapsToDevicePixels="True">
-                            <ContentPresenter HorizontalAlignment="Center"
-                                              VerticalAlignment="Center"
-                                              TextElement.Foreground="{TemplateBinding Foreground}"
-                                              TextElement.FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"/>
+                            <Path x:Name="CloseGlyph"
+                                  Data="M 0,0 L 8,8 M 8,0 L 0,8"
+                                  Width="8"
+                                  Height="8"
+                                  Stretch="Uniform"
+                                  Stroke="{TemplateBinding Foreground}"
+                                  StrokeThickness="1.5"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round"
+                                  HorizontalAlignment="Center"
+                                  VerticalAlignment="Center"
+                                  SnapsToDevicePixels="False"/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="#2EFFFFFF"/>
+                                <Setter TargetName="Bd" Property="Background" Value="#DDE5484D"/>
                                 <Setter Property="Foreground" Value="#FFFFFF"/>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Bd" Property="Opacity" Value="0.72"/>
+                                <Setter TargetName="Bd" Property="Background" Value="#FFE5484D"/>
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.82"/>
+                                <Setter Property="Foreground" Value="#FFFFFF"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
         </Style>
+
+        <!-- Sleek dark frosted thin ScrollBar for horizontal thumbnail strip & vertical compact list -->
+        <Style x:Key="PopupThinScrollBarStyle" TargetType="ScrollBar">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Opacity" Value="0.72"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ScrollBar">
+                        <Track x:Name="PART_Track" IsDirectionReversed="False">
+                            <Track.Thumb>
+                                <Thumb>
+                                    <Thumb.Template>
+                                        <ControlTemplate TargetType="Thumb">
+                                            <Border x:Name="ThumbBorder"
+                                                    Background="#44FFFFFF"
+                                                    CornerRadius="3"
+                                                    Margin="1"/>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="ThumbBorder" Property="Background" Value="#75FFFFFF"/>
+                                                </Trigger>
+                                                <Trigger Property="IsDragging" Value="True">
+                                                    <Setter TargetName="ThumbBorder" Property="Background" Value="#99FFFFFF"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Thumb.Template>
+                                </Thumb>
+                            </Track.Thumb>
+                        </Track>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="Orientation" Value="Horizontal">
+                    <Setter Property="Height" Value="6"/>
+                    <Setter Property="MinHeight" Value="6"/>
+                    <Setter Property="Margin" Value="4,3,4,0"/>
+                </Trigger>
+                <Trigger Property="Orientation" Value="Vertical">
+                    <Setter Property="Width" Value="6"/>
+                    <Setter Property="MinWidth" Value="6"/>
+                    <Setter Property="Margin" Value="3,2,0,2"/>
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="ScrollBar">
+                                <Track x:Name="PART_Track" IsDirectionReversed="True">
+                                    <Track.Thumb>
+                                        <Thumb>
+                                            <Thumb.Template>
+                                                <ControlTemplate TargetType="Thumb">
+                                                    <Border x:Name="ThumbBorder"
+                                                            Background="#44FFFFFF"
+                                                            CornerRadius="3"
+                                                            Margin="1"/>
+                                                    <ControlTemplate.Triggers>
+                                                        <Trigger Property="IsMouseOver" Value="True">
+                                                            <Setter TargetName="ThumbBorder" Property="Background" Value="#75FFFFFF"/>
+                                                        </Trigger>
+                                                    </ControlTemplate.Triggers>
+                                                </ControlTemplate>
+                                            </Thumb.Template>
+                                        </Thumb>
+                                    </Track.Thumb>
+                                </Track>
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="PopupScrollViewerStyle" TargetType="ScrollViewer">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ScrollViewer">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="*"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <ScrollContentPresenter Grid.Row="0"
+                                                    Grid.Column="0"
+                                                    CanContentScroll="{TemplateBinding CanContentScroll}"/>
+                            <ScrollBar x:Name="PART_HorizontalScrollBar"
+                                       Grid.Row="1"
+                                       Grid.Column="0"
+                                       Orientation="Horizontal"
+                                       Style="{StaticResource PopupThinScrollBarStyle}"
+                                       Maximum="{TemplateBinding ScrollableWidth}"
+                                       ViewportSize="{TemplateBinding ViewportWidth}"
+                                       Value="{TemplateBinding HorizontalOffset}"
+                                       Visibility="{TemplateBinding ComputedHorizontalScrollBarVisibility}"/>
+                            <ScrollBar x:Name="PART_VerticalScrollBar"
+                                       Grid.Row="0"
+                                       Grid.Column="1"
+                                       Orientation="Vertical"
+                                       Style="{StaticResource PopupThinScrollBarStyle}"
+                                       Maximum="{TemplateBinding ScrollableHeight}"
+                                       ViewportSize="{TemplateBinding ViewportHeight}"
+                                       Value="{TemplateBinding VerticalOffset}"
+                                       Visibility="{TemplateBinding ComputedVerticalScrollBarVisibility}"/>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
+
     <Grid Margin="12">
-        <!-- Dedicated sibling shadow + dark frosted surface (#E61E222A): never wraps foreground text -->
+        <!-- Dedicated sibling shadow + dark frosted surface (#E61E222A, CornerRadius=14): never wraps foreground text -->
         <Border Background="#E61E222A"
-                CornerRadius="12"
+                CornerRadius="14"
                 IsHitTestVisible="False">
             <Border.Effect>
                 <DropShadowEffect BlurRadius="22" ShadowDepth="6" Direction="270" Opacity="0.42" Color="#000000"/>
@@ -69,18 +192,40 @@
                 Background="Transparent"
                 BorderBrush="#29FFFFFF"
                 BorderThickness="1"
-                CornerRadius="12"
-                Padding="8"
-                MinWidth="248"
-                MaxWidth="368"
+                CornerRadius="14"
+                Padding="10,9,10,9"
                 SnapsToDevicePixels="True">
             <StackPanel>
                 <TextBlock x:Name="AppHeaderText"
                            FontSize="12"
                            FontWeight="SemiBold"
                            Foreground="#B8F3F4F6"
-                           Margin="8,2,8,6"/>
-                <StackPanel x:Name="WindowsListPanel"/>
+                           Margin="6,0,6,6"/>
+
+                <!-- Live DWM thumbnail horizontal card strip -->
+                <ScrollViewer x:Name="ThumbnailScrollViewer"
+                              Style="{StaticResource PopupScrollViewerStyle}"
+                              HorizontalScrollBarVisibility="Auto"
+                              VerticalScrollBarVisibility="Disabled"
+                              CanContentScroll="False"
+                              PanningMode="HorizontalOnly"
+                              PreviewMouseWheel="OnThumbnailStripPreviewMouseWheel"
+                              ScrollChanged="OnThumbnailStripScrollChanged">
+                    <StackPanel x:Name="ThumbnailCardsPanel"
+                                Orientation="Horizontal"/>
+                </ScrollViewer>
+
+                <!-- Compact vertical text list fallback mode -->
+                <ScrollViewer x:Name="CompactListScrollViewer"
+                              Style="{StaticResource PopupScrollViewerStyle}"
+                              Visibility="Collapsed"
+                              MaxHeight="360"
+                              HorizontalScrollBarVisibility="Disabled"
+                              VerticalScrollBarVisibility="Auto"
+                              CanContentScroll="False"
+                              PanningMode="VerticalOnly">
+                    <StackPanel x:Name="WindowsListPanel"/>
+                </ScrollViewer>
             </StackPanel>
         </Border>
     </Grid>

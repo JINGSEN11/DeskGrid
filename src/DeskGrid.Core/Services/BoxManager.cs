@@ -73,6 +73,19 @@ public sealed class BoxManager : IDisposable
         SaveAndNotify();
     }
 
+    public void SyncWatchers()
+    {
+        var activeIds = new HashSet<string>(_config.Boxes.Select(b => b.Id), StringComparer.Ordinal);
+        foreach (var existingId in _watchers.Keys.ToList())
+        {
+            if (!activeIds.Contains(existingId))
+                DisposeWatcher(existingId);
+        }
+
+        foreach (var box in _config.Boxes)
+            EnsureWatcher(box);
+    }
+
     public IReadOnlyList<BoxItem> GetItems(string boxId)
     {
         var box = GetBox(boxId);

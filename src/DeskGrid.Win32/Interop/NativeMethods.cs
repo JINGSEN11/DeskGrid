@@ -3,7 +3,7 @@ using System.Text;
 
 namespace DeskGrid.Win32.Interop;
 
-internal static class NativeMethods
+internal static partial class NativeMethods
 {
     public const int GWL_STYLE = -16;
     public const int GWL_EXSTYLE = -20;
@@ -96,6 +96,12 @@ internal static class NativeMethods
     public const int DWMSBT_NONE = 1;
     public const int DWMSBT_MAINWINDOW = 2;      // Mica
     public const int DWMSBT_TRANSIENTWINDOW = 3; // Acrylic
+
+    public const uint DWM_TNP_RECTDESTINATION = 0x00000001;
+    public const uint DWM_TNP_RECTSOURCE = 0x00000002;
+    public const uint DWM_TNP_OPACITY = 0x00000004;
+    public const uint DWM_TNP_VISIBLE = 0x00000008;
+    public const uint DWM_TNP_SOURCECLIENTAREAONLY = 0x00000010;
 
     public const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 
@@ -239,6 +245,17 @@ internal static class NativeMethods
     {
         public int cx;
         public int cy;
+    }
+
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
+    public struct DWM_THUMBNAIL_PROPERTIES
+    {
+        public uint dwFlags;
+        public RECT rcDestination;
+        public RECT rcSource;
+        public byte opacity;
+        public int fVisible;
+        public int fSourceClientAreaOnly;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -525,6 +542,18 @@ internal static class NativeMethods
 
     [DllImport("dwmapi.dll")]
     public static extern int DwmGetWindowAttribute(nint hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
+
+    [LibraryImport("dwmapi.dll")]
+    public static partial int DwmRegisterThumbnail(nint hwndDestination, nint hwndSource, out nint phThumbnailId);
+
+    [LibraryImport("dwmapi.dll")]
+    public static partial int DwmUnregisterThumbnail(nint hThumbnailId);
+
+    [LibraryImport("dwmapi.dll")]
+    public static partial int DwmUpdateThumbnailProperties(nint hThumbnailId, ref DWM_THUMBNAIL_PROPERTIES ptnProperties);
+
+    [LibraryImport("dwmapi.dll")]
+    public static partial int DwmQueryThumbnailSourceSize(nint hThumbnail, out SIZE pSize);
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     public static extern int SHCreateItemFromParsingName(
