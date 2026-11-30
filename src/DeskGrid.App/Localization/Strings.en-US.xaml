@@ -18,7 +18,6 @@
     <sys:String x:Key="StrSettingsDockLayerModeLabel">Display Layer</sys:String>
     <sys:String x:Key="StrSettingsDockLayerAlwaysOnTop">Always on Top</sys:String>
     <sys:String x:Key="StrSettingsDockLayerDesktopOnly">Desktop Only (Behind All Windows)</sys:String>
-    <sys:String x:Key="StrSettingsDockLayerHint">"Always on Top" keeps the Dock floating above regular windows; "Desktop Only" places the Dock behind all app windows (Win+D immune) and supports temporary edge-hover reveal on top.</sys:String>
     <sys:String x:Key="StrSettingsDockMultiMonitorLabel">Multi-Monitor Display Mode</sys:String>
     <sys:String x:Key="StrSettingsDockMultiMonitorPrimaryOnly">Primary Display Only</sys:String>
     <sys:String x:Key="StrSettingsDockMultiMonitorAllMonitors">All Displays</sys:String>

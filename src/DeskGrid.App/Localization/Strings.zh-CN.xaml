@@ -18,7 +18,6 @@
     <sys:String x:Key="StrSettingsDockLayerModeLabel">显示层级</sys:String>
     <sys:String x:Key="StrSettingsDockLayerAlwaysOnTop">始终悬浮置顶</sys:String>
     <sys:String x:Key="StrSettingsDockLayerDesktopOnly">仅贴桌面（置于所有窗口下方）</sys:String>
-    <sys:String x:Key="StrSettingsDockLayerHint">「始终悬浮置顶」使 Dock 始终浮于普通应用窗口上方；「仅贴桌面」将 Dock 置于所有页面下方（免疫 Win+D），可配合「鼠标触边临时呼出」随时临时置顶。</sys:String>
     <sys:String x:Key="StrSettingsDockMultiMonitorLabel">多显示器显示模式</sys:String>
     <sys:String x:Key="StrSettingsDockMultiMonitorPrimaryOnly">仅主显示器</sys:String>
     <sys:String x:Key="StrSettingsDockMultiMonitorAllMonitors">所有显示器</sys:String>

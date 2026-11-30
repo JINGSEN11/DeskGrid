@@ -335,7 +335,7 @@
                                 </ComboBox>
                             </Grid>
 
-                            <Grid Margin="0,0,0,6">
+                            <Grid Margin="0,0,0,14">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="160"/>
                                     <ColumnDefinition Width="*"/>
@@ -346,11 +346,6 @@
                                     <ComboBoxItem Content="{DynamicResource StrSettingsDockLayerDesktopOnly}" Tag="DesktopOnly"/>
                                 </ComboBox>
                             </Grid>
-                            <TextBlock Text="{DynamicResource StrSettingsDockLayerHint}"
-                                       FontSize="12"
-                                       Foreground="{DynamicResource DgSettingsTextSecondaryBrush}"
-                                       TextWrapping="Wrap"
-                                       Margin="160,0,0,14"/>
 
                             <Grid Margin="0,0,0,10">
                                 <Grid.ColumnDefinitions>
@@ -373,12 +368,11 @@
                                 <TextBlock x:Name="DockOffsetXValueText" Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right"/>
                             </Grid>
 
-                            <Grid Margin="0,0,0,14">
+                            <Grid Margin="0,0,0,10">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="160"/>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="58"/>
-                                    <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="{DynamicResource StrSettingsDockOffsetYLabel}" VerticalAlignment="Center"/>
                                 <Slider x:Name="DockOffsetYSlider"
@@ -393,12 +387,19 @@
                                         IsMoveToPointEnabled="True"
                                         ValueChanged="OnDockOffsetSliderValueChanged"/>
                                 <TextBlock x:Name="DockOffsetYValueText" Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+                            </Grid>
+
+                            <Grid Margin="0,0,0,14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="160"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
                                 <Button x:Name="ResetDockOffsetButton"
-                                        Grid.Column="3"
+                                        Grid.Column="1"
+                                        HorizontalAlignment="Left"
                                         Content="{DynamicResource StrSettingsDockOffsetReset}"
-                                        Height="28"
-                                        Padding="10,0"
-                                        Margin="10,0,0,0"
+                                        Height="30"
+                                        Padding="12,0"
                                         Cursor="Hand"
                                         Click="OnResetDockOffset"/>
                             </Grid>
