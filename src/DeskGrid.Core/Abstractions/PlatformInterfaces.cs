@@ -17,6 +17,7 @@ public interface IWindowTracker : IDisposable
 
 public interface INativeDesktopIconService
 {
+    bool IsDesktopShellReady();
     bool AreIconsVisible();
     bool SetIconsVisible(bool visible);
     bool ToggleIcons();

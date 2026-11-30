@@ -28,6 +28,7 @@ public static class FirstRunInitializer
         var config = new AppConfig
         {
             ShowDock = true,
+            HideNativeDesktopIcons = false,
             Appearance = new AppearanceSettings
             {
                 Theme = ThemePreference.System,
@@ -46,6 +47,10 @@ public static class FirstRunInitializer
             Dock = new DockConfig
             {
                 Enabled = true,
+                DockEdge = DockEdge.Bottom,
+                DockOffsetX = 0,
+                DockOffsetY = 0,
+                LayerMode = DockLayerMode.AlwaysOnTop,
                 MultiMonitorMode = DockMultiMonitorModes.PrimaryOnly,
                 DockScale = 1.00,
                 EnableMagnification = true,

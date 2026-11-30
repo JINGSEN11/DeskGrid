@@ -19,9 +19,23 @@ public sealed class NativeDesktopIconService : INativeDesktopIconService
         }
 
         var (_, defView, listView) = DesktopHostService.FindDesktopShellWindows();
-        _cachedDefView = defView;
-        _cachedListView = listView;
+        if (defView != 0 && listView != 0)
+        {
+            _cachedDefView = defView;
+            _cachedListView = listView;
+        }
+        else
+        {
+            _cachedDefView = 0;
+            _cachedListView = 0;
+        }
         return (defView, listView);
+    }
+
+    public bool IsDesktopShellReady()
+    {
+        var (defView, listView) = GetDesktopViews();
+        return defView != 0 && listView != 0;
     }
 
     public bool AreIconsVisible()
@@ -35,6 +49,10 @@ public sealed class NativeDesktopIconService : INativeDesktopIconService
 
     public bool SetIconsVisible(bool visible)
     {
+        var (defView, listView) = GetDesktopViews();
+        if (defView == 0 && listView == 0)
+            return true;
+
         if (AreIconsVisible() == visible)
             return visible;
 

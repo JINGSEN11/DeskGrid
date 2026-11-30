@@ -27,6 +27,7 @@ public partial class SettingsWindow : Window
     private readonly Action<double> _onGlobalBoxOpacityChanged;
     private readonly Action<double> _onDockScaleChanged;
     private readonly Action<double> _onDockMagnificationScaleChanged;
+    private readonly Action<int, int> _onDockOffsetChanged;
     private readonly Action<AppConfig> _onConfigReplaced;
     private readonly Action _onEmergencyRestore;
     private readonly Action _onSafeExit;
@@ -43,6 +44,7 @@ public partial class SettingsWindow : Window
         Action<double> onGlobalBoxOpacityChanged,
         Action<double> onDockScaleChanged,
         Action<double> onDockMagnificationScaleChanged,
+        Action<int, int> onDockOffsetChanged,
         Action<AppConfig> onConfigReplaced,
         Action onEmergencyRestore,
         Action onSafeExit)
@@ -53,6 +55,7 @@ public partial class SettingsWindow : Window
         _onGlobalBoxOpacityChanged = onGlobalBoxOpacityChanged ?? throw new ArgumentNullException(nameof(onGlobalBoxOpacityChanged));
         _onDockScaleChanged = onDockScaleChanged ?? throw new ArgumentNullException(nameof(onDockScaleChanged));
         _onDockMagnificationScaleChanged = onDockMagnificationScaleChanged ?? throw new ArgumentNullException(nameof(onDockMagnificationScaleChanged));
+        _onDockOffsetChanged = onDockOffsetChanged ?? throw new ArgumentNullException(nameof(onDockOffsetChanged));
         _onConfigReplaced = onConfigReplaced ?? throw new ArgumentNullException(nameof(onConfigReplaced));
         _onEmergencyRestore = onEmergencyRestore ?? throw new ArgumentNullException(nameof(onEmergencyRestore));
         _onSafeExit = onSafeExit ?? throw new ArgumentNullException(nameof(onSafeExit));
@@ -284,11 +287,29 @@ public partial class SettingsWindow : Window
         OpacityValueText.Text = $"{Math.Round(defaultOpacity * 100)}%";
 
         StartupCheck.IsChecked = _config.Behavior.LaunchAtStartup;
+        HideNativeDesktopIconsCheck.IsChecked = _config.HideNativeDesktopIcons;
         DoubleClickDesktopCheck.IsChecked = _config.Behavior.DoubleClickDesktopToToggleBoxes;
         GridSnapCheck.IsChecked = _config.Behavior.EnableGridSnap;
 
         ShowDockCheck.IsChecked = _config.ShowDock;
         DockOptionsPanel.IsEnabled = _config.ShowDock;
+
+        DockEdgeCombo.SelectedIndex = _config.Dock.DockEdge switch
+        {
+            DockEdge.Top => 1,
+            DockEdge.Left => 2,
+            DockEdge.Right => 3,
+            _ => 0
+        };
+
+        DockLayerModeCombo.SelectedIndex = _config.Dock.LayerMode == DockLayerMode.DesktopOnly ? 1 : 0;
+
+        var offsetX = Math.Clamp(_config.Dock.DockOffsetX, DockConfig.MinDockOffset, DockConfig.MaxDockOffset);
+        var offsetY = Math.Clamp(_config.Dock.DockOffsetY, DockConfig.MinDockOffset, DockConfig.MaxDockOffset);
+        DockOffsetXSlider.Value = offsetX;
+        DockOffsetYSlider.Value = offsetY;
+        DockOffsetXValueText.Text = FormatPixelOffset(offsetX);
+        DockOffsetYValueText.Text = FormatPixelOffset(offsetY);
 
         MultiMonitorModeCombo.SelectedIndex = DockMultiMonitorModes.Normalize(_config.Dock.MultiMonitorMode) switch
         {
@@ -311,7 +332,7 @@ public partial class SettingsWindow : Window
 
         FullscreenHideCheck.IsChecked = _config.Dock.AutoHideOnFullscreen;
         RevealOnBottomEdgeCheck.IsChecked = _config.Dock.RevealDockOnBottomEdge;
-        RevealOnBottomEdgeCheck.IsEnabled = _config.Dock.AutoHideOnFullscreen;
+        RevealOnBottomEdgeCheck.IsEnabled = _config.Dock.AutoHideOnFullscreen || _config.Dock.LayerMode == DockLayerMode.DesktopOnly;
         HideTaskbarCheck.IsChecked = _config.Dock.AutoHideSystemTaskbar;
         UpdateTaskbarHintVisibility(_config.Dock.AutoHideSystemTaskbar);
 
@@ -375,6 +396,52 @@ public partial class SettingsWindow : Window
         ScheduleDebouncedSliderSave();
     }
 
+    private static string FormatPixelOffset(int px) =>
+        px > 0 ? $"+{px} px" : $"{px} px";
+
+    private void OnDockOffsetSliderValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_loading || !IsInitialized) return;
+        EnsureConfigSections();
+
+        var offsetX = Math.Clamp((int)Math.Round(DockOffsetXSlider.Value), DockConfig.MinDockOffset, DockConfig.MaxDockOffset);
+        var offsetY = Math.Clamp((int)Math.Round(DockOffsetYSlider.Value), DockConfig.MinDockOffset, DockConfig.MaxDockOffset);
+
+        _config.Dock.DockOffsetX = offsetX;
+        _config.Dock.DockOffsetY = offsetY;
+        DockOffsetXValueText.Text = FormatPixelOffset(offsetX);
+        DockOffsetYValueText.Text = FormatPixelOffset(offsetY);
+
+        _onDockOffsetChanged(offsetX, offsetY);
+        ScheduleDebouncedSliderSave();
+    }
+
+    private void OnResetDockOffset(object sender, RoutedEventArgs e)
+    {
+        EnsureConfigSections();
+
+        _loading = true;
+        try
+        {
+            DockOffsetXSlider.Value = 0;
+            DockOffsetYSlider.Value = 0;
+            DockOffsetXValueText.Text = FormatPixelOffset(0);
+            DockOffsetYValueText.Text = FormatPixelOffset(0);
+        }
+        finally
+        {
+            _loading = false;
+        }
+
+        _config.Dock.DockOffsetX = 0;
+        _config.Dock.DockOffsetY = 0;
+
+        _sliderSaveDebounceTimer.Stop();
+        _hasPendingSliderSave = false;
+        _configService.Save(_config);
+        _onDockOffsetChanged(0, 0);
+    }
+
     private void ScheduleDebouncedSliderSave()
     {
         _hasPendingSliderSave = true;
@@ -410,12 +477,30 @@ public partial class SettingsWindow : Window
         }
 
         _config.Behavior.LaunchAtStartup = StartupCheck.IsChecked == true;
+        _config.HideNativeDesktopIcons = HideNativeDesktopIconsCheck.IsChecked == true;
         _config.Behavior.DoubleClickDesktopToToggleBoxes = DoubleClickDesktopCheck.IsChecked == true;
         _config.Behavior.EnableGridSnap = GridSnapCheck.IsChecked == true;
 
         _config.ShowDock = ShowDockCheck.IsChecked == true;
         _config.Dock.Enabled = _config.ShowDock;
         DockOptionsPanel.IsEnabled = _config.ShowDock;
+
+        if (DockEdgeCombo.SelectedItem is ComboBoxItem edgeItem && edgeItem.Tag is string edgeTag &&
+            Enum.TryParse<DockEdge>(edgeTag, out var dockEdge))
+        {
+            _config.Dock.DockEdge = dockEdge;
+        }
+
+        if (DockLayerModeCombo.SelectedItem is ComboBoxItem layerItem && layerItem.Tag is string layerTag &&
+            Enum.TryParse<DockLayerMode>(layerTag, out var layerMode))
+        {
+            _config.Dock.LayerMode = layerMode;
+        }
+
+        _config.Dock.DockOffsetX = Math.Clamp((int)Math.Round(DockOffsetXSlider.Value), DockConfig.MinDockOffset, DockConfig.MaxDockOffset);
+        _config.Dock.DockOffsetY = Math.Clamp((int)Math.Round(DockOffsetYSlider.Value), DockConfig.MinDockOffset, DockConfig.MaxDockOffset);
+        DockOffsetXValueText.Text = FormatPixelOffset(_config.Dock.DockOffsetX);
+        DockOffsetYValueText.Text = FormatPixelOffset(_config.Dock.DockOffsetY);
 
         if (MultiMonitorModeCombo.SelectedItem is ComboBoxItem monitorItem && monitorItem.Tag is string modeTag)
             _config.Dock.MultiMonitorMode = DockMultiMonitorModes.Normalize(modeTag);
@@ -427,7 +512,7 @@ public partial class SettingsWindow : Window
         _config.Dock.MagnificationScale = Math.Round(MagScaleSlider.Value, 2);
         MagScaleValueText.Text = $"{_config.Dock.MagnificationScale:0.00}x";
         _config.Dock.AutoHideOnFullscreen = FullscreenHideCheck.IsChecked == true;
-        RevealOnBottomEdgeCheck.IsEnabled = _config.Dock.AutoHideOnFullscreen;
+        RevealOnBottomEdgeCheck.IsEnabled = _config.Dock.AutoHideOnFullscreen || _config.Dock.LayerMode == DockLayerMode.DesktopOnly;
         _config.Dock.RevealDockOnBottomEdge = RevealOnBottomEdgeCheck.IsChecked == true;
         _config.Dock.AutoHideSystemTaskbar = HideTaskbarCheck.IsChecked == true;
         UpdateTaskbarHintVisibility(_config.Dock.AutoHideSystemTaskbar);
@@ -533,7 +618,9 @@ public partial class SettingsWindow : Window
     {
         _loading = true;
         HideTaskbarCheck.IsChecked = false;
+        HideNativeDesktopIconsCheck.IsChecked = false;
         _config.Dock.AutoHideSystemTaskbar = false;
+        _config.HideNativeDesktopIcons = false;
         UpdateTaskbarHintVisibility(false);
         _loading = false;
 

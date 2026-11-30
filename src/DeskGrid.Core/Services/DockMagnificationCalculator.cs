@@ -1,10 +1,54 @@
+using DeskGrid.Core.Models;
+
 namespace DeskGrid.Core.Services;
+
+/// <summary>
+/// Directional magnification parameters for a given DockEdge:
+/// RenderTransformOrigin (OriginX, OriginY) and unit wave-lift direction (LiftDirX, LiftDirY).
+/// </summary>
+public readonly record struct DockMagnificationVector(
+    double OriginX,
+    double OriginY,
+    double LiftDirX,
+    double LiftDirY,
+    bool IsVertical);
 
 public static class DockMagnificationCalculator
 {
+    public static bool IsVerticalEdge(DockEdge edge) =>
+        edge is DockEdge.Left or DockEdge.Right;
+
     /// <summary>
-    /// Computes smooth macOS-style cosine wave magnification scales for a row of Dock icons.
-    /// Returns 1.0 for every icon when disabled or when mouseX is null.
+    /// Returns the RenderTransformOrigin and inward wave-lift vector for each screen edge:
+    /// Bottom -> upward (0, -1), Top -> downward (0, +1), Left -> rightward (+1, 0), Right -> leftward (-1, 0).
+    /// </summary>
+    public static DockMagnificationVector GetMagnificationVector(DockEdge edge) => edge switch
+    {
+        DockEdge.Top => new DockMagnificationVector(OriginX: 0.5, OriginY: 0.0, LiftDirX: 0.0, LiftDirY: 1.0, IsVertical: false),
+        DockEdge.Left => new DockMagnificationVector(OriginX: 0.0, OriginY: 0.5, LiftDirX: 1.0, LiftDirY: 0.0, IsVertical: true),
+        DockEdge.Right => new DockMagnificationVector(OriginX: 1.0, OriginY: 0.5, LiftDirX: -1.0, LiftDirY: 0.0, IsVertical: true),
+        _ => new DockMagnificationVector(OriginX: 0.5, OriginY: 1.0, LiftDirX: 0.0, LiftDirY: -1.0, IsVertical: false)
+    };
+
+    /// <summary>
+    /// Computes the inward translation offset (OffsetX, OffsetY) produced by icon magnification along the Dock edge's inward normal.
+    /// </summary>
+    public static (double OffsetX, double OffsetY) ComputeLiftOffset(
+        DockEdge edge,
+        double scale,
+        double liftPixels)
+    {
+        if (!double.IsFinite(scale) || !double.IsFinite(liftPixels) || Math.Abs(scale - 1.0) <= 0.001 || liftPixels <= 0.0)
+            return (0.0, 0.0);
+
+        var vec = GetMagnificationVector(edge);
+        var magnitude = (scale - 1.0) * liftPixels;
+        return (vec.LiftDirX * magnitude, vec.LiftDirY * magnitude);
+    }
+
+    /// <summary>
+    /// Computes smooth macOS-style cosine wave magnification scales for a horizontal or vertical strip of Dock icons.
+    /// Returns 1.0 for every icon when disabled or when mouseX (pointer coordinate along the primary axis) is null.
     /// </summary>
     public static double[] ComputeScales(
         double? mouseX,

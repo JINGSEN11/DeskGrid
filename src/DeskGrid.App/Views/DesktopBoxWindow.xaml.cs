@@ -30,8 +30,10 @@ public partial class DesktopBoxWindow : Window
 
     private readonly DispatcherTimer _hoverExpandTimer;
     private readonly DispatcherTimer _hoverCollapseTimer;
+    private readonly List<(Grid IconContainer, TextBlock Placeholder, Image Img, string TargetPath, int RequestPx)> _deferredIconRequests = [];
 
     private string? _currentSubfolderPath;
+    private bool _hasRenderedFirstFrame;
     private bool _isHoverExpanded;
     private bool _isContextMenuOpen;
     private bool _isRenaming;
@@ -118,6 +120,12 @@ public partial class DesktopBoxWindow : Window
         {
             ApplyVisualSettings();
             RefreshItems();
+        };
+        ContentRendered += (_, _) =>
+        {
+            _hasRenderedFirstFrame = true;
+            if (_deferredIconRequests.Count > 0)
+                Dispatcher.BeginInvoke(DispatcherPriority.Background, FlushDeferredIconLoads);
         };
     }
 
@@ -207,6 +215,7 @@ public partial class DesktopBoxWindow : Window
         }
 
         var items = LoadCurrentItems();
+        _deferredIconRequests.Clear();
         ItemsWrapPanel.Children.Clear();
 
         if (_selectedItemId is not null &&
@@ -268,6 +277,54 @@ public partial class DesktopBoxWindow : Window
         }
 
         return _boxManager.GetItems(_box.Id);
+    }
+
+    private void FlushDeferredIconLoads()
+    {
+        if (!IsLoaded || _deferredIconRequests.Count == 0)
+            return;
+
+        var pending = _deferredIconRequests.ToArray();
+        _deferredIconRequests.Clear();
+
+        foreach (var (iconContainer, placeholder, img, targetPath, requestPx) in pending)
+        {
+            if (!IsLoaded)
+                break;
+
+            QueueItemIconExtraction(iconContainer, placeholder, img, targetPath, requestPx);
+        }
+    }
+
+    private void QueueItemIconExtraction(Grid iconContainer, TextBlock placeholder, Image img, string targetPath, int requestPx)
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var loaded = await _shellService.GetIconForPathAsync(targetPath, requestPx).ConfigureAwait(false);
+                if (loaded is null)
+                    return;
+
+                _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+                {
+                    if (!IsLoaded)
+                        return;
+
+                    img.Source = loaded;
+                    var idx = iconContainer.Children.IndexOf(placeholder);
+                    if (idx >= 0)
+                    {
+                        iconContainer.Children.RemoveAt(idx);
+                        iconContainer.Children.Insert(idx, img);
+                    }
+                });
+            }
+            catch
+            {
+                // Keep fallback glyph if extraction fails
+            }
+        });
     }
 
     private static (double TileWidth, int IconSize, double FontSize) GetIconMetrics(BoxIconSize size) => size switch
@@ -338,33 +395,14 @@ public partial class DesktopBoxWindow : Window
             iconContainer.Children.Add(placeholder);
 
             var targetPath = item.TargetPath;
-            _ = Task.Run(async () =>
+            if (!_hasRenderedFirstFrame)
             {
-                try
-                {
-                    var loaded = await _shellService.GetIconForPathAsync(targetPath, requestPx).ConfigureAwait(false);
-                    if (loaded is null)
-                        return;
-
-                    _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
-                    {
-                        if (!IsLoaded)
-                            return;
-
-                        img.Source = loaded;
-                        var idx = iconContainer.Children.IndexOf(placeholder);
-                        if (idx >= 0)
-                        {
-                            iconContainer.Children.RemoveAt(idx);
-                            iconContainer.Children.Insert(idx, img);
-                        }
-                    });
-                }
-                catch
-                {
-                    // Keep fallback glyph if extraction fails
-                }
-            });
+                _deferredIconRequests.Add((iconContainer, placeholder, img, targetPath, requestPx));
+            }
+            else
+            {
+                QueueItemIconExtraction(iconContainer, placeholder, img, targetPath, requestPx);
+            }
         }
 
         if (item.IsMissing)

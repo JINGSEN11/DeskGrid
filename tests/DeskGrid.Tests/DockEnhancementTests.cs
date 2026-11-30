@@ -1,3 +1,4 @@
+using DeskGrid.Core.Abstractions;
 using DeskGrid.Core.Models;
 using DeskGrid.Core.Services;
 
@@ -414,5 +415,306 @@ public sealed class DockEnhancementTests
             isPopupOpen: true, isSuppressedByModalDialog: false,
             clickScreenX: 900, clickScreenY: 500,
             popupBoundsPx: secondaryListPopup));
+    }
+
+    [TestFact]
+    public void FourEdgeDockPlacementAndOffsets_AlignEdgesApplyOffsetsAndClampWithinScreenBounds()
+    {
+        var primary = new DisplayMonitorInfo(
+            DeviceName: @"\\.\DISPLAY1",
+            Handle: 1001,
+            IsPrimary: true,
+            BoundsPx: new PhysicalRect(0, 0, 1920, 1080),
+            WorkingAreaPx: new PhysicalRect(0, 0, 1920, 1040),
+            DpiScaleX: 1.0,
+            DpiScaleY: 1.0);
+
+        // Bottom: centered horizontally, anchored to working area bottom
+        var bottom = DockPositionCalculator.CalculatePlacement(primary, 600, 100, autoHideSystemTaskbar: false, DockEdge.Bottom, 0, 0);
+        AssertEx.Equal(660, bottom.PhysicalLeft); // (1920 - 600) / 2
+        AssertEx.Equal(940, bottom.PhysicalTop);  // 1040 - 100
+
+        // Bottom with pixel offsets (+120 X, -40 Y floats higher & right)
+        var bottomOffset = DockPositionCalculator.CalculatePlacement(primary, 600, 100, autoHideSystemTaskbar: false, DockEdge.Bottom, 120, -40);
+        AssertEx.Equal(780, bottomOffset.PhysicalLeft);
+        AssertEx.Equal(900, bottomOffset.PhysicalTop);
+
+        // Bottom with extreme positive Y (+500) must clamp to bottom edge and NEVER push Dock off-screen
+        var bottomClamped = DockPositionCalculator.CalculatePlacement(primary, 600, 100, autoHideSystemTaskbar: false, DockEdge.Bottom, 9999, 9999);
+        AssertEx.Equal(1160, bottomClamped.PhysicalLeft); // 660 + 500 = 1160 (<= 1320)
+        AssertEx.Equal(940, bottomClamped.PhysicalTop);   // clamped to 1040 - 100
+
+        // Top: centered horizontally, anchored to top edge; negative Y clamps to top edge (0)
+        var top = DockPositionCalculator.CalculatePlacement(primary, 600, 100, autoHideSystemTaskbar: false, DockEdge.Top, -80, 24);
+        AssertEx.Equal(580, top.PhysicalLeft);
+        AssertEx.Equal(24, top.PhysicalTop);
+
+        var topClamped = DockPositionCalculator.CalculatePlacement(primary, 600, 100, autoHideSystemTaskbar: false, DockEdge.Top, 0, -250);
+        AssertEx.Equal(0, topClamped.PhysicalTop);
+
+        // Left: anchored to left edge, centered vertically; negative X clamps to left edge
+        var left = DockPositionCalculator.CalculatePlacement(primary, 100, 500, autoHideSystemTaskbar: false, DockEdge.Left, 18, -60);
+        AssertEx.Equal(18, left.PhysicalLeft);
+        AssertEx.Equal(210, left.PhysicalTop); // (1040 - 500)/2 = 270; 270 - 60 = 210
+
+        var leftClamped = DockPositionCalculator.CalculatePlacement(primary, 100, 500, autoHideSystemTaskbar: false, DockEdge.Left, -400, -500);
+        AssertEx.Equal(0, leftClamped.PhysicalLeft);
+        AssertEx.Equal(0, leftClamped.PhysicalTop);
+
+        // Right: anchored to right edge, centered vertically; positive X clamps to right edge
+        var right = DockPositionCalculator.CalculatePlacement(primary, 100, 500, autoHideSystemTaskbar: false, DockEdge.Right, -20, 50);
+        AssertEx.Equal(1800, right.PhysicalLeft); // 1920 - 100 - 20
+        AssertEx.Equal(320, right.PhysicalTop);   // 270 + 50
+
+        var rightClamped = DockPositionCalculator.CalculatePlacement(primary, 100, 500, autoHideSystemTaskbar: false, DockEdge.Right, 500, 500);
+        AssertEx.Equal(1820, rightClamped.PhysicalLeft); // 1920 - 100
+        AssertEx.Equal(540, rightClamped.PhysicalTop);   // 1040 - 500
+
+        // Negative-coordinate secondary monitor with 150% DPI on Right edge
+        var negMonitor = new DisplayMonitorInfo(
+            DeviceName: @"\\.\DISPLAY2",
+            Handle: 2002,
+            IsPrimary: false,
+            BoundsPx: new PhysicalRect(-2560, 0, 0, 1440),
+            WorkingAreaPx: new PhysicalRect(-2560, 0, 0, 1380),
+            DpiScaleX: 1.5,
+            DpiScaleY: 1.5);
+
+        var negLeft = DockPositionCalculator.CalculatePlacement(negMonitor, 100, 400, autoHideSystemTaskbar: false, DockEdge.Left, -500, 0);
+        AssertEx.Equal(-2560, negLeft.PhysicalLeft);
+        AssertEx.Equal(150, negLeft.PhysicalWidth);
+        AssertEx.Equal(600, negLeft.PhysicalHeight);
+        AssertEx.Equal(390, negLeft.PhysicalTop); // (1380 - 600) / 2
+    }
+
+    [TestFact]
+    public void FourEdgeHotzoneAndPopupPlacement_AdaptToAllScreenEdges()
+    {
+        var mon = new DisplayMonitorInfo(
+            DeviceName: @"\\.\DISPLAY1",
+            Handle: 1,
+            IsPrimary: true,
+            BoundsPx: new PhysicalRect(0, 0, 1920, 1080),
+            WorkingAreaPx: new PhysicalRect(0, 0, 1920, 1040),
+            DpiScaleX: 1.0,
+            DpiScaleY: 1.0);
+
+        // Edge hotzone tests for all 4 edges
+        AssertEx.True(DockPositionCalculator.IsPointAtMonitorEdge(mon, 960, 1079, DockEdge.Bottom, 2));
+        AssertEx.False(DockPositionCalculator.IsPointAtMonitorEdge(mon, 960, 0, DockEdge.Bottom, 2));
+
+        AssertEx.True(DockPositionCalculator.IsPointAtMonitorEdge(mon, 960, 0, DockEdge.Top, 2));
+        AssertEx.True(DockPositionCalculator.IsPointAtMonitorEdge(mon, 960, 2, DockEdge.Top, 2));
+        AssertEx.False(DockPositionCalculator.IsPointAtMonitorEdge(mon, 960, 3, DockEdge.Top, 2));
+
+        AssertEx.True(DockPositionCalculator.IsPointAtMonitorEdge(mon, 0, 500, DockEdge.Left, 2));
+        AssertEx.True(DockPositionCalculator.IsPointAtMonitorEdge(mon, 2, 500, DockEdge.Left, 2));
+        AssertEx.False(DockPositionCalculator.IsPointAtMonitorEdge(mon, 3, 500, DockEdge.Left, 2));
+
+        AssertEx.True(DockPositionCalculator.IsPointAtMonitorEdge(mon, 1919, 500, DockEdge.Right, 2));
+        AssertEx.True(DockPositionCalculator.IsPointAtMonitorEdge(mon, 1917, 500, DockEdge.Right, 2));
+        AssertEx.False(DockPositionCalculator.IsPointAtMonitorEdge(mon, 1916, 500, DockEdge.Right, 2));
+
+        // Popup inward expansion for all 4 edges
+        var anchor = new PhysicalRect(500, 500, 560, 560);
+        var (bLeft, bTop) = DockPositionCalculator.ClampPopupForDockEdge(mon, anchor, DockEdge.Bottom, 200, 120, marginPx: 8, gapPx: 10);
+        AssertEx.Equal(430, bLeft); // center 530 - 100
+        AssertEx.Equal(370, bTop);  // 500 - 120 - 10 (upward)
+
+        var (tLeft, tTop) = DockPositionCalculator.ClampPopupForDockEdge(mon, anchor, DockEdge.Top, 200, 120, marginPx: 8, gapPx: 10);
+        AssertEx.Equal(430, tLeft);
+        AssertEx.Equal(570, tTop);  // 560 + 10 (downward)
+
+        var (lLeft, lTop) = DockPositionCalculator.ClampPopupForDockEdge(mon, anchor, DockEdge.Left, 200, 120, marginPx: 8, gapPx: 10);
+        AssertEx.Equal(570, lLeft); // 560 + 10 (rightward)
+        AssertEx.Equal(470, lTop);  // center 530 - 60
+
+        var (rLeft, rTop) = DockPositionCalculator.ClampPopupForDockEdge(mon, anchor, DockEdge.Right, 200, 120, marginPx: 8, gapPx: 10);
+        AssertEx.Equal(290, rLeft); // 500 - 200 - 10 (leftward)
+        AssertEx.Equal(470, rTop);
+    }
+
+    [TestFact]
+    public void VerticalAndHorizontalMagnificationVectors_AndRootBufferMarginsMatchDockEdge()
+    {
+        // Bottom -> upward (0, -1), origin (0.5, 1.0)
+        var vBottom = DockMagnificationCalculator.GetMagnificationVector(DockEdge.Bottom);
+        AssertEx.False(vBottom.IsVertical);
+        AssertEx.Near(0.5, vBottom.OriginX);
+        AssertEx.Near(1.0, vBottom.OriginY);
+        AssertEx.Near(0.0, vBottom.LiftDirX);
+        AssertEx.Near(-1.0, vBottom.LiftDirY);
+
+        // Top -> downward (0, +1), origin (0.5, 0.0)
+        var vTop = DockMagnificationCalculator.GetMagnificationVector(DockEdge.Top);
+        AssertEx.False(vTop.IsVertical);
+        AssertEx.Near(0.5, vTop.OriginX);
+        AssertEx.Near(0.0, vTop.OriginY);
+        AssertEx.Near(0.0, vTop.LiftDirX);
+        AssertEx.Near(1.0, vTop.LiftDirY);
+
+        // Left -> rightward (+1, 0), origin (0.0, 0.5)
+        var vLeft = DockMagnificationCalculator.GetMagnificationVector(DockEdge.Left);
+        AssertEx.True(vLeft.IsVertical);
+        AssertEx.Near(0.0, vLeft.OriginX);
+        AssertEx.Near(0.5, vLeft.OriginY);
+        AssertEx.Near(1.0, vLeft.LiftDirX);
+        AssertEx.Near(0.0, vLeft.LiftDirY);
+
+        // Right -> leftward (-1, 0), origin (1.0, 0.5)
+        var vRight = DockMagnificationCalculator.GetMagnificationVector(DockEdge.Right);
+        AssertEx.True(vRight.IsVertical);
+        AssertEx.Near(1.0, vRight.OriginX);
+        AssertEx.Near(0.5, vRight.OriginY);
+        AssertEx.Near(-1.0, vRight.LiftDirX);
+        AssertEx.Near(0.0, vRight.LiftDirY);
+
+        // Lift offset vectors at scale=1.5, lift=14px => magnitude 7.0 along inward normal
+        var (lx, ly) = DockMagnificationCalculator.ComputeLiftOffset(DockEdge.Left, 1.5, 14.0);
+        AssertEx.Near(7.0, lx);
+        AssertEx.Near(0.0, ly);
+
+        var (rx, ry) = DockMagnificationCalculator.ComputeLiftOffset(DockEdge.Right, 1.5, 14.0);
+        AssertEx.Near(-7.0, rx);
+        AssertEx.Near(0.0, ry);
+
+        var (tx, ty) = DockMagnificationCalculator.ComputeLiftOffset(DockEdge.Top, 1.5, 14.0);
+        AssertEx.Near(0.0, tx);
+        AssertEx.Near(7.0, ty);
+
+        var (bx, by) = DockMagnificationCalculator.ComputeLiftOffset(DockEdge.Bottom, 1.5, 14.0);
+        AssertEx.Near(0.0, bx);
+        AssertEx.Near(-7.0, by);
+
+        // Vertical axis cosine wave scales (Y coordinates)
+        var yCenters = new double[] { 40, 100, 160, 220 };
+        var vScales = DockMagnificationCalculator.ComputeScales(mouseX: 100, iconCentersX: yCenters, enabled: true, maxScale: 1.5, radius: 120);
+        AssertEx.Near(1.5, vScales[1]);
+        AssertEx.Near(vScales[0], vScales[2]);
+        AssertEx.Near(1.0, vScales[3]);
+
+        // Root headroom margins place magnification buffer on the inward side
+        var metrics = DockLayoutMetrics.Calculate(dockScale: 1.0, maxMagnificationScale: 1.5, enableMagnification: true);
+        AssertEx.Near(metrics.TopBufferHeight, metrics.GetRootBufferMargins(DockEdge.Bottom).Top);
+        AssertEx.Near(metrics.TopBufferHeight, metrics.GetRootBufferMargins(DockEdge.Top).Bottom);
+        AssertEx.Near(metrics.TopBufferHeight, metrics.GetRootBufferMargins(DockEdge.Left).Right);
+        AssertEx.Near(metrics.TopBufferHeight, metrics.GetRootBufferMargins(DockEdge.Right).Left);
+
+        // Compact date format for narrow vertical Dock
+        AssertEx.Equal("11/30", DockClockFormatter.FormatCompactDate(new DateTime(2026, 11, 30, 17, 25, 0)));
+    }
+
+    [TestFact]
+    public void DockV030EdgeLayerAndNativeIconPersistence_RoundTripAndSanitizeCleanly()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "DeskGridTests_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var svc = new ConfigService(tempDir);
+            var cfg = svc.LoadOrCreate(FirstRunInitializer.CreateDefaultConfig);
+
+            // Defaults
+            AssertEx.Equal(DockEdge.Bottom, cfg.Dock.DockEdge);
+            AssertEx.Equal(0, cfg.Dock.DockOffsetX);
+            AssertEx.Equal(0, cfg.Dock.DockOffsetY);
+            AssertEx.Equal(DockLayerMode.AlwaysOnTop, cfg.Dock.LayerMode);
+            AssertEx.False(cfg.HideNativeDesktopIcons);
+
+            // Persist modified v0.3.0 fields
+            cfg.HideNativeDesktopIcons = true;
+            cfg.Dock.DockEdge = DockEdge.Left;
+            cfg.Dock.DockOffsetX = 32;
+            cfg.Dock.DockOffsetY = -140;
+            cfg.Dock.LayerMode = DockLayerMode.DesktopOnly;
+            svc.Save(cfg);
+
+            var reloaded = svc.LoadOrCreate(() => new AppConfig());
+            AssertEx.True(reloaded.HideNativeDesktopIcons);
+            AssertEx.Equal(DockEdge.Left, reloaded.Dock.DockEdge);
+            AssertEx.Equal(32, reloaded.Dock.DockOffsetX);
+            AssertEx.Equal(-140, reloaded.Dock.DockOffsetY);
+            AssertEx.Equal(DockLayerMode.DesktopOnly, reloaded.Dock.LayerMode);
+
+            // Out-of-range offsets clamp to [-500, 500] and legacy config without new fields defaults cleanly
+            File.WriteAllText(
+                svc.ConfigFilePath,
+                """{ "schemaVersion": 2, "showDock": true, "dock": { "dockEdge": "right", "dockOffsetX": 999, "dockOffsetY": -999, "layerMode": "desktopOnly" } }""");
+            var clamped = svc.LoadOrCreate(() => new AppConfig());
+            AssertEx.False(clamped.HideNativeDesktopIcons);
+            AssertEx.Equal(DockEdge.Right, clamped.Dock.DockEdge);
+            AssertEx.Equal(500, clamped.Dock.DockOffsetX);
+            AssertEx.Equal(-500, clamped.Dock.DockOffsetY);
+            AssertEx.Equal(DockLayerMode.DesktopOnly, clamped.Dock.LayerMode);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    private sealed class FakeNativeDesktopIconService : INativeDesktopIconService
+    {
+        private int _readyAfterChecks;
+        private int _checks;
+
+        public FakeNativeDesktopIconService(int readyAfterChecks)
+        {
+            _readyAfterChecks = readyAfterChecks;
+        }
+
+        public bool IconsVisible { get; private set; } = true;
+        public int ReadinessChecks => _checks;
+
+        public bool IsDesktopShellReady()
+        {
+            _checks++;
+            return _checks >= _readyAfterChecks;
+        }
+
+        public bool AreIconsVisible() => IconsVisible;
+
+        public bool SetIconsVisible(bool visible)
+        {
+            if (_checks < _readyAfterChecks)
+                return true;
+            IconsVisible = visible;
+            return IconsVisible;
+        }
+
+        public bool ToggleIcons() => SetIconsVisible(!IconsVisible);
+    }
+
+    [TestFact]
+    public async Task NativeIconRestoreCoordinator_RetriesUntilDesktopShellReadyAndRespectsCancellation()
+    {
+        // Case 1: Shell already ready -> hides immediately on first attempt
+        var readySvc = new FakeNativeDesktopIconService(readyAfterChecks: 1);
+        AssertEx.True(NativeIconRestoreCoordinator.TryHideImmediately(readySvc));
+        AssertEx.False(readySvc.IconsVisible);
+
+        // Case 2: Shell becomes ready on 3rd poll (simulating Explorer boot startup delay)
+        var delayedSvc = new FakeNativeDesktopIconService(readyAfterChecks: 3);
+        var shouldHide = true;
+        var hidden = await NativeIconRestoreCoordinator.EnsureHiddenWithRetryAsync(
+            delayedSvc,
+            () => shouldHide,
+            retryIntervalMs: 15,
+            maxWaitMs: 1500);
+        AssertEx.True(hidden);
+        AssertEx.False(delayedSvc.IconsVisible);
+        AssertEx.True(delayedSvc.ReadinessChecks >= 3);
+
+        // Case 3: User toggles preference off (or exits) before shell becomes ready -> stops cleanly
+        var neverReadySvc = new FakeNativeDesktopIconService(readyAfterChecks: 999);
+        using var cts = new CancellationTokenSource(50);
+        var cancelledResult = await NativeIconRestoreCoordinator.EnsureHiddenWithRetryAsync(
+            neverReadySvc,
+            () => true,
+            retryIntervalMs: 15,
+            maxWaitMs: 2000,
+            cancellationToken: cts.Token);
+        AssertEx.False(cancelledResult);
+        AssertEx.True(neverReadySvc.IconsVisible);
     }
 }

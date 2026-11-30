@@ -233,6 +233,10 @@ public sealed class ConfigService
 
         config.Appearance.DefaultBoxOpacity = Math.Clamp(config.Appearance.DefaultBoxOpacity, 0.15, 0.90);
         config.Behavior.GridSnapStep = Math.Clamp(config.Behavior.GridSnapStep, 4, 48);
+        config.Dock.DockEdge = Enum.IsDefined(config.Dock.DockEdge) ? config.Dock.DockEdge : DockEdge.Bottom;
+        config.Dock.DockOffsetX = Math.Clamp(config.Dock.DockOffsetX, DockConfig.MinDockOffset, DockConfig.MaxDockOffset);
+        config.Dock.DockOffsetY = Math.Clamp(config.Dock.DockOffsetY, DockConfig.MinDockOffset, DockConfig.MaxDockOffset);
+        config.Dock.LayerMode = Enum.IsDefined(config.Dock.LayerMode) ? config.Dock.LayerMode : DockLayerMode.AlwaysOnTop;
         config.Dock.MultiMonitorMode = DockMultiMonitorModes.Normalize(config.Dock.MultiMonitorMode);
         config.Dock.DockScale = DockLayoutMetrics.ClampScale(config.Dock.DockScale);
         config.Dock.BaseIconSize = Math.Clamp(config.Dock.BaseIconSize, 32, 64);

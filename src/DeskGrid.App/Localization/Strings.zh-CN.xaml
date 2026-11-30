@@ -2,12 +2,28 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     xmlns:sys="clr-namespace:System;assembly=mscorlib">
 
+    <!-- 桌面交互设置项（简体中文） -->
+    <sys:String x:Key="StrSettingsHideNativeDesktopIcons">隐藏系统原生桌面图标（启动与开机自启时自动记住，安全退出时自动恢复显示）</sys:String>
+
     <!-- Dock 栏设置项（简体中文） -->
+    <sys:String x:Key="StrSettingsDockEnable">启用悬浮 Dock 栏</sys:String>
+    <sys:String x:Key="StrSettingsDockEdgeLabel">停靠位置</sys:String>
+    <sys:String x:Key="StrSettingsDockEdgeBottom">屏幕底部</sys:String>
+    <sys:String x:Key="StrSettingsDockEdgeTop">屏幕顶部</sys:String>
+    <sys:String x:Key="StrSettingsDockEdgeLeft">屏幕左侧</sys:String>
+    <sys:String x:Key="StrSettingsDockEdgeRight">屏幕右侧</sys:String>
+    <sys:String x:Key="StrSettingsDockOffsetXLabel">水平微调偏移 (X)</sys:String>
+    <sys:String x:Key="StrSettingsDockOffsetYLabel">垂直微调偏移 (Y)</sys:String>
+    <sys:String x:Key="StrSettingsDockOffsetReset">重置居中 (归零)</sys:String>
+    <sys:String x:Key="StrSettingsDockLayerModeLabel">显示层级</sys:String>
+    <sys:String x:Key="StrSettingsDockLayerAlwaysOnTop">始终悬浮置顶</sys:String>
+    <sys:String x:Key="StrSettingsDockLayerDesktopOnly">仅贴桌面（置于所有窗口下方）</sys:String>
+    <sys:String x:Key="StrSettingsDockLayerHint">「始终悬浮置顶」使 Dock 始终浮于普通应用窗口上方；「仅贴桌面」将 Dock 置于所有页面下方（免疫 Win+D），可配合「鼠标触边临时呼出」随时临时置顶。</sys:String>
     <sys:String x:Key="StrSettingsDockMultiMonitorLabel">多显示器显示模式</sys:String>
     <sys:String x:Key="StrSettingsDockMultiMonitorPrimaryOnly">仅主显示器</sys:String>
     <sys:String x:Key="StrSettingsDockMultiMonitorAllMonitors">所有显示器</sys:String>
     <sys:String x:Key="StrSettingsDockMultiMonitorFollowMouse">跟随鼠标所在屏幕</sys:String>
     <sys:String x:Key="StrSettingsDockScaleLabel">Dock 栏尺寸大小</sys:String>
-    <sys:String x:Key="StrSettingsDockRevealOnBottomEdge">全屏隐藏时，鼠标滑到屏幕最底部临时显示 Dock 栏</sys:String>
+    <sys:String x:Key="StrSettingsDockRevealOnBottomEdge">全屏隐藏或贴桌面时，鼠标滑到停靠屏幕边缘临时置顶呼出 Dock 栏</sys:String>
 
 </ResourceDictionary>

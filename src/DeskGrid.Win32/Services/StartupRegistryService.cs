@@ -21,7 +21,7 @@ public sealed class StartupRegistryService : IStartupService
             ?? Registry.CurrentUser.CreateSubKey(RunKeyPath, writable: true);
 
         if (enabled)
-            key.SetValue(AppValueName, $"\"{executablePath}\"", RegistryValueKind.String);
+            key.SetValue(AppValueName, $"\"{executablePath}\" --autostart", RegistryValueKind.String);
         else
             key.DeleteValue(AppValueName, throwOnMissingValue: false);
     }

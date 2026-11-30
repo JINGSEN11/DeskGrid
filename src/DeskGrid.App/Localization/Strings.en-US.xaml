@@ -2,12 +2,28 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     xmlns:sys="clr-namespace:System;assembly=mscorlib">
 
+    <!-- Desktop Behavior Settings (English) -->
+    <sys:String x:Key="StrSettingsHideNativeDesktopIcons">Hide native Windows desktop icons (remembered on launch &amp; startup, auto-restored on Safe Exit)</sys:String>
+
     <!-- Dock Settings (English) -->
+    <sys:String x:Key="StrSettingsDockEnable">Enable Floating Dock</sys:String>
+    <sys:String x:Key="StrSettingsDockEdgeLabel">Dock Position</sys:String>
+    <sys:String x:Key="StrSettingsDockEdgeBottom">Bottom of Screen</sys:String>
+    <sys:String x:Key="StrSettingsDockEdgeTop">Top of Screen</sys:String>
+    <sys:String x:Key="StrSettingsDockEdgeLeft">Left of Screen</sys:String>
+    <sys:String x:Key="StrSettingsDockEdgeRight">Right of Screen</sys:String>
+    <sys:String x:Key="StrSettingsDockOffsetXLabel">Horizontal Offset (X)</sys:String>
+    <sys:String x:Key="StrSettingsDockOffsetYLabel">Vertical Offset (Y)</sys:String>
+    <sys:String x:Key="StrSettingsDockOffsetReset">Reset to Center (0)</sys:String>
+    <sys:String x:Key="StrSettingsDockLayerModeLabel">Display Layer</sys:String>
+    <sys:String x:Key="StrSettingsDockLayerAlwaysOnTop">Always on Top</sys:String>
+    <sys:String x:Key="StrSettingsDockLayerDesktopOnly">Desktop Only (Behind All Windows)</sys:String>
+    <sys:String x:Key="StrSettingsDockLayerHint">"Always on Top" keeps the Dock floating above regular windows; "Desktop Only" places the Dock behind all app windows (Win+D immune) and supports temporary edge-hover reveal on top.</sys:String>
     <sys:String x:Key="StrSettingsDockMultiMonitorLabel">Multi-Monitor Display Mode</sys:String>
     <sys:String x:Key="StrSettingsDockMultiMonitorPrimaryOnly">Primary Display Only</sys:String>
     <sys:String x:Key="StrSettingsDockMultiMonitorAllMonitors">All Displays</sys:String>
     <sys:String x:Key="StrSettingsDockMultiMonitorFollowMouse">Follow Mouse Display</sys:String>
     <sys:String x:Key="StrSettingsDockScaleLabel">Dock Size Scale</sys:String>
-    <sys:String x:Key="StrSettingsDockRevealOnBottomEdge">Temporarily reveal Dock at the bottom screen edge while hidden in fullscreen</sys:String>
+    <sys:String x:Key="StrSettingsDockRevealOnBottomEdge">Temporarily reveal Dock on top at the docked screen edge while hidden in fullscreen or pinned to desktop</sys:String>
 
 </ResourceDictionary>

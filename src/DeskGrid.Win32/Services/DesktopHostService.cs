@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
@@ -22,6 +23,9 @@ public sealed class GlobalMouseButtonEventArgs : EventArgs
 
 public sealed class DesktopHostService : IDisposable
 {
+    private static readonly ConcurrentDictionary<nint, byte> HookedDockHwnds = new();
+    private static readonly ConcurrentDictionary<nint, byte> DesktopPinnedDockHwnds = new();
+
     private nint _mouseHook;
     private NativeMethods.LowLevelMouseProc? _mouseProc;
     private long _lastClickTick;
@@ -111,6 +115,109 @@ public sealed class DesktopHostService : IDisposable
         var exStyle = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE);
         exStyle = (exStyle | NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE) & ~NativeMethods.WS_EX_APPWINDOW;
         NativeMethods.SetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE, exStyle);
+
+        if (HookedDockHwnds.TryAdd(hwnd, 0))
+        {
+            var source = HwndSource.FromHwnd(hwnd);
+            source?.AddHook(DockLayerWndProc);
+        }
+    }
+
+    /// <summary>
+    /// Dynamically switches a DockWindow between AlwaysOnTop and DesktopOnly (HWND_BOTTOM + Win+D immune),
+    /// or temporarily elevates a DesktopOnly Dock to HWND_TOPMOST during edge-hotzone reveal — all live without restart.
+    /// </summary>
+    public static void ApplyDockLayerMode(Window window, bool desktopOnly, bool temporarilyTopmost = false)
+    {
+        var hwnd = new WindowInteropHelper(window).Handle;
+        var pinToDesktop = desktopOnly && !temporarilyTopmost;
+
+        if (hwnd == 0 || !NativeMethods.IsWindow(hwnd))
+        {
+            window.Topmost = !pinToDesktop;
+            return;
+        }
+
+        ConfigureFloatingDockWindow(window);
+
+        if (pinToDesktop)
+        {
+            DesktopPinnedDockHwnds[hwnd] = 0;
+
+            if (window.Topmost)
+                window.Topmost = false;
+
+            // Attach owner to Progman/WorkerW hosting SHELLDLL_DefView for Win+D Show Desktop immunity
+            var (desktopParent, _, _) = FindDesktopShellWindows();
+            if (desktopParent != 0)
+            {
+                var currentOwner = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GWLP_HWNDPARENT);
+                if (currentOwner != desktopParent)
+                    NativeMethods.SetWindowLongPtr(hwnd, NativeMethods.GWLP_HWNDPARENT, desktopParent);
+            }
+
+            NativeMethods.SetWindowPos(
+                hwnd,
+                NativeMethods.HWND_NOTOPMOST,
+                0, 0, 0, 0,
+                NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
+            SendToBottom(hwnd);
+        }
+        else
+        {
+            DesktopPinnedDockHwnds.TryRemove(hwnd, out _);
+
+            // Clear desktop owner so HWND_TOPMOST elevates freely above regular and fullscreen windows
+            var currentOwner = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GWLP_HWNDPARENT);
+            if (currentOwner != 0)
+                NativeMethods.SetWindowLongPtr(hwnd, NativeMethods.GWLP_HWNDPARENT, 0);
+
+            if (!window.Topmost)
+                window.Topmost = true;
+
+            NativeMethods.SetWindowPos(
+                hwnd,
+                NativeMethods.HWND_TOPMOST,
+                0, 0, 0, 0,
+                NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
+        }
+    }
+
+    public static void DetachDockLayerHook(Window window)
+    {
+        var hwnd = new WindowInteropHelper(window).Handle;
+        if (hwnd == 0)
+            return;
+
+        DesktopPinnedDockHwnds.TryRemove(hwnd, out _);
+        if (HookedDockHwnds.TryRemove(hwnd, out _))
+        {
+            try
+            {
+                HwndSource.FromHwnd(hwnd)?.RemoveHook(DockLayerWndProc);
+            }
+            catch
+            {
+                // Ignore during shutdown
+            }
+        }
+    }
+
+    private static nint DockLayerWndProc(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
+    {
+        if (msg == NativeMethods.WM_WINDOWPOSCHANGING && lParam != 0 && DesktopPinnedDockHwnds.ContainsKey(hwnd))
+        {
+            var pos = Marshal.PtrToStructure<NativeMethods.WINDOWPOS>(lParam);
+            pos.hwndInsertAfter = NativeMethods.HWND_BOTTOM;
+            Marshal.StructureToPtr(pos, lParam, false);
+        }
+        else if (msg == NativeMethods.WM_SYSCOMMAND && ((int)wParam & 0xFFF0) == NativeMethods.SC_MINIMIZE)
+        {
+            handled = true;
+            return 0;
+        }
+
+        return 0;
     }
 
     public static void BringWindowToForeground(Window window)

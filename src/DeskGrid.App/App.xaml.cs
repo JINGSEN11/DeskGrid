@@ -38,6 +38,7 @@ public partial class App : Application
 
     private DispatcherTimer? _followMouseTimer;
     private DispatcherTimer? _edgeRevealTimer;
+    private CancellationTokenSource? _nativeIconRestoreCts;
     private string? _pendingFollowMonitorDevice;
     private long _pendingFollowSinceMs;
     private int _lastFollowCursorX = int.MinValue;
@@ -48,10 +49,15 @@ public partial class App : Application
     private string _activeMultiMonitorMode = string.Empty;
     private bool _activeDockEnabled;
     private bool _displaySettingsSubscribed;
+    private bool _isAutostartLaunch;
+    private bool _backgroundMonitorsStarted;
 
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+
+        _isAutostartLaunch = e.Args.Any(arg =>
+            string.Equals(arg, "--autostart", StringComparison.OrdinalIgnoreCase));
 
         _singleInstanceMutex = new Mutex(initiallyOwned: true, SingleInstanceMutexName, out var createdNew);
         if (!createdNew)
@@ -78,6 +84,12 @@ public partial class App : Application
 
         _config = _configService.LoadOrCreate(() =>
             FirstRunInitializer.CreateDefaultConfig(SystemParameters.WorkArea.Width, SystemParameters.WorkArea.Height));
+
+        // Earliest stage: restore persisted "Hide Native Desktop Icons" preference immediately
+        // (with brief 300ms / 5s retry polling if Windows Explorer SHELLDLL_DefView is still initializing on boot).
+        if (_config.HideNativeDesktopIcons)
+            ApplyConfiguredNativeIconVisibility(retryIfNotReady: true);
+
         ThemePalette.ApplyToApplication(this, _config.Appearance.Theme);
 
         InitializeDomainAndUI();
@@ -99,17 +111,12 @@ public partial class App : Application
         _dockManager.DockChanged += (_, _) => Dispatcher.Invoke(RefreshAllDocks);
 
         _windowTracker.WindowsChanged += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Background, RefreshAllDocks);
-        _windowTracker.Start();
-
         _fullscreenMonitor.FullscreenMonitorsChanged += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Background, SyncFullscreenStateToDocks);
-        _fullscreenMonitor.Start();
-
         _desktopHost.EmptyDesktopDoubleClicked += (_, _) => Dispatcher.Invoke(() =>
         {
             if (_config.Behavior.DoubleClickDesktopToToggleBoxes)
                 ToggleAllBoxesVisibility();
         });
-        _desktopHost.StartEmptyDesktopDoubleClickMonitor(Dispatcher);
 
         // Prime cached monitor geometry once at startup (zero GDI enumeration during timer ticks)
         DisplayMonitorService.RefreshMonitors();
@@ -132,11 +139,10 @@ public partial class App : Application
         };
         _edgeRevealTimer.Tick += (_, _) => OnEdgeRevealTick();
 
-        // Spawn all boxes
+        // First-paint critical path: spawn desktop boxes & Dock windows immediately
         foreach (var box in _config.Boxes)
             SpawnBoxWindow(box);
 
-        // Spawn Dock instance(s) according to MultiMonitorMode
         ScheduleRebuildDockWindows(refreshDisplayCache: false);
 
         // Spawn System Tray
@@ -147,16 +153,31 @@ public partial class App : Application
             OpenCreateBoxDialog,
             ToggleAllBoxesVisibility,
             ToggleDockVisibility,
-            () =>
-            {
-                _nativeIcons.ToggleIcons();
-                UpdateAllDockQuickToolStates();
-            },
+            ToggleNativeDesktopIcons,
             EmergencyRestoreSystemState,
             ShowSettingsWindow,
             ShutdownSafely);
 
         ApplySystemSettings();
+
+        // Defer non-first-frame background hooks/monitors until right after initial windows render
+        Dispatcher.BeginInvoke(
+            _isAutostartLaunch ? DispatcherPriority.ApplicationIdle : DispatcherPriority.Background,
+            StartDeferredBackgroundMonitors);
+    }
+
+    private void StartDeferredBackgroundMonitors()
+    {
+        if (_backgroundMonitorsStarted)
+            return;
+
+        _backgroundMonitorsStarted = true;
+        _windowTracker.Start();
+        _fullscreenMonitor.Start();
+        _desktopHost.StartEmptyDesktopDoubleClickMonitor(Dispatcher);
+
+        RefreshAllDocks();
+        SyncFullscreenStateToDocks();
     }
 
     private void SpawnBoxWindow(BoxConfig box)
@@ -221,6 +242,67 @@ public partial class App : Application
         });
     }
 
+    private void ToggleNativeDesktopIcons()
+    {
+        CancelNativeIconRestoreLoop();
+        var nowVisible = _nativeIcons.ToggleIcons();
+        _config.HideNativeDesktopIcons = !nowVisible;
+        _configService.Save(_config);
+        UpdateAllDockQuickToolStates();
+        if (_settingsWindow is { IsClosed: false, IsLoaded: true })
+            _settingsWindow.SyncFromConfig();
+    }
+
+    private void CancelNativeIconRestoreLoop()
+    {
+        var cts = Interlocked.Exchange(ref _nativeIconRestoreCts, null);
+        if (cts is not null)
+        {
+            try { cts.Cancel(); } catch { }
+            try { cts.Dispose(); } catch { }
+        }
+    }
+
+    private void ApplyConfiguredNativeIconVisibility(bool retryIfNotReady)
+    {
+        CancelNativeIconRestoreLoop();
+
+        if (!_config.HideNativeDesktopIcons)
+        {
+            _nativeIcons.SetIconsVisible(true);
+            UpdateAllDockQuickToolStates();
+            return;
+        }
+
+        if (NativeIconRestoreCoordinator.TryHideImmediately(_nativeIcons))
+        {
+            UpdateAllDockQuickToolStates();
+            return;
+        }
+
+        if (!retryIfNotReady)
+            return;
+
+        var cts = new CancellationTokenSource();
+        _nativeIconRestoreCts = cts;
+        var token = cts.Token;
+
+        _ = Task.Run(async () =>
+        {
+            var hidden = await NativeIconRestoreCoordinator.EnsureHiddenWithRetryAsync(
+                _nativeIcons,
+                () => _config is not null && _config.HideNativeDesktopIcons,
+                NativeIconRestoreCoordinator.DefaultRetryIntervalMs,
+                NativeIconRestoreCoordinator.DefaultMaxWaitMs,
+                token).ConfigureAwait(false);
+
+            if (hidden && !token.IsCancellationRequested)
+            {
+                _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, UpdateAllDockQuickToolStates);
+            }
+        }, token);
+    }
+
     private DockWindow CreateDockWindow(DisplayMonitorInfo monitor)
     {
         return new DockWindow(
@@ -229,6 +311,7 @@ public partial class App : Application
             _windowTracker,
             _nativeIcons,
             _shellService,
+            ToggleNativeDesktopIcons,
             ToggleAllBoxesVisibility,
             OpenCreateBoxDialog,
             ShowSettingsWindow,
@@ -349,9 +432,8 @@ public partial class App : Application
 
         var shouldPollEdgeReveal = _config.ShowDock &&
                                    _config.Dock.Enabled &&
-                                   _config.Dock.AutoHideOnFullscreen &&
                                    _config.Dock.RevealDockOnBottomEdge &&
-                                   _dockWindows.Any(d => !d.IsClosed && (d.IsFullscreenHidden || d.IsTemporarilyRevealed));
+                                   _dockWindows.Any(d => d.NeedsEdgeRevealPolling);
         if (shouldPollEdgeReveal)
         {
             if (_edgeRevealTimer is not null && !_edgeRevealTimer.IsEnabled)
@@ -446,8 +528,7 @@ public partial class App : Application
 
     private void OnEdgeRevealTick()
     {
-        if (!_config.ShowDock || !_config.Dock.Enabled ||
-            !_config.Dock.AutoHideOnFullscreen || !_config.Dock.RevealDockOnBottomEdge)
+        if (!_config.ShowDock || !_config.Dock.Enabled || !_config.Dock.RevealDockOnBottomEdge)
         {
             _edgeRevealTimer?.Stop();
             return;
@@ -468,7 +549,7 @@ public partial class App : Application
             if (dock.IsClosed)
                 continue;
 
-            if (dock.IsFullscreenHidden || dock.IsTemporarilyRevealed)
+            if (dock.NeedsEdgeRevealPolling)
             {
                 anyNeedsPolling = true;
                 if (!cursorMoved && !dock.HasActiveEdgeRevealCountdown)
@@ -601,6 +682,7 @@ public partial class App : Application
                 ApplyGlobalBoxOpacityLive,
                 ApplyDockScaleLive,
                 ApplyDockMagnificationScaleLive,
+                ApplyDockOffsetLive,
                 ReplaceConfigAndReload,
                 EmergencyRestoreSystemState,
                 ShutdownSafely);
@@ -752,6 +834,19 @@ public partial class App : Application
         }
     }
 
+    private void ApplyDockOffsetLive(int offsetX, int offsetY)
+    {
+        var clampedX = Math.Clamp(offsetX, DockConfig.MinDockOffset, DockConfig.MaxDockOffset);
+        var clampedY = Math.Clamp(offsetY, DockConfig.MinDockOffset, DockConfig.MaxDockOffset);
+        _config.Dock.DockOffsetX = clampedX;
+        _config.Dock.DockOffsetY = clampedY;
+        foreach (var dock in _dockWindows)
+        {
+            if (!dock.IsClosed)
+                dock.ApplyDockOffset(clampedX, clampedY);
+        }
+    }
+
     private void ApplyAllSettingsLive()
     {
         ThemePalette.ApplyToApplication(this, _config.Appearance.Theme);
@@ -760,6 +855,10 @@ public partial class App : Application
 
         foreach (var win in _boxWindows.Values)
             win.ApplyVisualSettings();
+
+        var currentlyHidden = !_nativeIcons.AreIconsVisible();
+        if (_config.HideNativeDesktopIcons != currentlyHidden)
+            ApplyConfiguredNativeIconVisibility(retryIfNotReady: false);
 
         var desiredEnabled = _config.ShowDock && _config.Dock.Enabled;
         var desiredMode = DockMultiMonitorModes.Normalize(_config.Dock.MultiMonitorMode);
@@ -849,19 +948,28 @@ public partial class App : Application
             SpawnBoxWindow(box);
 
         ScheduleRebuildDockWindows(refreshDisplayCache: true);
+        ApplyConfiguredNativeIconVisibility(retryIfNotReady: false);
         ApplySystemSettings();
     }
 
     private void EmergencyRestoreSystemState()
     {
+        CancelNativeIconRestoreLoop();
         _taskbarService.RestoreTaskbar();
         _nativeIcons.SetIconsVisible(true);
+        _config.HideNativeDesktopIcons = false;
+        _configService.Save(_config);
         UpdateAllDockQuickToolStates();
+        if (_settingsWindow is { IsClosed: false, IsLoaded: true })
+            _settingsWindow.SyncFromConfig();
         RepositionAllDocks();
     }
 
     private void SafeRestoreSystemState()
     {
+        // Safety red line: always restore native taskbar and desktop icons on exit,
+        // WITHOUT overwriting _config.HideNativeDesktopIcons so user preference persists next launch.
+        try { CancelNativeIconRestoreLoop(); } catch { }
         try { _taskbarService?.RestoreIfHidden(); } catch { }
         try { _nativeIcons?.SetIconsVisible(true); } catch { }
     }

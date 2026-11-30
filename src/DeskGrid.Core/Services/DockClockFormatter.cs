@@ -22,6 +22,11 @@ public static class DockClockFormatter
         return now.ToString("M月d日 ddd", ZhCnCulture);
     }
 
+    public static string FormatCompactDate(DateTime now)
+    {
+        return now.ToString("M/d", CultureInfo.InvariantCulture);
+    }
+
     public static string FormatTooltip(DateTime now, bool use24Hour)
     {
         var datePart = now.ToString("yyyy年M月d日 dddd", ZhCnCulture);

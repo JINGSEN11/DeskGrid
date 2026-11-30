@@ -28,6 +28,7 @@ public partial class DockWindow : Window
     private readonly ShellIconService _shellService;
     private readonly DesktopHostService? _desktopHost;
 
+    private readonly Action _onToggleNativeIcons;
     private readonly Action _onToggleBoxes;
     private readonly Action _onCreateBox;
     private readonly Action _onOpenSettings;
@@ -36,14 +37,16 @@ public partial class DockWindow : Window
 
     private readonly DispatcherTimer _clockTimer;
     private readonly DockEdgeRevealStateMachine _edgeRevealStateMachine = new();
+    private readonly DockEdgeRevealStateMachine _desktopLayerRevealStateMachine = new();
     private readonly DockPositionGuard _positionGuard = new();
+    private readonly List<(ContentControl IconHost, DockSlotItem Slot, int RequestPx, string RequestTag)> _deferredIconRequests = [];
     private CancellationTokenSource _iconLoadCts = new();
     private DisplayMonitorInfo _targetMonitor;
     private DockLayoutMetrics _layoutMetrics;
     private PhysicalRect? _cachedWindowPhysicalRect;
     private nint _registeredHwnd;
     private bool _isFullscreenOnMonitor;
-    private bool _baselineTopmost = true;
+    private bool _hasRenderedFirstFrame;
     private bool _isClosed;
     private bool _repositionScheduled;
     private bool _dpiRefreshScheduled;
@@ -70,8 +73,20 @@ public partial class DockWindow : Window
     public DisplayMonitorInfo TargetMonitor => _targetMonitor;
     public bool IsClosed => _isClosed;
     public bool IsFullscreenHidden => _isFullscreenOnMonitor && _appConfig.Dock.AutoHideOnFullscreen;
-    public bool IsTemporarilyRevealed => _edgeRevealStateMachine.State == DockEdgeRevealVisualState.TemporarilyRevealed;
-    public bool HasActiveEdgeRevealCountdown => _edgeRevealStateMachine.HasPendingTransition;
+    public bool IsTemporarilyRevealed =>
+        _edgeRevealStateMachine.State == DockEdgeRevealVisualState.TemporarilyRevealed ||
+        _desktopLayerRevealStateMachine.State == DockEdgeRevealVisualState.TemporarilyRevealed;
+    public bool HasActiveEdgeRevealCountdown =>
+        _edgeRevealStateMachine.HasPendingTransition ||
+        _desktopLayerRevealStateMachine.HasPendingTransition;
+    public bool NeedsEdgeRevealPolling =>
+        !_isClosed &&
+        _appConfig.ShowDock &&
+        _appConfig.Dock.Enabled &&
+        _appConfig.Dock.RevealDockOnBottomEdge &&
+        (IsFullscreenHidden ||
+         IsTemporarilyRevealed ||
+         _appConfig.Dock.LayerMode == DockLayerMode.DesktopOnly);
     public bool HasActiveOverlay =>
         PowerMenuPopup.IsOpen ||
         _isPowerConfirmDialogOpen ||
@@ -85,6 +100,7 @@ public partial class DockWindow : Window
         IWindowTracker windowTracker,
         INativeDesktopIconService nativeIcons,
         ShellIconService shellService,
+        Action onToggleNativeIcons,
         Action onToggleBoxes,
         Action onCreateBox,
         Action onOpenSettings,
@@ -101,21 +117,29 @@ public partial class DockWindow : Window
         _nativeIcons = nativeIcons;
         _shellService = shellService;
         _desktopHost = desktopHost;
+        _onToggleNativeIcons = onToggleNativeIcons;
         _onToggleBoxes = onToggleBoxes;
         _onCreateBox = onCreateBox;
         _onOpenSettings = onOpenSettings;
         _onShowSystemTaskbar = onShowSystemTaskbar;
         _onSafeExit = onSafeExit;
         _targetMonitor = targetMonitor ?? DisplayMonitorService.GetPrimaryMonitor();
-        _baselineTopmost = Topmost;
+        Topmost = _appConfig.Dock.LayerMode != DockLayerMode.DesktopOnly;
         WindowStartupLocation = WindowStartupLocation.Manual;
 
+        var isVerticalInit = DockMagnificationCalculator.IsVerticalEdge(_appConfig.Dock.DockEdge);
+        var initW = isVerticalInit ? 110.0 : 420.0;
+        var initH = isVerticalInit ? 420.0 : 110.0;
+
         // Initialize DIP coordinates inside target monitor bounds before HWND creation to avoid primary-to-secondary flash
-        var initialPlacement = DockPositionCalculator.CalculateBottomPlacement(
+        var initialPlacement = DockPositionCalculator.CalculatePlacement(
             _targetMonitor,
-            windowDipWidth: 420,
-            windowDipHeight: 110,
-            autoHideSystemTaskbar: _appConfig.Dock.AutoHideSystemTaskbar);
+            windowDipWidth: initW,
+            windowDipHeight: initH,
+            autoHideSystemTaskbar: _appConfig.Dock.AutoHideSystemTaskbar,
+            dockEdge: _appConfig.Dock.DockEdge,
+            offsetX: _appConfig.Dock.DockOffsetX,
+            offsetY: _appConfig.Dock.DockOffsetY);
         Left = initialPlacement.DipLeft;
         Top = initialPlacement.DipTop;
 
@@ -134,6 +158,7 @@ public partial class DockWindow : Window
                 return;
 
             DesktopHostService.ConfigureFloatingDockWindow(this);
+            ApplyEffectiveLayerMode();
             _registeredHwnd = new WindowInteropHelper(this).Handle;
             if (_registeredHwnd != 0)
                 _windowTracker.RegisterExcludedWindow(_registeredHwnd);
@@ -141,11 +166,15 @@ public partial class DockWindow : Window
             // Pre-position HWND directly onto target monitor in physical coordinates before WPF completes layout/DPI negotiation
             _positionGuard.TryExecute(() =>
             {
-                var pre = DockPositionCalculator.CalculateBottomPlacement(
+                var vertical = DockMagnificationCalculator.IsVerticalEdge(_appConfig.Dock.DockEdge);
+                var pre = DockPositionCalculator.CalculatePlacement(
                     _targetMonitor,
-                    ActualWidth > 0 ? ActualWidth : 420,
-                    ActualHeight > 0 ? ActualHeight : 110,
-                    _appConfig.Dock.AutoHideSystemTaskbar);
+                    ActualWidth > 0 ? ActualWidth : (vertical ? 110 : 420),
+                    ActualHeight > 0 ? ActualHeight : (vertical ? 420 : 110),
+                    _appConfig.Dock.AutoHideSystemTaskbar,
+                    _appConfig.Dock.DockEdge,
+                    _appConfig.Dock.DockOffsetX,
+                    _appConfig.Dock.DockOffsetY);
                 DisplayMonitorService.MoveWindowPhysical(this, pre.PhysicalLeft, pre.PhysicalTop);
             });
         };
@@ -158,7 +187,16 @@ public partial class DockWindow : Window
             RefreshDock();
             ScheduleReposition();
         };
-        ContentRendered += (_, _) => ScheduleReposition();
+        ContentRendered += (_, _) =>
+        {
+            if (_isClosed)
+                return;
+
+            _hasRenderedFirstFrame = true;
+            ScheduleReposition();
+            if (_deferredIconRequests.Count > 0)
+                Dispatcher.BeginInvoke(DispatcherPriority.Background, FlushDeferredIconLoads);
+        };
         SizeChanged += (_, _) =>
         {
             if (!_isClosed && !_positionGuard.IsUpdatingPosition)
@@ -182,7 +220,9 @@ public partial class DockWindow : Window
         _isClosed = true;
         _repositionScheduled = false;
         _dpiRefreshScheduled = false;
+        _deferredIconRequests.Clear();
         UnsubscribeGlobalMouseDismiss();
+        DesktopHostService.DetachDockLayerHook(this);
 
         try { _iconLoadCts.Cancel(); } catch { }
         try { _iconLoadCts.Dispose(); } catch { }
@@ -300,24 +340,46 @@ public partial class DockWindow : Window
         PinnedPanel.MaxScale = clamped;
         RunningPanel.MaxScale = clamped;
         _layoutMetrics = ComputeCurrentLayoutMetrics(overrideMaxMagScale: clamped);
-        DockRootGrid.Margin = new Thickness(
-            _layoutMetrics.SideBufferWidth,
-            _layoutMetrics.TopBufferHeight,
-            _layoutMetrics.SideBufferWidth,
-            _layoutMetrics.BottomBufferHeight);
+        var margins = _layoutMetrics.GetRootBufferMargins(_appConfig.Dock.DockEdge);
+        DockRootGrid.Margin = new Thickness(margins.Left, margins.Top, margins.Right, margins.Bottom);
         RepositionDock();
+    }
+
+    public void ApplyDockOffset(int offsetX, int offsetY)
+    {
+        _appConfig.Dock.DockOffsetX = Math.Clamp(offsetX, DockConfig.MinDockOffset, DockConfig.MaxDockOffset);
+        _appConfig.Dock.DockOffsetY = Math.Clamp(offsetY, DockConfig.MinDockOffset, DockConfig.MaxDockOffset);
+        RepositionDock();
+    }
+
+    public void ApplyEffectiveLayerMode()
+    {
+        if (_isClosed)
+            return;
+
+        var desktopOnly = _appConfig.Dock.LayerMode == DockLayerMode.DesktopOnly;
+        if (!desktopOnly)
+            _desktopLayerRevealStateMachine.Reset(isFullscreenHidden: false);
+
+        DesktopHostService.ApplyDockLayerMode(
+            this,
+            desktopOnly: desktopOnly,
+            temporarilyTopmost: IsTemporarilyRevealed);
     }
 
     public void ApplySettings()
     {
+        var edge = _appConfig.Dock.DockEdge;
         _layoutMetrics = ComputeCurrentLayoutMetrics();
         ApplyLayoutMetricsToChrome(_layoutMetrics);
 
+        PinnedPanel.DockEdge = edge;
         PinnedPanel.EnableMagnification = _appConfig.Dock.EnableMagnification;
         PinnedPanel.DockScale = _layoutMetrics.Scale;
         PinnedPanel.MaxScale = _appConfig.Dock.MagnificationScale;
         PinnedPanel.EffectRadius = _appConfig.Dock.MagnificationRadius;
 
+        RunningPanel.DockEdge = edge;
         RunningPanel.EnableMagnification = _appConfig.Dock.EnableMagnification;
         RunningPanel.DockScale = _layoutMetrics.Scale;
         RunningPanel.MaxScale = _appConfig.Dock.MagnificationScale;
@@ -341,44 +403,136 @@ public partial class DockWindow : Window
             RestoreBaselineTopmost();
             HideDock();
         }
+        else if (!_appConfig.Dock.RevealDockOnBottomEdge)
+        {
+            _desktopLayerRevealStateMachine.Reset(isFullscreenHidden: false);
+        }
+
+        ApplyEffectiveLayerMode();
         RepositionDock();
     }
 
     private void ApplyLayoutMetricsToChrome(DockLayoutMetrics m)
     {
-        DockRootGrid.Margin = new Thickness(m.SideBufferWidth, m.TopBufferHeight, m.SideBufferWidth, m.BottomBufferHeight);
+        var edge = _appConfig.Dock.DockEdge;
+        var isVertical = DockMagnificationCalculator.IsVerticalEdge(edge);
+
+        var buffers = m.GetRootBufferMargins(edge);
+        DockRootGrid.Margin = new Thickness(buffers.Left, buffers.Top, buffers.Right, buffers.Bottom);
 
         var pillCorner = new CornerRadius(m.PillCornerRadius);
         DockShadowBackdrop.CornerRadius = pillCorner;
         DockPill.CornerRadius = pillCorner;
         DockSheenBorder.CornerRadius = new CornerRadius(Math.Max(1.0, m.PillCornerRadius - 1.0));
-        DockContentPanel.Margin = new Thickness(m.PillPaddingHorizontal, m.PillPaddingVertical, m.PillPaddingHorizontal, m.PillPaddingVertical);
 
-        ApplyToolButtonMetrics(ToggleNativeIconsButton, m, isFirst: true);
-        ApplyToolButtonMetrics(ToggleBoxesButton, m, isFirst: false);
-        ApplyToolButtonMetrics(NewBoxButton, m, isFirst: false);
-        ApplyToolButtonMetrics(SettingsButton, m, isFirst: false);
+        DockContentPanel.Orientation = isVertical ? Orientation.Vertical : Orientation.Horizontal;
+        DockContentPanel.HorizontalAlignment = isVertical ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
+        DockContentPanel.VerticalAlignment = isVertical ? VerticalAlignment.Stretch : VerticalAlignment.Center;
+        DockContentPanel.Margin = isVertical
+            ? new Thickness(m.PillPaddingVertical, m.PillPaddingHorizontal, m.PillPaddingVertical, m.PillPaddingHorizontal)
+            : new Thickness(m.PillPaddingHorizontal, m.PillPaddingVertical, m.PillPaddingHorizontal, m.PillPaddingVertical);
 
-        var dividerMargin = new Thickness(m.DividerHorizontalMargin, 0, m.DividerHorizontalMargin, 0);
-        QuickToolsDivider.Height = m.DividerHeight;
-        QuickToolsDivider.Margin = dividerMargin;
-        RunningDivider.Height = m.DividerHeight;
-        RunningDivider.Margin = dividerMargin;
-        ClockDivider.Height = m.DividerHeight;
-        ClockDivider.Margin = dividerMargin;
+        QuickToolsPanel.Orientation = isVertical ? Orientation.Vertical : Orientation.Horizontal;
+        QuickToolsPanel.HorizontalAlignment = HorizontalAlignment.Center;
+        QuickToolsPanel.VerticalAlignment = VerticalAlignment.Center;
 
-        DockClockButton.Padding = new Thickness(m.ClockPaddingHorizontal, m.ClockPaddingVertical, m.ClockPaddingHorizontal, m.ClockPaddingVertical);
+        ApplyToolButtonMetrics(ToggleNativeIconsButton, m, isFirst: true, isVertical);
+        ApplyToolButtonMetrics(ToggleBoxesButton, m, isFirst: false, isVertical);
+        ApplyToolButtonMetrics(NewBoxButton, m, isFirst: false, isVertical);
+        ApplyToolButtonMetrics(SettingsButton, m, isFirst: false, isVertical);
+
+        ApplyDividerMetrics(QuickToolsDivider, m, isVertical);
+        ApplyDividerMetrics(RunningDivider, m, isVertical);
+        ApplyDividerMetrics(ClockDivider, m, isVertical);
+
+        if (isVertical)
+        {
+            var compactTimeSize = (_appConfig.Dock.ClockShowSeconds || !_appConfig.Dock.ClockUse24Hour)
+                ? Math.Round(9.5 * m.Scale, 1)
+                : Math.Round(11.5 * m.Scale, 1);
+            var compactDateSize = Math.Round(9.0 * m.Scale, 1);
+            var padH = Math.Round(4.0 * m.Scale, 1);
+            var padV = Math.Round(5.0 * m.Scale, 1);
+
+            DockClockButton.Padding = new Thickness(padH, padV, padH, padV);
+            DockClockButton.HorizontalAlignment = HorizontalAlignment.Center;
+            DockClockButton.VerticalAlignment = VerticalAlignment.Center;
+            DockClockButton.MaxWidth = Math.Round(m.TileWidth + 6.0 * m.Scale);
+            ClockTimeText.FontSize = compactTimeSize;
+            ClockDateText.FontSize = compactDateSize;
+        }
+        else
+        {
+            DockClockButton.Padding = new Thickness(m.ClockPaddingHorizontal, m.ClockPaddingVertical, m.ClockPaddingHorizontal, m.ClockPaddingVertical);
+            DockClockButton.HorizontalAlignment = HorizontalAlignment.Center;
+            DockClockButton.VerticalAlignment = VerticalAlignment.Center;
+            DockClockButton.MaxWidth = double.PositiveInfinity;
+            ClockTimeText.FontSize = m.ClockTimeFontSize;
+            ClockDateText.FontSize = m.ClockDateFontSize;
+        }
+
         DockClockButton.CornerRadius = new CornerRadius(m.ClockCornerRadius);
-        ClockTimeText.FontSize = m.ClockTimeFontSize;
-        ClockDateText.FontSize = m.ClockDateFontSize;
+        ApplyPowerPopupPlacementForEdge(edge);
     }
 
-    private static void ApplyToolButtonMetrics(Button button, DockLayoutMetrics m, bool isFirst)
+    private void ApplyPowerPopupPlacementForEdge(DockEdge edge)
+    {
+        switch (edge)
+        {
+            case DockEdge.Top:
+                PowerMenuPopup.Placement = PlacementMode.Bottom;
+                PowerMenuPopup.HorizontalOffset = 0;
+                PowerMenuPopup.VerticalOffset = 10;
+                break;
+
+            case DockEdge.Left:
+                PowerMenuPopup.Placement = PlacementMode.Right;
+                PowerMenuPopup.HorizontalOffset = 10;
+                PowerMenuPopup.VerticalOffset = 0;
+                break;
+
+            case DockEdge.Right:
+                PowerMenuPopup.Placement = PlacementMode.Left;
+                PowerMenuPopup.HorizontalOffset = -10;
+                PowerMenuPopup.VerticalOffset = 0;
+                break;
+
+            case DockEdge.Bottom:
+            default:
+                PowerMenuPopup.Placement = PlacementMode.Top;
+                PowerMenuPopup.HorizontalOffset = 0;
+                PowerMenuPopup.VerticalOffset = -10;
+                break;
+        }
+    }
+
+    private static void ApplyDividerMetrics(Border divider, DockLayoutMetrics m, bool isVertical)
+    {
+        if (isVertical)
+        {
+            divider.Width = m.DividerHeight;
+            divider.Height = 1.0;
+            divider.Margin = new Thickness(0, m.DividerHorizontalMargin, 0, m.DividerHorizontalMargin);
+        }
+        else
+        {
+            divider.Width = 1.0;
+            divider.Height = m.DividerHeight;
+            divider.Margin = new Thickness(m.DividerHorizontalMargin, 0, m.DividerHorizontalMargin, 0);
+        }
+
+        divider.HorizontalAlignment = HorizontalAlignment.Center;
+        divider.VerticalAlignment = VerticalAlignment.Center;
+    }
+
+    private static void ApplyToolButtonMetrics(Button button, DockLayoutMetrics m, bool isFirst, bool isVertical)
     {
         button.Width = m.ToolButtonSize;
         button.Height = m.ToolButtonSize;
         button.FontSize = m.ToolButtonFontSize;
-        button.Margin = isFirst ? new Thickness(0) : new Thickness(m.ToolButtonSpacing, 0, 0, 0);
+        button.Margin = isFirst
+            ? new Thickness(0)
+            : (isVertical ? new Thickness(0, m.ToolButtonSpacing, 0, 0) : new Thickness(m.ToolButtonSpacing, 0, 0, 0));
     }
 
     private void ApplyMetricsToPanelTiles(DockMagnifyingPanel panel, DockLayoutMetrics m)
@@ -392,9 +546,12 @@ public partial class DockWindow : Window
 
     private void ApplyTileLayoutMetrics(Border tile, DockSlotItem slot, DockLayoutMetrics m)
     {
+        var isVertical = DockMagnificationCalculator.IsVerticalEdge(_appConfig.Dock.DockEdge);
         tile.Width = m.TileWidth;
         tile.Height = m.TileHeight;
-        tile.Margin = new Thickness(m.TileHorizontalMargin, 0, m.TileHorizontalMargin, 0);
+        tile.Margin = isVertical
+            ? new Thickness(0, m.TileHorizontalMargin, 0, m.TileHorizontalMargin)
+            : new Thickness(m.TileHorizontalMargin, 0, m.TileHorizontalMargin, 0);
         tile.Padding = new Thickness(m.TilePaddingHorizontal, m.TilePaddingTop, m.TilePaddingHorizontal, m.TilePaddingBottom);
         tile.CornerRadius = new CornerRadius(m.TileCornerRadius);
 
@@ -451,8 +608,9 @@ public partial class DockWindow : Window
             return;
 
         var now = DateTime.Now;
+        var isVertical = DockMagnificationCalculator.IsVerticalEdge(_appConfig.Dock.DockEdge);
         var timeText = DockClockFormatter.FormatTime(now, _appConfig.Dock.ClockUse24Hour, _appConfig.Dock.ClockShowSeconds);
-        var dateText = DockClockFormatter.FormatDate(now);
+        var dateText = isVertical ? DockClockFormatter.FormatCompactDate(now) : DockClockFormatter.FormatDate(now);
         var tooltipText = DockClockFormatter.FormatTooltip(now, _appConfig.Dock.ClockUse24Hour);
 
         if (force || !string.Equals(_lastClockTimeText, timeText, StringComparison.Ordinal))
@@ -620,11 +778,14 @@ public partial class DockWindow : Window
             _targetMonitor = hostMonitor;
         }
 
-        var placement = DockPositionCalculator.CalculateBottomPlacement(
+        var placement = DockPositionCalculator.CalculatePlacement(
             monitor,
             dipWidth,
             dipHeight,
-            _appConfig.Dock.AutoHideSystemTaskbar);
+            _appConfig.Dock.AutoHideSystemTaskbar,
+            _appConfig.Dock.DockEdge,
+            _appConfig.Dock.DockOffsetX,
+            _appConfig.Dock.DockOffsetY);
 
         _positionGuard.TryExecute(() =>
         {
@@ -706,10 +867,11 @@ public partial class DockWindow : Window
         if (_isClosed || !_appConfig.ShowDock || !_appConfig.Dock.Enabled)
             return;
 
-        var isAtBottomEdge = DockPositionCalculator.IsPointAtMonitorBottomEdge(
+        var isAtEdge = DockPositionCalculator.IsPointAtMonitorEdge(
             _targetMonitor,
             cursorX,
             cursorY,
+            _appConfig.Dock.DockEdge,
             edgeTolerancePx: 2);
 
         var isInsideDock = false;
@@ -726,30 +888,54 @@ public partial class DockWindow : Window
             }
         }
 
-        var step = _edgeRevealStateMachine.Update(
-            nowMs: nowMs,
-            isFullscreenHiddenActive: _isFullscreenOnMonitor && _appConfig.Dock.AutoHideOnFullscreen,
-            revealOnBottomEdgeEnabled: _appConfig.Dock.RevealDockOnBottomEdge,
-            isCursorAtBottomEdge: isAtBottomEdge,
-            isCursorInsideDock: isInsideDock,
-            hasOpenInteractiveOverlay: HasActiveOverlay);
-
-        if (!step.StateChanged)
-            return;
-
-        switch (step.State)
+        // Branch 1: Fullscreen auto-hide reveal (temporary show + topmost above fullscreen app)
+        if (IsFullscreenHidden || _edgeRevealStateMachine.State == DockEdgeRevealVisualState.TemporarilyRevealed)
         {
-            case DockEdgeRevealVisualState.TemporarilyRevealed:
-                RevealTemporarilyOverFullscreen();
-                break;
+            _desktopLayerRevealStateMachine.Reset(isFullscreenHidden: false);
+            var step = _edgeRevealStateMachine.Update(
+                nowMs: nowMs,
+                isFullscreenHiddenActive: _isFullscreenOnMonitor && _appConfig.Dock.AutoHideOnFullscreen,
+                revealOnBottomEdgeEnabled: _appConfig.Dock.RevealDockOnBottomEdge,
+                isCursorAtBottomEdge: isAtEdge,
+                isCursorInsideDock: isInsideDock,
+                hasOpenInteractiveOverlay: HasActiveOverlay);
 
-            case DockEdgeRevealVisualState.FullscreenHidden:
-                HideBackToFullscreenQuietly();
-                break;
+            if (!step.StateChanged)
+                return;
 
-            case DockEdgeRevealVisualState.Normal:
-                RestoreNormalVisibility();
-                break;
+            switch (step.State)
+            {
+                case DockEdgeRevealVisualState.TemporarilyRevealed:
+                    RevealTemporarilyOverFullscreen();
+                    break;
+
+                case DockEdgeRevealVisualState.FullscreenHidden:
+                    HideBackToFullscreenQuietly();
+                    break;
+
+                case DockEdgeRevealVisualState.Normal:
+                    RestoreNormalVisibility();
+                    break;
+            }
+            return;
+        }
+
+        // Branch 2: DesktopOnly layer temporary topmost reveal on screen-edge hover
+        if (_appConfig.Dock.LayerMode == DockLayerMode.DesktopOnly)
+        {
+            var desktopStep = _desktopLayerRevealStateMachine.Update(
+                nowMs: nowMs,
+                isFullscreenHiddenActive: _appConfig.Dock.RevealDockOnBottomEdge,
+                revealOnBottomEdgeEnabled: _appConfig.Dock.RevealDockOnBottomEdge,
+                isCursorAtBottomEdge: isAtEdge,
+                isCursorInsideDock: isInsideDock,
+                hasOpenInteractiveOverlay: HasActiveOverlay);
+
+            if (desktopStep.StateChanged)
+            {
+                var temporarilyTopmost = desktopStep.State == DockEdgeRevealVisualState.TemporarilyRevealed;
+                DesktopHostService.ApplyDockLayerMode(this, desktopOnly: true, temporarilyTopmost: temporarilyTopmost);
+            }
         }
     }
 
@@ -758,7 +944,10 @@ public partial class DockWindow : Window
         CancelFadeAnimation();
         var wasVisible = IsVisible;
 
-        Topmost = true;
+        DesktopHostService.ApplyDockLayerMode(
+            this,
+            desktopOnly: _appConfig.Dock.LayerMode == DockLayerMode.DesktopOnly,
+            temporarilyTopmost: true);
         if (!wasVisible)
         {
             Opacity = 0.0;
@@ -767,7 +956,10 @@ public partial class DockWindow : Window
 
         ApplyClockSettings();
         RepositionDock();
-        DisplayMonitorService.SetWindowTopmostNoActivate(this, topmost: true);
+        DesktopHostService.ApplyDockLayerMode(
+            this,
+            desktopOnly: _appConfig.Dock.LayerMode == DockLayerMode.DesktopOnly,
+            temporarilyTopmost: true);
 
         var anim = new DoubleAnimation(Opacity, 1.0, TimeSpan.FromMilliseconds(150))
         {
@@ -826,8 +1018,7 @@ public partial class DockWindow : Window
 
     private void RestoreBaselineTopmost()
     {
-        Topmost = _baselineTopmost;
-        DisplayMonitorService.SetWindowTopmostNoActivate(this, _baselineTopmost);
+        ApplyEffectiveLayerMode();
     }
 
     public void HideDock()
@@ -857,11 +1048,14 @@ public partial class DockWindow : Window
 
     private Border BuildDockSlotElement(DockSlotItem slot, DockLayoutMetrics metrics)
     {
+        var isVertical = DockMagnificationCalculator.IsVerticalEdge(_appConfig.Dock.DockEdge);
         var tile = new Border
         {
             Width = metrics.TileWidth,
             Height = metrics.TileHeight,
-            Margin = new Thickness(metrics.TileHorizontalMargin, 0, metrics.TileHorizontalMargin, 0),
+            Margin = isVertical
+                ? new Thickness(0, metrics.TileHorizontalMargin, 0, metrics.TileHorizontalMargin)
+                : new Thickness(metrics.TileHorizontalMargin, 0, metrics.TileHorizontalMargin, 0),
             Padding = new Thickness(metrics.TilePaddingHorizontal, metrics.TilePaddingTop, metrics.TilePaddingHorizontal, metrics.TilePaddingBottom),
             CornerRadius = new CornerRadius(metrics.TileCornerRadius),
             Background = slot.IsActive ? (Brush)FindResource("DgHoverBrush") : Brushes.Transparent,
@@ -1058,6 +1252,38 @@ public partial class DockWindow : Window
         if (iconHost.Content is not Image)
             iconHost.Content = CreateSlotIconPlaceholder(slot, metrics);
 
+        // Defer uncached Shell COM icon extraction until after ContentRendered so initial Dock paint appears immediately
+        if (!_hasRenderedFirstFrame)
+        {
+            _deferredIconRequests.Add((iconHost, slot, requestPx, requestTag));
+            return;
+        }
+
+        QueueSlotIconExtraction(iconHost, slot, requestPx, requestTag);
+    }
+
+    private void FlushDeferredIconLoads()
+    {
+        if (_isClosed || _deferredIconRequests.Count == 0)
+            return;
+
+        var pending = _deferredIconRequests.ToArray();
+        _deferredIconRequests.Clear();
+
+        foreach (var (iconHost, slot, requestPx, requestTag) in pending)
+        {
+            if (_isClosed)
+                break;
+
+            if (!Equals(iconHost.Tag, requestTag))
+                continue;
+
+            QueueSlotIconExtraction(iconHost, slot, requestPx, requestTag);
+        }
+    }
+
+    private void QueueSlotIconExtraction(ContentControl iconHost, DockSlotItem slot, int requestPx, string requestTag)
+    {
         var ct = _iconLoadCts.Token;
         var slotIsRunning = slot.IsRunning;
         var hwnd = slot.PrimaryWindowHandle;
@@ -1198,21 +1424,33 @@ public partial class DockWindow : Window
         };
         UpdateGlobalMouseDismissSubscription();
 
-        var screenPt = anchor.PointToScreen(new Point(anchor.ActualWidth / 2.0, 0));
+        PhysicalRect anchorRect;
+        if (!TryGetElementPhysicalBounds(anchor, out anchorRect))
+        {
+            var topLeft = anchor.PointToScreen(new Point(0, 0));
+            var bottomRight = anchor.PointToScreen(new Point(Math.Max(1, anchor.ActualWidth), Math.Max(1, anchor.ActualHeight)));
+            anchorRect = new PhysicalRect(
+                (int)Math.Round(Math.Min(topLeft.X, bottomRight.X)),
+                (int)Math.Round(Math.Min(topLeft.Y, bottomRight.Y)),
+                (int)Math.Round(Math.Max(topLeft.X, bottomRight.X)),
+                (int)Math.Round(Math.Max(topLeft.Y, bottomRight.Y)));
+        }
+
         var dpi = VisualTreeHelper.GetDpi(this);
+        var edge = _appConfig.Dock.DockEdge;
 
         popup.Loaded += (_, _) =>
         {
             var popupPhysW = (int)Math.Round(popup.ActualWidth * dpi.DpiScaleX);
             var popupPhysH = (int)Math.Round(popup.ActualHeight * dpi.DpiScaleY);
-            var (physLeft, physTop) = DockPositionCalculator.ClampPopupAboveAnchor(
+            var (physLeft, physTop) = DockPositionCalculator.ClampPopupForDockEdge(
                 _targetMonitor,
-                (int)Math.Round(screenPt.X),
-                (int)Math.Round(screenPt.Y),
+                anchorRect,
+                edge,
                 popupPhysW,
                 popupPhysH,
                 marginPx: (int)Math.Round(8 * dpi.DpiScaleX),
-                verticalGapPx: (int)Math.Round(10 * dpi.DpiScaleY));
+                gapPx: (int)Math.Round(10 * Math.Max(dpi.DpiScaleX, dpi.DpiScaleY)));
 
             if (!DisplayMonitorService.MoveWindowPhysical(popup, physLeft, physTop))
             {
@@ -1420,9 +1658,41 @@ public partial class DockWindow : Window
             if (ReferenceEquals(_activeContextMenu, menu))
                 _activeContextMenu = null;
         };
-        menu.PlacementTarget = target;
+        ApplyContextMenuPlacementForEdge(menu, target);
         _activeContextMenu = menu;
         menu.IsOpen = true;
+    }
+
+    private void ApplyContextMenuPlacementForEdge(ContextMenu menu, UIElement target)
+    {
+        menu.PlacementTarget = target;
+        switch (_appConfig.Dock.DockEdge)
+        {
+            case DockEdge.Top:
+                menu.Placement = PlacementMode.Bottom;
+                menu.HorizontalOffset = 0;
+                menu.VerticalOffset = 8;
+                break;
+
+            case DockEdge.Left:
+                menu.Placement = PlacementMode.Right;
+                menu.HorizontalOffset = 8;
+                menu.VerticalOffset = 0;
+                break;
+
+            case DockEdge.Right:
+                menu.Placement = PlacementMode.Left;
+                menu.HorizontalOffset = -8;
+                menu.VerticalOffset = 0;
+                break;
+
+            case DockEdge.Bottom:
+            default:
+                menu.Placement = PlacementMode.Top;
+                menu.HorizontalOffset = 0;
+                menu.VerticalOffset = -8;
+                break;
+        }
     }
 
     private void OnClockMouseEnter(object sender, MouseEventArgs e)
@@ -1708,7 +1978,7 @@ public partial class DockWindow : Window
 
     private void OnToggleNativeIcons(object sender, RoutedEventArgs e)
     {
-        _nativeIcons.ToggleIcons();
+        _onToggleNativeIcons();
         UpdateQuickToolStates();
     }
 
@@ -1734,9 +2004,7 @@ public partial class DockWindow : Window
         _activePopup = null;
 
         var menu = ThemePalette.CreateThemedContextMenu();
-        menu.Placement = PlacementMode.Top;
-        menu.VerticalOffset = -8;
-        menu.PlacementTarget = SettingsButton;
+        ApplyContextMenuPlacementForEdge(menu, SettingsButton);
         menu.Closed += (_, _) =>
         {
             if (ReferenceEquals(_activeContextMenu, menu))
@@ -1797,11 +2065,17 @@ public partial class DockWindow : Window
             return false;
 
         var ptInPinned = e.GetPosition(PinnedPanel);
-        // Restrict strictly to the center PinnedPanel zone; exclude QuickToolsPanel (left), RunningPanel and Clock (right)
-        var inPinnedZone = ptInPinned.X >= -6.0 &&
-                           ptInPinned.X <= PinnedPanel.ActualWidth + 6.0 &&
-                           ptInPinned.Y >= -28.0 &&
-                           ptInPinned.Y <= PinnedPanel.ActualHeight + 16.0;
+        var isVertical = PinnedPanel.IsVerticalLayout;
+        // Restrict strictly to the center PinnedPanel zone; exclude QuickToolsPanel, RunningPanel, and Clock
+        var inPinnedZone = isVertical
+            ? (ptInPinned.Y >= -6.0 &&
+               ptInPinned.Y <= PinnedPanel.ActualHeight + 6.0 &&
+               ptInPinned.X >= -28.0 &&
+               ptInPinned.X <= PinnedPanel.ActualWidth + 28.0)
+            : (ptInPinned.X >= -6.0 &&
+               ptInPinned.X <= PinnedPanel.ActualWidth + 6.0 &&
+               ptInPinned.Y >= -28.0 &&
+               ptInPinned.Y <= PinnedPanel.ActualHeight + 28.0);
         if (!inPinnedZone)
             return false;
 
@@ -1809,18 +2083,45 @@ public partial class DockWindow : Window
         if (bounds.Count == 0)
             return false;
 
-        dropTarget = DragReorderCalculator.ComputeHorizontalDropTarget(ptInPinned.X, bounds);
+        var pointerAxis = isVertical ? ptInPinned.Y : ptInPinned.X;
+        dropTarget = DragReorderCalculator.ComputeHorizontalDropTarget(pointerAxis, bounds);
         newIndex = DragReorderCalculator.ResolveTargetIndex(oldIndex, dropTarget.InsertionSlot, bounds.Count);
         return true;
     }
 
-    private void ShowPinnedDropIndicator(double indicatorX)
+    private void ShowPinnedDropIndicator(double indicatorCoord)
     {
-        var indicatorHeight = Math.Max(20.0, Math.Min(PinnedPanel.ActualHeight - 6.0, _layoutMetrics.IconSize * 0.88));
-        PinnedDropIndicator.Height = indicatorHeight;
-        var top = Math.Max(0.0, (PinnedPanel.ActualHeight - indicatorHeight) * 0.5 - 2.0);
-        Canvas.SetLeft(PinnedDropIndicator, Math.Round(indicatorX - PinnedDropIndicator.Width * 0.5));
-        Canvas.SetTop(PinnedDropIndicator, Math.Round(top));
+        if (PinnedPanel.IsVerticalLayout)
+        {
+            var indicatorWidth = Math.Max(20.0, Math.Min(PinnedPanel.ActualWidth - 6.0, _layoutMetrics.IconSize * 0.88));
+            PinnedDropIndicator.Width = indicatorWidth;
+            PinnedDropIndicator.Height = 7.0;
+            PinnedDropIndicatorInner.Width = double.NaN;
+            PinnedDropIndicatorInner.Height = 2.5;
+            PinnedDropIndicatorInner.HorizontalAlignment = HorizontalAlignment.Stretch;
+            PinnedDropIndicatorInner.VerticalAlignment = VerticalAlignment.Center;
+            PinnedDropIndicatorInner.Margin = new Thickness(2, 0, 2, 0);
+
+            var left = Math.Max(0.0, (PinnedPanel.ActualWidth - indicatorWidth) * 0.5);
+            Canvas.SetLeft(PinnedDropIndicator, Math.Round(left));
+            Canvas.SetTop(PinnedDropIndicator, Math.Round(indicatorCoord - PinnedDropIndicator.Height * 0.5));
+        }
+        else
+        {
+            var indicatorHeight = Math.Max(20.0, Math.Min(PinnedPanel.ActualHeight - 6.0, _layoutMetrics.IconSize * 0.88));
+            PinnedDropIndicator.Width = 7.0;
+            PinnedDropIndicator.Height = indicatorHeight;
+            PinnedDropIndicatorInner.Width = 2.5;
+            PinnedDropIndicatorInner.Height = double.NaN;
+            PinnedDropIndicatorInner.HorizontalAlignment = HorizontalAlignment.Center;
+            PinnedDropIndicatorInner.VerticalAlignment = VerticalAlignment.Stretch;
+            PinnedDropIndicatorInner.Margin = new Thickness(0, 2, 0, 2);
+
+            var top = Math.Max(0.0, (PinnedPanel.ActualHeight - indicatorHeight) * 0.5 - 2.0);
+            Canvas.SetLeft(PinnedDropIndicator, Math.Round(indicatorCoord - PinnedDropIndicator.Width * 0.5));
+            Canvas.SetTop(PinnedDropIndicator, Math.Round(top));
+        }
+
         PinnedDropIndicator.Visibility = Visibility.Visible;
     }
 

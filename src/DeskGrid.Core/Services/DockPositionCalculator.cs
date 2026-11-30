@@ -1,3 +1,5 @@
+using DeskGrid.Core.Models;
+
 namespace DeskGrid.Core.Services;
 
 public readonly record struct PhysicalRect(int Left, int Top, int Right, int Bottom)
@@ -130,15 +132,18 @@ public static class DockPositionCalculator
 {
     /// <summary>
     /// Computes both exact physical pixel placement (for PerMonitorV2 SetWindowPos)
-    /// and DPI-converted DIP placement anchored strictly to the target monitor's own bounds/working area.
-    /// Never references SystemParameters.WorkArea so secondary monitors (including negative coordinates
-    /// and mixed-DPI displays) can never be pulled back toward the primary monitor.
+    /// and DPI-converted DIP placement anchored strictly to the target monitor's own bounds/working area
+    /// along any of the 4 screen edges, applying clamped pixel fine-tuning offsets while preventing
+    /// the Dock from ever being pushed off-screen.
     /// </summary>
-    public static DockWindowPlacement CalculateBottomPlacement(
+    public static DockWindowPlacement CalculatePlacement(
         DisplayMonitorInfo monitor,
         double windowDipWidth,
         double windowDipHeight,
-        bool autoHideSystemTaskbar)
+        bool autoHideSystemTaskbar,
+        DockEdge dockEdge = DockEdge.Bottom,
+        int offsetX = 0,
+        int offsetY = 0)
     {
         var dpiX = monitor.SafeDpiScaleX;
         var dpiY = monitor.SafeDpiScaleY;
@@ -153,13 +158,41 @@ public static class DockPositionCalculator
         if (anchorRect.Width <= 0 || anchorRect.Height <= 0)
             anchorRect = monitor.BoundsPx;
 
-        var rawLeft = anchorRect.Left + (int)Math.Round((anchorRect.Width - physW) / 2.0);
-        var maxLeft = Math.Max(anchorRect.Left, anchorRect.Right - physW);
-        var physLeft = Math.Clamp(rawLeft, anchorRect.Left, maxLeft);
+        var clampedOffsetX = Math.Clamp(offsetX, DockConfig.MinDockOffset, DockConfig.MaxDockOffset);
+        var clampedOffsetY = Math.Clamp(offsetY, DockConfig.MinDockOffset, DockConfig.MaxDockOffset);
+        var offsetPxX = (int)Math.Round(clampedOffsetX * dpiX);
+        var offsetPxY = (int)Math.Round(clampedOffsetY * dpiY);
 
-        var bottomEdge = autoHideSystemTaskbar ? monitor.BoundsPx.Bottom : anchorRect.Bottom;
-        var rawTop = bottomEdge - physH;
-        var physTop = Math.Max(anchorRect.Top, rawTop);
+        int baseLeft;
+        int baseTop;
+        switch (dockEdge)
+        {
+            case DockEdge.Top:
+                baseLeft = anchorRect.Left + (int)Math.Round((anchorRect.Width - physW) / 2.0);
+                baseTop = autoHideSystemTaskbar ? monitor.BoundsPx.Top : anchorRect.Top;
+                break;
+
+            case DockEdge.Left:
+                baseLeft = autoHideSystemTaskbar ? monitor.BoundsPx.Left : anchorRect.Left;
+                baseTop = anchorRect.Top + (int)Math.Round((anchorRect.Height - physH) / 2.0);
+                break;
+
+            case DockEdge.Right:
+                baseLeft = (autoHideSystemTaskbar ? monitor.BoundsPx.Right : anchorRect.Right) - physW;
+                baseTop = anchorRect.Top + (int)Math.Round((anchorRect.Height - physH) / 2.0);
+                break;
+
+            case DockEdge.Bottom:
+            default:
+                baseLeft = anchorRect.Left + (int)Math.Round((anchorRect.Width - physW) / 2.0);
+                baseTop = (autoHideSystemTaskbar ? monitor.BoundsPx.Bottom : anchorRect.Bottom) - physH;
+                break;
+        }
+
+        var maxLeft = Math.Max(anchorRect.Left, anchorRect.Right - physW);
+        var maxTop = Math.Max(anchorRect.Top, anchorRect.Bottom - physH);
+        var physLeft = Math.Clamp(baseLeft + offsetPxX, anchorRect.Left, maxLeft);
+        var physTop = Math.Clamp(baseTop + offsetPxY, anchorRect.Top, maxTop);
 
         return new DockWindowPlacement(
             PhysicalLeft: physLeft,
@@ -171,7 +204,80 @@ public static class DockPositionCalculator
     }
 
     /// <summary>
-    /// Clamps a popup position (in physical pixels) within the target monitor's working area.
+    /// Backwards-compatible bottom-edge placement helper delegating to <see cref="CalculatePlacement"/>.
+    /// </summary>
+    public static DockWindowPlacement CalculateBottomPlacement(
+        DisplayMonitorInfo monitor,
+        double windowDipWidth,
+        double windowDipHeight,
+        bool autoHideSystemTaskbar) =>
+        CalculatePlacement(
+            monitor,
+            windowDipWidth,
+            windowDipHeight,
+            autoHideSystemTaskbar,
+            DockEdge.Bottom,
+            offsetX: 0,
+            offsetY: 0);
+
+    /// <summary>
+    /// Clamps a popup position (in physical pixels) within the target monitor's working area,
+    /// opening inward away from the Dock's active screen edge (Bottom -> above, Top -> below, Left -> right, Right -> left).
+    /// </summary>
+    public static (int PhysicalLeft, int PhysicalTop) ClampPopupForDockEdge(
+        DisplayMonitorInfo monitor,
+        PhysicalRect anchorRectPx,
+        DockEdge edge,
+        int popupWidthPx,
+        int popupHeightPx,
+        int marginPx = 8,
+        int gapPx = 10)
+    {
+        var work = monitor.WorkingAreaPx.Width > 0 && monitor.WorkingAreaPx.Height > 0
+            ? monitor.WorkingAreaPx
+            : monitor.BoundsPx;
+
+        var minLeft = work.Left + marginPx;
+        var maxLeft = Math.Max(minLeft, work.Right - popupWidthPx - marginPx);
+        var minTop = work.Top + marginPx;
+        var maxTop = Math.Max(minTop, work.Bottom - popupHeightPx - marginPx);
+
+        var anchorCenterX = (anchorRectPx.Left + anchorRectPx.Right) / 2;
+        var anchorCenterY = (anchorRectPx.Top + anchorRectPx.Bottom) / 2;
+
+        int desiredLeft;
+        int desiredTop;
+        switch (edge)
+        {
+            case DockEdge.Top:
+                desiredLeft = anchorCenterX - popupWidthPx / 2;
+                desiredTop = anchorRectPx.Bottom + gapPx;
+                break;
+
+            case DockEdge.Left:
+                desiredLeft = anchorRectPx.Right + gapPx;
+                desiredTop = anchorCenterY - popupHeightPx / 2;
+                break;
+
+            case DockEdge.Right:
+                desiredLeft = anchorRectPx.Left - popupWidthPx - gapPx;
+                desiredTop = anchorCenterY - popupHeightPx / 2;
+                break;
+
+            case DockEdge.Bottom:
+            default:
+                desiredLeft = anchorCenterX - popupWidthPx / 2;
+                desiredTop = anchorRectPx.Top - popupHeightPx - gapPx;
+                break;
+        }
+
+        return (
+            Math.Clamp(desiredLeft, minLeft, maxLeft),
+            Math.Clamp(desiredTop, minTop, maxTop));
+    }
+
+    /// <summary>
+    /// Clamps a popup position (in physical pixels) above an anchor within the target monitor's working area.
     /// </summary>
     public static (int PhysicalLeft, int PhysicalTop) ClampPopupAboveAnchor(
         DisplayMonitorInfo monitor,
@@ -232,25 +338,57 @@ public static class DockPositionCalculator
     }
 
     /// <summary>
-    /// Returns true if the cursor physical coordinates lie within the monitor's bottom edge hotzone (<= edgeTolerancePx).
+    /// Returns true if the cursor physical coordinates lie within the monitor's specified edge hotzone (<= edgeTolerancePx).
     /// </summary>
-    public static bool IsPointAtMonitorBottomEdge(
+    public static bool IsPointAtMonitorEdge(
         DisplayMonitorInfo monitor,
         int cursorX,
         int cursorY,
+        DockEdge edge,
         int edgeTolerancePx = 2)
     {
         var bounds = monitor.BoundsPx;
         if (bounds.Width <= 0 || bounds.Height <= 0)
             return false;
 
-        if (cursorX < bounds.Left || cursorX >= bounds.Right)
-            return false;
-
         var safeTolerance = Math.Max(0, edgeTolerancePx);
-        var bottomPixel = bounds.Bottom - 1;
-        return cursorY >= bottomPixel - safeTolerance && cursorY <= bounds.Bottom;
+
+        switch (edge)
+        {
+            case DockEdge.Top:
+                if (cursorX < bounds.Left || cursorX >= bounds.Right)
+                    return false;
+                return cursorY >= bounds.Top && cursorY <= bounds.Top + safeTolerance;
+
+            case DockEdge.Left:
+                if (cursorY < bounds.Top || cursorY >= bounds.Bottom)
+                    return false;
+                return cursorX >= bounds.Left && cursorX <= bounds.Left + safeTolerance;
+
+            case DockEdge.Right:
+                if (cursorY < bounds.Top || cursorY >= bounds.Bottom)
+                    return false;
+                var rightPixel = bounds.Right - 1;
+                return cursorX >= rightPixel - safeTolerance && cursorX <= bounds.Right;
+
+            case DockEdge.Bottom:
+            default:
+                if (cursorX < bounds.Left || cursorX >= bounds.Right)
+                    return false;
+                var bottomPixel = bounds.Bottom - 1;
+                return cursorY >= bottomPixel - safeTolerance && cursorY <= bounds.Bottom;
+        }
     }
+
+    /// <summary>
+    /// Returns true if the cursor physical coordinates lie within the monitor's bottom edge hotzone (<= edgeTolerancePx).
+    /// </summary>
+    public static bool IsPointAtMonitorBottomEdge(
+        DisplayMonitorInfo monitor,
+        int cursorX,
+        int cursorY,
+        int edgeTolerancePx = 2) =>
+        IsPointAtMonitorEdge(monitor, cursorX, cursorY, DockEdge.Bottom, edgeTolerancePx);
 
     /// <summary>
     /// Selects which monitors should host Dock instances for a given MultiMonitorMode.

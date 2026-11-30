@@ -1,4 +1,12 @@
+using DeskGrid.Core.Models;
+
 namespace DeskGrid.Core.Services;
+
+public readonly record struct DockRootBufferMargins(
+    double Left,
+    double Top,
+    double Right,
+    double Bottom);
 
 /// <summary>
 /// Computes proportional layout metrics and magnification headroom for DockWindow
@@ -70,6 +78,30 @@ public readonly record struct DockLayoutMetrics(
         var minHeadroom = 28.0 * scale;
         return Math.Ceiling(Math.Max(minHeadroom, upwardProtrusion + 18.0 * scale));
     }
+
+    public DockRootBufferMargins GetRootBufferMargins(DockEdge edge) => edge switch
+    {
+        DockEdge.Top => new DockRootBufferMargins(
+            Left: SideBufferWidth,
+            Top: BottomBufferHeight,
+            Right: SideBufferWidth,
+            Bottom: TopBufferHeight),
+        DockEdge.Left => new DockRootBufferMargins(
+            Left: BottomBufferHeight,
+            Top: SideBufferWidth,
+            Right: TopBufferHeight,
+            Bottom: SideBufferWidth),
+        DockEdge.Right => new DockRootBufferMargins(
+            Left: TopBufferHeight,
+            Top: SideBufferWidth,
+            Right: BottomBufferHeight,
+            Bottom: SideBufferWidth),
+        _ => new DockRootBufferMargins(
+            Left: SideBufferWidth,
+            Top: TopBufferHeight,
+            Right: SideBufferWidth,
+            Bottom: BottomBufferHeight)
+    };
 
     public static DockLayoutMetrics Calculate(
         double dockScale,

@@ -42,10 +42,25 @@ public enum BoxItemKind
     Url
 }
 
+public enum DockEdge
+{
+    Bottom,
+    Top,
+    Left,
+    Right
+}
+
+public enum DockLayerMode
+{
+    AlwaysOnTop,
+    DesktopOnly
+}
+
 public sealed class AppConfig
 {
     public int SchemaVersion { get; set; } = 2;
     public bool ShowDock { get; set; } = true;
+    public bool HideNativeDesktopIcons { get; set; } = false;
     public AppearanceSettings Appearance { get; set; } = new();
     public BehaviorSettings Behavior { get; set; } = new();
     public DockConfig Dock { get; set; } = new();
@@ -87,7 +102,14 @@ public static class DockMultiMonitorModes
 
 public sealed class DockConfig
 {
+    public const int MinDockOffset = -500;
+    public const int MaxDockOffset = 500;
+
     public bool Enabled { get; set; } = true;
+    public DockEdge DockEdge { get; set; } = DockEdge.Bottom;
+    public int DockOffsetX { get; set; } = 0;
+    public int DockOffsetY { get; set; } = 0;
+    public DockLayerMode LayerMode { get; set; } = DockLayerMode.AlwaysOnTop;
     public string MultiMonitorMode { get; set; } = DockMultiMonitorModes.PrimaryOnly;
     public double DockScale { get; set; } = 1.00;
     public bool EnableMagnification { get; set; } = true;

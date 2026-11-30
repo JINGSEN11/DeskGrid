@@ -302,6 +302,7 @@
                         <TextBlock Text="桌面交互" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,8"/>
 
                         <CheckBox x:Name="StartupCheck" Content="随 Windows 开机自动启动（用户级，无需管理员权限）" Margin="0,4,0,8" Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                        <CheckBox x:Name="HideNativeDesktopIconsCheck" Content="{DynamicResource StrSettingsHideNativeDesktopIcons}" Margin="0,4,0,8" Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
                         <CheckBox x:Name="DoubleClickDesktopCheck" Content="双击桌面空白处一键隐藏 / 恢复所有桌面盒子" Margin="0,4,0,8" Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
                         <CheckBox x:Name="GridSnapCheck" Content="拖拽与缩放盒子时启用网格与边缘吸附对齐" Margin="0,4,0,8" Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
                     </StackPanel>
@@ -317,9 +318,91 @@
                               Padding="6,4,10,4">
                     <StackPanel>
                         <TextBlock Text="Dock 体验与动效" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,8"/>
-                        <CheckBox x:Name="ShowDockCheck" Content="启用底部悬浮 Dock 栏" Margin="0,4,0,10" Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
+                        <CheckBox x:Name="ShowDockCheck" Content="{DynamicResource StrSettingsDockEnable}" Margin="0,4,0,10" Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
 
                         <StackPanel x:Name="DockOptionsPanel">
+                            <Grid Margin="0,0,0,14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="160"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{DynamicResource StrSettingsDockEdgeLabel}" VerticalAlignment="Center"/>
+                                <ComboBox x:Name="DockEdgeCombo" Grid.Column="1" Width="220" HorizontalAlignment="Left" SelectionChanged="OnSettingChanged">
+                                    <ComboBoxItem Content="{DynamicResource StrSettingsDockEdgeBottom}" Tag="Bottom"/>
+                                    <ComboBoxItem Content="{DynamicResource StrSettingsDockEdgeTop}" Tag="Top"/>
+                                    <ComboBoxItem Content="{DynamicResource StrSettingsDockEdgeLeft}" Tag="Left"/>
+                                    <ComboBoxItem Content="{DynamicResource StrSettingsDockEdgeRight}" Tag="Right"/>
+                                </ComboBox>
+                            </Grid>
+
+                            <Grid Margin="0,0,0,6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="160"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{DynamicResource StrSettingsDockLayerModeLabel}" VerticalAlignment="Center"/>
+                                <ComboBox x:Name="DockLayerModeCombo" Grid.Column="1" Width="260" HorizontalAlignment="Left" SelectionChanged="OnSettingChanged">
+                                    <ComboBoxItem Content="{DynamicResource StrSettingsDockLayerAlwaysOnTop}" Tag="AlwaysOnTop"/>
+                                    <ComboBoxItem Content="{DynamicResource StrSettingsDockLayerDesktopOnly}" Tag="DesktopOnly"/>
+                                </ComboBox>
+                            </Grid>
+                            <TextBlock Text="{DynamicResource StrSettingsDockLayerHint}"
+                                       FontSize="12"
+                                       Foreground="{DynamicResource DgSettingsTextSecondaryBrush}"
+                                       TextWrapping="Wrap"
+                                       Margin="160,0,0,14"/>
+
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="160"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="58"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{DynamicResource StrSettingsDockOffsetXLabel}" VerticalAlignment="Center"/>
+                                <Slider x:Name="DockOffsetXSlider"
+                                        Grid.Column="1"
+                                        Minimum="-500"
+                                        Maximum="500"
+                                        SmallChange="1"
+                                        LargeChange="10"
+                                        TickFrequency="1"
+                                        ScrollViewer.PanningMode="None"
+                                        IsSnapToTickEnabled="False"
+                                        IsMoveToPointEnabled="True"
+                                        ValueChanged="OnDockOffsetSliderValueChanged"/>
+                                <TextBlock x:Name="DockOffsetXValueText" Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+                            </Grid>
+
+                            <Grid Margin="0,0,0,14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="160"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="58"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{DynamicResource StrSettingsDockOffsetYLabel}" VerticalAlignment="Center"/>
+                                <Slider x:Name="DockOffsetYSlider"
+                                        Grid.Column="1"
+                                        Minimum="-500"
+                                        Maximum="500"
+                                        SmallChange="1"
+                                        LargeChange="10"
+                                        TickFrequency="1"
+                                        ScrollViewer.PanningMode="None"
+                                        IsSnapToTickEnabled="False"
+                                        IsMoveToPointEnabled="True"
+                                        ValueChanged="OnDockOffsetSliderValueChanged"/>
+                                <TextBlock x:Name="DockOffsetYValueText" Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+                                <Button x:Name="ResetDockOffsetButton"
+                                        Grid.Column="3"
+                                        Content="{DynamicResource StrSettingsDockOffsetReset}"
+                                        Height="28"
+                                        Padding="10,0"
+                                        Margin="10,0,0,0"
+                                        Cursor="Hand"
+                                        Click="OnResetDockOffset"/>
+                            </Grid>
+
                             <Grid Margin="0,0,0,14">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="160"/>
@@ -491,7 +574,7 @@
                                                     Padding="8,2"
                                                     Margin="10,0,0,0"
                                                     VerticalAlignment="Center">
-                                                <TextBlock Text="v0.2.0"
+                                                <TextBlock Text="v0.3.0"
                                                            FontSize="11.5"
                                                            FontWeight="SemiBold"
                                                            Foreground="{DynamicResource DgSettingsBadgeForegroundBrush}"/>

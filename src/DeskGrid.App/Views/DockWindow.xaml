@@ -148,7 +148,8 @@
                                     Background="{DynamicResource DgAccentMutedBrush}"
                                     Visibility="Collapsed"
                                     IsHitTestVisible="False">
-                                <Border Width="2.5"
+                                <Border x:Name="PinnedDropIndicatorInner"
+                                        Width="2.5"
                                         Margin="0,2,0,2"
                                         HorizontalAlignment="Center"
                                         CornerRadius="1.25"

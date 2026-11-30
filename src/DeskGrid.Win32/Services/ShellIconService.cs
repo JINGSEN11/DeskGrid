@@ -28,20 +28,35 @@ public sealed class ShellIconService : IFileOperationsService
     private readonly ConcurrentDictionary<string, Task<BitmapSource?>> _inFlightLoads = new(StringComparer.OrdinalIgnoreCase);
 
     // Dedicated background STA worker queue so IShellItemImageFactory / SHGetFileInfo COM calls
-    // NEVER execute on or block the WPF UI thread.
+    // NEVER execute on or block the WPF UI thread. Lazily started on first async request to keep startup lean.
     private readonly BlockingCollection<Action> _staQueue = new();
-    private readonly Thread _staWorker;
+    private readonly object _workerStartLock = new();
+    private Thread? _staWorker;
 
     public ShellIconService()
     {
-        _staWorker = new Thread(RunStaWorkerLoop)
+    }
+
+    private void EnsureStaWorkerStarted()
+    {
+        if (_staWorker is not null)
+            return;
+
+        lock (_workerStartLock)
         {
-            Name = "DeskGrid.ShellIconStaWorker",
-            IsBackground = true
-        };
-        if (OperatingSystem.IsWindows())
-            _staWorker.SetApartmentState(ApartmentState.STA);
-        _staWorker.Start();
+            if (_staWorker is not null)
+                return;
+
+            var worker = new Thread(RunStaWorkerLoop)
+            {
+                Name = "DeskGrid.ShellIconStaWorker",
+                IsBackground = true
+            };
+            if (OperatingSystem.IsWindows())
+                worker.SetApartmentState(ApartmentState.STA);
+            worker.Start();
+            _staWorker = worker;
+        }
     }
 
     private void RunStaWorkerLoop()
@@ -64,6 +79,7 @@ public sealed class ShellIconService : IFileOperationsService
         if (cancellationToken.IsCancellationRequested)
             return Task.FromCanceled<T>(cancellationToken);
 
+        EnsureStaWorkerStarted();
         var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
         _staQueue.Add(() =>
         {

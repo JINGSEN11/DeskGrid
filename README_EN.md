@@ -5,7 +5,7 @@
 **An open-source, lightweight Windows desktop organizer and enhanced Fluent Dock for Windows 11 (and Windows 10).**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-v0.2.0-0A84FF)](https://github.com/JINGSEN11/DeskGrid/releases)
+[![Version](https://img.shields.io/badge/Version-v0.3.0-0A84FF)](https://github.com/JINGSEN11/DeskGrid/releases)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2011%20%7C%2010-0078D4?logo=windows)](https://www.microsoft.com/windows)
 [![.NET](https://img.shields.io/badge/.NET-10.0%20LTS-512BD4?logo=dotnet)](https://dotnet.microsoft.com/)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero%203rd--Party-success)](#architecture--highlights)
@@ -29,12 +29,15 @@
 - **Desktop-Native Feel**: Native Win11 DWM Acrylic/Mica backdrop, smooth live global opacity slider (plus per-box 4-level opacity overrides), automatic light/dark theme sync, position & size locking, grid & edge snapping, `Win+D` immunity, and double-click empty desktop to toggle all boxes.
 
 ### Enhanced Fluent Dock
+- **4-Edge Docking & Pixel-Level Fine-Tuning**: Dock cleanly along **Bottom, Top, Left, or Right** edges (Left/Right automatically switch to vertical layout, horizontal hairline dividers, and a compact bottom clock) with `-500 to +500 px` X/Y smooth offset sliders, one-click center reset, and off-screen boundary clamping.
+- **Adaptive Wave Magnification & Popups**: Wave magnification vectors, edge-reveal hotzones, power menu, and multi-window list popups automatically expand inward away from the docked edge; GPU-only `RenderTransform` 60fps animation idles at 0% CPU.
+- **Dual Display Layer Modes**: Live-switch between **Always on Top** and **Desktop Only (Behind All Windows, `Win+D` immune)** without restarting, paired with temporary edge-hover topmost reveal.
 - **Clean 4-Zone Layout**: `[ Quick Tools ] | [ Pinned Apps & Folders ] | [ Running Windows ] | [ Minimal Clock ]`.
 - **Multi-Monitor Support**: Choose **Primary Display Only**, **All Displays**, or **Follow Mouse Display**, with native Win32 cached monitor geometry and per-monitor mixed-DPI / negative-coordinate accuracy.
-- **Overall Dock Scaling & Zero-Idle-CPU Wave Animation**: Smoothly scale the Dock from `0.70x` to `1.30x` with automatic top headroom; GPU-only `RenderTransform` 60fps magnification automatically detaches when idle.
-- **Easy Pinning & Drag Reorder**: Drop `.exe`, `.lnk`, or folders directly onto the Dock, add via context menu, or drag pinned items horizontally to reorder.
+- **Overall Dock Scaling**: Smoothly scale the Dock from `0.70x` to `1.30x` with automatic inward headroom calculation.
+- **Easy Pinning & Drag Reorder**: Drop `.exe`, `.lnk`, or folders directly onto the Dock, add via context menu, or drag pinned items horizontally/vertically to reorder.
 - **Minimal Clock & Quick Power Menu**: Customize 24h/12h format, seconds, and date/weekday display; click the clock to open a frosted-glass quick power panel (Lock, Sleep, Restart/Shutdown with confirmation).
-- **Fullscreen Awareness & Bottom-Edge Reveal**: Per-monitor silent auto-hide during fullscreen games/videos, with optional bottom-edge hotzone dwell to temporarily reveal the Dock.
+- **Persistent Native Icon Hiding & Fast Startup**: Remember your hidden native desktop icon state across launches and `--autostart` boots (with automatic Explorer readiness retry polling), safely restore icons on **Safe Exit** without overwriting your preference, and defer non-critical icon extraction until after `ContentRendered` for instant first-frame display.
 - **Win11 25H2 Taskbar Guard & Safe Exit Recovery**: Hardened native Windows taskbar hiding for Win11 25H2 (Build 26200); exiting via the system tray or Settings **Safe Exit** automatically restores the native taskbar and desktop icons, with crash recovery on restart.
 
 ### Configuration & Portability
