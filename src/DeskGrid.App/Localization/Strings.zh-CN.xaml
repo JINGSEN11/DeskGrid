@@ -68,4 +68,28 @@
     <sys:String x:Key="StrToastInboxAddedFormat">✨ 已将「{0}」放入「{1}」</sys:String>
     <sys:String x:Key="StrToastUndo">撤销</sys:String>
 
+    <!-- 新建桌面盒子弹窗（简体中文） -->
+    <sys:String x:Key="StrCreateBoxWindowTitle">新建桌面盒子</sys:String>
+    <sys:String x:Key="StrCreateBoxHeaderTitle">新建桌面分区盒子</sys:String>
+    <sys:String x:Key="StrCreateBoxTitleLabel">盒子名称</sys:String>
+    <sys:String x:Key="StrCreateBoxDefaultTitle">常用工具</sys:String>
+    <sys:String x:Key="StrCreateBoxTitlePlaceholder">请输入盒子名称（如“常用工具”“工作项目”）</sys:String>
+    <sys:String x:Key="StrCreateBoxModeLabel">管理模式</sys:String>
+    <sys:String x:Key="StrCreateBoxModeVirtual">虚拟盒子（不移动磁盘原文件）</sys:String>
+    <sys:String x:Key="StrCreateBoxModeFolder">目录映射（实时同步本地文件夹）</sys:String>
+    <sys:String x:Key="StrCreateBoxFolderLabel">绑定本地文件夹</sys:String>
+    <sys:String x:Key="StrCreateBoxFolderPlaceholder">请点击右侧「浏览...」选择本地文件夹</sys:String>
+    <sys:String x:Key="StrCreateBoxBrowseButton">浏览...</sys:String>
+    <sys:String x:Key="StrCreateBoxBrowseDialogTitle">选择要映射到桌面的本地文件夹</sys:String>
+    <sys:String x:Key="StrCreateBoxQuickFillLabel">快捷填入：</sys:String>
+    <sys:String x:Key="StrCreateBoxQuickDesktop">桌面</sys:String>
+    <sys:String x:Key="StrCreateBoxQuickDocuments">文档</sys:String>
+    <sys:String x:Key="StrCreateBoxQuickDownloads">下载</sys:String>
+    <sys:String x:Key="StrCreateBoxTitleRequiredError">请输入盒子名称</sys:String>
+    <sys:String x:Key="StrCreateBoxFolderEmptyError">请选择一个有效的本地文件夹路径</sys:String>
+    <sys:String x:Key="StrCreateBoxFolderNotFoundError">指定的本地文件夹不存在，请重新输入或点击「浏览...」选择</sys:String>
+    <sys:String x:Key="StrCreateBoxQuickFillUnavailableError">未找到该系统目录，请点击「浏览...」手动选择</sys:String>
+    <sys:String x:Key="StrCreateBoxCancelButton">取消</sys:String>
+    <sys:String x:Key="StrCreateBoxConfirmButton">创建盒子</sys:String>
+
 </ResourceDictionary>

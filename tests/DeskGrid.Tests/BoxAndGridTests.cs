@@ -249,4 +249,66 @@ public sealed class BoxAndGridTests
         AssertEx.Equal(5, belowAll.InsertionSlot);
         AssertEx.Near(156, belowAll.IndicatorX);
     }
+
+    [TestFact]
+    public void BoxCreationValidator_NormalizesPathAndExtractsTitle()
+    {
+        AssertEx.Equal(string.Empty, BoxCreationValidator.NormalizeFolderPath(null));
+        AssertEx.Equal(string.Empty, BoxCreationValidator.NormalizeFolderPath("   "));
+        AssertEx.Equal(@"C:\Users\Demo\Documents", BoxCreationValidator.NormalizeFolderPath(@"  C:\Users\Demo\Documents  "));
+        AssertEx.Equal(@"C:\Users\Demo\My Projects", BoxCreationValidator.NormalizeFolderPath("  \"C:\\Users\\Demo\\My Projects\"  "));
+        AssertEx.Equal(@"C:\Users\Demo\My Projects", BoxCreationValidator.NormalizeFolderPath("  'C:\\Users\\Demo\\My Projects'  "));
+
+        AssertEx.Equal("Projects", BoxCreationValidator.ExtractSuggestedBoxTitle(@"C:\Users\Demo\Projects\"));
+        AssertEx.Equal("Projects", BoxCreationValidator.ExtractSuggestedBoxTitle("  \"C:/Users/Demo/Projects///\"  "));
+        AssertEx.Equal("D:", BoxCreationValidator.ExtractSuggestedBoxTitle(@"D:\"));
+        AssertEx.Equal<string?>(null, BoxCreationValidator.ExtractSuggestedBoxTitle("   "));
+    }
+
+    [TestFact]
+    public void BoxCreationValidator_ValidatesVirtualAndFolderPortalModes()
+    {
+        // Empty title rejected in both modes
+        var emptyTitle = BoxCreationValidator.Validate("   ", BoxMode.Virtual, null);
+        AssertEx.False(emptyTitle.IsValid);
+        AssertEx.Equal(BoxCreationValidationError.TitleEmpty, emptyTitle.Error);
+
+        // Valid Virtual box ignores folder path
+        var validVirtual = BoxCreationValidator.Validate("  常用工具  ", BoxMode.Virtual, @"C:\DoesNotExist");
+        AssertEx.True(validVirtual.IsValid);
+        AssertEx.Equal("常用工具", validVirtual.NormalizedTitle);
+        AssertEx.Equal<string?>(null, validVirtual.NormalizedFolderPath);
+
+        // FolderPortal with empty folder path
+        var emptyFolder = BoxCreationValidator.Validate("工作目录", BoxMode.FolderPortal, "   ");
+        AssertEx.False(emptyFolder.IsValid);
+        AssertEx.Equal(BoxCreationValidationError.FolderPathEmpty, emptyFolder.Error);
+
+        // FolderPortal with non-existent directory
+        var missingFolder = BoxCreationValidator.Validate(
+            "工作目录",
+            BoxMode.FolderPortal,
+            @"  C:\NonExistent\DeskGridFolder  ",
+            directoryExists: _ => false);
+        AssertEx.False(missingFolder.IsValid);
+        AssertEx.Equal(BoxCreationValidationError.FolderNotFound, missingFolder.Error);
+        AssertEx.Equal(@"C:\NonExistent\DeskGridFolder", missingFolder.NormalizedFolderPath);
+
+        // FolderPortal with real temporary directory & whitespace/quotes
+        var tempDir = Path.Combine(Path.GetTempPath(), "DeskGridValidatorTests_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(tempDir);
+            var validPortal = BoxCreationValidator.Validate("  项目目录  ", BoxMode.FolderPortal, $"  \"{tempDir}\"  ");
+            AssertEx.True(validPortal.IsValid);
+            AssertEx.Equal("项目目录", validPortal.NormalizedTitle);
+            AssertEx.Equal(tempDir, validPortal.NormalizedFolderPath);
+            AssertEx.Equal(BoxCreationValidationError.None, validPortal.Error);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
 }

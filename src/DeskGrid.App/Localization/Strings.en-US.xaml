@@ -68,4 +68,28 @@
     <sys:String x:Key="StrToastInboxAddedFormat">✨ Added "{0}" to "{1}"</sys:String>
     <sys:String x:Key="StrToastUndo">Undo</sys:String>
 
+    <!-- Create Desktop Box Dialog (English) -->
+    <sys:String x:Key="StrCreateBoxWindowTitle">New Desktop Box</sys:String>
+    <sys:String x:Key="StrCreateBoxHeaderTitle">Create Desktop Box</sys:String>
+    <sys:String x:Key="StrCreateBoxTitleLabel">Box Name</sys:String>
+    <sys:String x:Key="StrCreateBoxDefaultTitle">Common Tools</sys:String>
+    <sys:String x:Key="StrCreateBoxTitlePlaceholder">Enter a box name (e.g. Common Tools, Projects)</sys:String>
+    <sys:String x:Key="StrCreateBoxModeLabel">Box Mode</sys:String>
+    <sys:String x:Key="StrCreateBoxModeVirtual">Virtual Box (does not move original disk files)</sys:String>
+    <sys:String x:Key="StrCreateBoxModeFolder">Folder Portal (real-time sync with a local folder)</sys:String>
+    <sys:String x:Key="StrCreateBoxFolderLabel">Linked Local Folder</sys:String>
+    <sys:String x:Key="StrCreateBoxFolderPlaceholder">Click "Browse..." on the right to choose a local folder</sys:String>
+    <sys:String x:Key="StrCreateBoxBrowseButton">Browse...</sys:String>
+    <sys:String x:Key="StrCreateBoxBrowseDialogTitle">Select a local folder to mirror on your desktop</sys:String>
+    <sys:String x:Key="StrCreateBoxQuickFillLabel">Quick fill:</sys:String>
+    <sys:String x:Key="StrCreateBoxQuickDesktop">Desktop</sys:String>
+    <sys:String x:Key="StrCreateBoxQuickDocuments">Documents</sys:String>
+    <sys:String x:Key="StrCreateBoxQuickDownloads">Downloads</sys:String>
+    <sys:String x:Key="StrCreateBoxTitleRequiredError">Please enter a box name.</sys:String>
+    <sys:String x:Key="StrCreateBoxFolderEmptyError">Please select a valid local folder path.</sys:String>
+    <sys:String x:Key="StrCreateBoxFolderNotFoundError">The specified folder does not exist. Please check the path or click "Browse...".</sys:String>
+    <sys:String x:Key="StrCreateBoxQuickFillUnavailableError">This system folder could not be found. Please click "Browse..." to select manually.</sys:String>
+    <sys:String x:Key="StrCreateBoxCancelButton">Cancel</sys:String>
+    <sys:String x:Key="StrCreateBoxConfirmButton">Create Box</sys:String>
+
 </ResourceDictionary>

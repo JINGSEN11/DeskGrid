@@ -1,10 +1,12 @@
 <Window x:Class="DeskGrid.App.Views.CreateBoxDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="新建桌面盒子"
+        Title="{DynamicResource StrCreateBoxWindowTitle}"
         Icon="pack://application:,,,/Assets/app.ico"
-        Width="440"
-        Height="320"
+        Width="460"
+        MinWidth="420"
+        SizeToContent="Height"
+        MaxHeight="560"
         WindowStartupLocation="CenterScreen"
         ResizeMode="NoResize"
         ShowInTaskbar="False"
@@ -12,54 +14,181 @@
         SnapsToDevicePixels="True"
         TextOptions.TextFormattingMode="Ideal"
         TextOptions.TextRenderingMode="ClearType">
-    <Grid Margin="20">
+    <Grid Margin="20,18,20,18">
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <TextBlock Text="新建桌面分区盒子"
+        <!-- Row 0: Fixed Header -->
+        <TextBlock Grid.Row="0"
+                   Text="{DynamicResource StrCreateBoxHeaderTitle}"
                    FontSize="18"
                    FontWeight="SemiBold"
                    Margin="0,0,0,14"/>
 
-        <StackPanel Grid.Row="1" Margin="0,0,0,12">
-            <TextBlock Text="盒子名称" Margin="0,0,0,6" Opacity="0.85"/>
-            <TextBox x:Name="TitleTextBox" Text="常用工具" Height="34" VerticalContentAlignment="Center"/>
-        </StackPanel>
+        <!-- Row 1: Scrollable Form Body -->
+        <ScrollViewer x:Name="FormScrollViewer"
+                      Grid.Row="1"
+                      VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled"
+                      CanContentScroll="False"
+                      PanningMode="VerticalOnly"
+                      Focusable="False">
+            <StackPanel Margin="0,0,4,4">
+                <!-- Box Name -->
+                <StackPanel Margin="0,0,0,14">
+                    <TextBlock Text="{DynamicResource StrCreateBoxTitleLabel}"
+                               Margin="0,0,0,6"
+                               Opacity="0.85"/>
+                    <Grid>
+                        <TextBox x:Name="TitleTextBox"
+                                 Text="{Binding BoxTitle, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 Height="34"
+                                 Padding="8,0"
+                                 VerticalContentAlignment="Center"/>
+                        <TextBlock Text="{DynamicResource StrCreateBoxTitlePlaceholder}"
+                                   Visibility="{Binding TitlePlaceholderVisibility}"
+                                   IsHitTestVisible="False"
+                                   VerticalAlignment="Center"
+                                   Margin="10,0,10,0"
+                                   Foreground="{DynamicResource DgSettingsTextSecondaryBrush}"
+                                   Opacity="0.72"
+                                   TextTrimming="CharacterEllipsis"/>
+                    </Grid>
+                    <TextBlock x:Name="TitleErrorText"
+                               Text="{Binding TitleErrorMessage}"
+                               Visibility="{Binding TitleErrorVisibility}"
+                               Foreground="{DynamicResource DgDangerBrush}"
+                               FontSize="12"
+                               TextWrapping="Wrap"
+                               Margin="2,5,0,0"/>
+                </StackPanel>
 
-        <StackPanel Grid.Row="2" Margin="0,0,0,12">
-            <TextBlock Text="管理模式" Margin="0,0,0,6" Opacity="0.85"/>
-            <StackPanel Orientation="Horizontal">
-                <RadioButton x:Name="VirtualModeRadio"
-                             Content="虚拟盒子（不移动磁盘原文件）"
-                             IsChecked="True"
-                             Checked="OnModeChanged"
-                             Margin="0,0,18,0"/>
-                <RadioButton x:Name="FolderModeRadio"
-                             Content="目录映射（实时同步文件夹）"
-                             Checked="OnModeChanged"/>
+                <!-- Box Mode -->
+                <StackPanel Margin="0,0,0,14">
+                    <TextBlock Text="{DynamicResource StrCreateBoxModeLabel}"
+                               Margin="0,0,0,8"
+                               Opacity="0.85"/>
+                    <StackPanel>
+                        <RadioButton x:Name="VirtualModeRadio"
+                                     GroupName="CreateBoxModeGroup"
+                                     Content="{DynamicResource StrCreateBoxModeVirtual}"
+                                     IsChecked="{Binding IsVirtualMode, Mode=TwoWay}"
+                                     Margin="0,0,0,8"/>
+                        <RadioButton x:Name="FolderModeRadio"
+                                     GroupName="CreateBoxModeGroup"
+                                     Content="{DynamicResource StrCreateBoxModeFolder}"
+                                     IsChecked="{Binding IsFolderPortalMode, Mode=TwoWay}"/>
+                    </StackPanel>
+                </StackPanel>
+
+                <!-- Folder Portal Path Picker -->
+                <StackPanel x:Name="FolderPickerPanel"
+                            Visibility="{Binding FolderPickerVisibility}"
+                            Margin="0,0,0,4">
+                    <TextBlock Text="{DynamicResource StrCreateBoxFolderLabel}"
+                               Margin="0,0,0,6"
+                               Opacity="0.85"/>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+
+                        <Grid Grid.Column="0">
+                            <TextBox x:Name="FolderPathTextBox"
+                                     Text="{Binding FolderPath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     ToolTip="{Binding FolderPathToolTip}"
+                                     Height="34"
+                                     Padding="8,0"
+                                     VerticalContentAlignment="Center"/>
+                            <TextBlock x:Name="FolderPathPlaceholder"
+                                       Text="{DynamicResource StrCreateBoxFolderPlaceholder}"
+                                       Visibility="{Binding FolderPlaceholderVisibility}"
+                                       IsHitTestVisible="False"
+                                       VerticalAlignment="Center"
+                                       Margin="10,0,10,0"
+                                       Foreground="{DynamicResource DgSettingsTextSecondaryBrush}"
+                                       Opacity="0.72"
+                                       TextTrimming="CharacterEllipsis"/>
+                        </Grid>
+
+                        <Button x:Name="BrowseFolderButton"
+                                Grid.Column="1"
+                                Content="{DynamicResource StrCreateBoxBrowseButton}"
+                                MinWidth="78"
+                                Height="34"
+                                Padding="12,0"
+                                Margin="8,0,0,0"
+                                Click="OnBrowseFolder"/>
+                    </Grid>
+
+                    <!-- Inline Validation Error -->
+                    <TextBlock x:Name="FolderErrorText"
+                               Text="{Binding FolderErrorMessage}"
+                               Visibility="{Binding FolderErrorVisibility}"
+                               Foreground="{DynamicResource DgDangerBrush}"
+                               FontSize="12"
+                               TextWrapping="Wrap"
+                               Margin="2,6,0,0"/>
+
+                    <!-- Quick-Fill Common Folder Shortcuts -->
+                    <WrapPanel Orientation="Horizontal" Margin="0,8,0,0">
+                        <TextBlock Text="{DynamicResource StrCreateBoxQuickFillLabel}"
+                                   FontSize="12"
+                                   VerticalAlignment="Center"
+                                   Foreground="{DynamicResource DgSettingsTextSecondaryBrush}"
+                                   Margin="0,0,6,4"/>
+                        <Button x:Name="QuickFillDesktopButton"
+                                Content="{DynamicResource StrCreateBoxQuickDesktop}"
+                                Height="26"
+                                Padding="10,0"
+                                FontSize="12"
+                                Margin="0,0,6,4"
+                                Click="OnQuickFillDesktop"/>
+                        <Button x:Name="QuickFillDocumentsButton"
+                                Content="{DynamicResource StrCreateBoxQuickDocuments}"
+                                Height="26"
+                                Padding="10,0"
+                                FontSize="12"
+                                Margin="0,0,6,4"
+                                Click="OnQuickFillDocuments"/>
+                        <Button x:Name="QuickFillDownloadsButton"
+                                Content="{DynamicResource StrCreateBoxQuickDownloads}"
+                                Height="26"
+                                Padding="10,0"
+                                FontSize="12"
+                                Margin="0,0,0,4"
+                                Click="OnQuickFillDownloads"/>
+                    </WrapPanel>
+                </StackPanel>
             </StackPanel>
-        </StackPanel>
+        </ScrollViewer>
 
-        <StackPanel x:Name="FolderPickerPanel" Grid.Row="3" Visibility="Collapsed" Margin="0,4,0,0">
-            <TextBlock Text="绑定本地文件夹" Margin="0,0,0,6" Opacity="0.85"/>
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <TextBox x:Name="FolderPathTextBox" Height="34" VerticalContentAlignment="Center" IsReadOnly="True"/>
-                <Button Grid.Column="1" Content="浏览..." Width="76" Height="34" Margin="8,0,0,0" Click="OnBrowseFolder"/>
-            </Grid>
-        </StackPanel>
-
-        <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
-            <Button Content="取消" Width="84" Height="32" IsCancel="True" Margin="0,0,8,0"/>
-            <Button Content="创建" Width="92" Height="32" IsDefault="True" Click="OnConfirm"/>
-        </StackPanel>
+        <!-- Row 2: Fixed Bottom Action Bar -->
+        <Border Grid.Row="2"
+                BorderBrush="{DynamicResource DgSettingsDividerBrush}"
+                BorderThickness="0,1,0,0"
+                Padding="0,12,0,0"
+                Margin="0,10,0,0">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button x:Name="CancelButton"
+                        Content="{DynamicResource StrCreateBoxCancelButton}"
+                        MinWidth="84"
+                        Height="32"
+                        Padding="14,0"
+                        IsCancel="True"
+                        Margin="0,0,8,0"/>
+                <Button x:Name="ConfirmButton"
+                        Content="{DynamicResource StrCreateBoxConfirmButton}"
+                        MinWidth="96"
+                        Height="32"
+                        Padding="16,0"
+                        IsDefault="True"
+                        Click="OnConfirm"/>
+            </StackPanel>
+        </Border>
     </Grid>
 </Window>
