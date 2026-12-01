@@ -137,6 +137,7 @@ public partial class FirstRunWelcomeDialog : Window
             CategoryChipsPanel.Children.Clear();
             foreach (var cat in _scanResult.CategorySummaries)
             {
+                var displayTitle = CategorizationGuideDialog.GetLocalizedCategoryTitle(cat.Category, cat.DefaultTitle);
                 var chip = new Border
                 {
                     Background = chipBg,
@@ -147,7 +148,7 @@ public partial class FirstRunWelcomeDialog : Window
                     Margin = new Thickness(0, 0, 6, 6),
                     Child = new TextBlock
                     {
-                        Text = $"{cat.DefaultTitle} · {cat.ItemCount}",
+                        Text = $"{displayTitle} · {cat.ItemCount}",
                         FontSize = 11.5,
                         FontWeight = FontWeights.Medium,
                         Foreground = chipFg

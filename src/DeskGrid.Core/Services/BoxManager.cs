@@ -3,6 +3,13 @@ using DeskGrid.Core.Models;
 
 namespace DeskGrid.Core.Services;
 
+public sealed record DesktopInboxRouteResult(
+    string BoxId,
+    string BoxTitle,
+    string ItemId,
+    string DisplayName,
+    string TargetPath);
+
 public sealed class BoxManager : IDisposable
 {
     private readonly AppConfig _config;
@@ -13,6 +20,7 @@ public sealed class BoxManager : IDisposable
     public event EventHandler<string>? BoxItemsChanged;
     public event EventHandler<BoxConfig>? BoxAdded;
     public event EventHandler<string>? BoxRemoved;
+    public event EventHandler? DefaultInboxChanged;
     public event EventHandler? ConfigChanged;
 
     public IReadOnlyList<BoxConfig> Boxes => _config.Boxes;
@@ -252,8 +260,16 @@ public sealed class BoxManager : IDisposable
         return unified.ToLowerInvariant();
     }
 
-    public bool AddVirtualItem(string boxId, string targetPath, string? displayName = null)
+    public bool AddVirtualItem(string boxId, string targetPath, string? displayName = null) =>
+        TryAddVirtualItem(boxId, targetPath, out _, displayName);
+
+    public bool TryAddVirtualItem(
+        string boxId,
+        string targetPath,
+        out VirtualBoxItemConfig? addedItem,
+        string? displayName = null)
     {
+        addedItem = null;
         var box = GetBox(boxId);
         if (box is null || box.Mode != BoxMode.Virtual || string.IsNullOrWhiteSpace(targetPath))
             return false;
@@ -276,17 +292,99 @@ public sealed class BoxManager : IDisposable
             ? displayName.Trim()
             : DeriveDisplayName(normalized, kind);
 
-        box.VirtualItems.Add(new VirtualBoxItemConfig
+        addedItem = new VirtualBoxItemConfig
         {
             Id = Guid.NewGuid().ToString("N"),
             DisplayName = name,
             TargetPath = normalized,
             Kind = kind
-        });
+        };
+
+        box.VirtualItems.Add(addedItem);
 
         SaveAndNotify();
         BoxItemsChanged?.Invoke(this, boxId);
         return true;
+    }
+
+    public BoxConfig? ResolveDefaultInboxBox()
+    {
+        return _config.Boxes.FirstOrDefault(b => b.Mode == BoxMode.Virtual && b.IsDefaultInbox)
+            ?? _config.Boxes.FirstOrDefault(b => b.Mode == BoxMode.Virtual);
+    }
+
+    public bool SetDefaultInboxBox(string boxId, bool isDefault)
+    {
+        var target = GetBox(boxId);
+        if (target is null || target.Mode != BoxMode.Virtual)
+            return false;
+
+        if (isDefault)
+        {
+            foreach (var b in _config.Boxes)
+                b.IsDefaultInbox = string.Equals(b.Id, boxId, StringComparison.Ordinal);
+        }
+        else
+        {
+            target.IsDefaultInbox = false;
+        }
+
+        SaveAndNotify();
+        DefaultInboxChanged?.Invoke(this, EventArgs.Empty);
+        return true;
+    }
+
+    public bool IsPathCoveredByFolderPortal(string targetPath)
+    {
+        var cleaned = CleanTargetPath(targetPath);
+        if (string.IsNullOrEmpty(cleaned))
+            return false;
+
+        var parentDir = Path.GetDirectoryName(cleaned);
+        var normalizedParent = NormalizeTargetPathForComparison(parentDir);
+        if (string.IsNullOrEmpty(normalizedParent))
+            return false;
+
+        foreach (var box in _config.Boxes)
+        {
+            if (box.Mode != BoxMode.FolderPortal || string.IsNullOrWhiteSpace(box.FolderPath))
+                continue;
+
+            var portalDir = NormalizeTargetPathForComparison(box.FolderPath);
+            if (!string.IsNullOrEmpty(portalDir) &&
+                string.Equals(portalDir, normalizedParent, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public DesktopInboxRouteResult? TryRouteNewDesktopItemToInbox(string fullPath)
+    {
+        if (!_config.Behavior.AutoRouteNewDesktopIconsToInbox)
+            return null;
+
+        if (string.IsNullOrWhiteSpace(fullPath))
+            return null;
+
+        if (IsPathCoveredByFolderPortal(fullPath))
+            return null;
+
+        var inboxBox = ResolveDefaultInboxBox();
+        if (inboxBox is null)
+            return null;
+
+        if (!TryAddVirtualItem(inboxBox.Id, fullPath, out var addedItem) || addedItem is null)
+            return null;
+
+        return new DesktopInboxRouteResult(
+            inboxBox.Id,
+            inboxBox.Title,
+            addedItem.Id,
+            addedItem.DisplayName,
+            addedItem.TargetPath);
     }
 
     public bool RemoveVirtualItem(string boxId, string itemId)

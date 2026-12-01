@@ -45,6 +45,7 @@ public partial class DesktopBoxWindow : Window
     private bool _isDraggingItem;
     private bool _pendingRefreshAfterDrag;
     private int _dragSourceItemIndex = -1;
+    private int _pulseGeneration;
 
     public string BoxId => _box.Id;
     public BoxConfig Config => _box;
@@ -162,10 +163,14 @@ public partial class DesktopBoxWindow : Window
             ? Visibility.Collapsed
             : Visibility.Visible;
 
-        ModeGlyph.Text = _box.Mode == BoxMode.FolderPortal ? "\uE8B7" : "\uE71D";
+        ModeGlyph.Text = _box.Mode == BoxMode.FolderPortal
+            ? "\uE8B7"
+            : (_box.IsDefaultInbox ? "\uE896" : "\uE71D");
         ModeGlyph.ToolTip = _box.Mode == BoxMode.FolderPortal
             ? $"目录映射：{_box.FolderPath}"
-            : "虚拟盒子（不移动磁盘原文件）";
+            : (_box.IsDefaultInbox
+                ? "虚拟盒子 · 桌面新图标默认接收盒（不移动磁盘原文件）"
+                : "虚拟盒子（不移动磁盘原文件）");
 
         LockButton.Content = _box.IsLocked ? "\uE72E" : "\uE785";
         LockButton.Foreground = _box.IsLocked
@@ -204,6 +209,54 @@ public partial class DesktopBoxWindow : Window
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
         };
         HeaderActionsPanel.BeginAnimation(OpacityProperty, anim);
+    }
+
+    /// <summary>
+    /// Plays a smooth ~1.2s breathing border highlight glow when a new desktop icon is routed into this box.
+    /// </summary>
+    public void PulseHighlight()
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(PulseHighlight);
+            return;
+        }
+
+        var dark = ThemePalette.IsDarkMode(_appConfig.Appearance.Theme);
+        PulseHighlightBorder.BorderBrush = CreateFrozenBrush(dark
+            ? Color.FromRgb(0x6C, 0xD4, 0xFF)
+            : Color.FromRgb(0x0A, 0x84, 0xFF));
+
+        var generation = ++_pulseGeneration;
+        PulseHighlightBorder.BeginAnimation(OpacityProperty, null);
+        PulseHighlightBorder.Opacity = 0.0;
+        PulseHighlightBorder.Visibility = Visibility.Visible;
+
+        var pulseAnim = new DoubleAnimationUsingKeyFrames
+        {
+            Duration = TimeSpan.FromMilliseconds(1200)
+        };
+        pulseAnim.KeyFrames.Add(new EasingDoubleKeyFrame(0.0, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+        pulseAnim.KeyFrames.Add(new EasingDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(280)),
+            new CubicEase { EasingMode = EasingMode.EaseOut }));
+        pulseAnim.KeyFrames.Add(new EasingDoubleKeyFrame(0.50, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(580)),
+            new SineEase { EasingMode = EasingMode.EaseInOut }));
+        pulseAnim.KeyFrames.Add(new EasingDoubleKeyFrame(0.95, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(850)),
+            new SineEase { EasingMode = EasingMode.EaseInOut }));
+        pulseAnim.KeyFrames.Add(new EasingDoubleKeyFrame(0.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(1200)),
+            new CubicEase { EasingMode = EasingMode.EaseIn }));
+
+        pulseAnim.Completed += (_, _) =>
+        {
+            if (generation == _pulseGeneration)
+            {
+                PulseHighlightBorder.BeginAnimation(OpacityProperty, null);
+                PulseHighlightBorder.Opacity = 0.0;
+                PulseHighlightBorder.Visibility = Visibility.Collapsed;
+            }
+        };
+
+        PulseHighlightBorder.BeginAnimation(OpacityProperty, pulseAnim);
     }
 
     public void RefreshItems()
@@ -1010,6 +1063,20 @@ public partial class DesktopBoxWindow : Window
 
         if (_box.Mode == BoxMode.Virtual)
         {
+            var defaultInboxHeader = Application.Current?.TryFindResource("StrBoxMenuSetDefaultInbox") as string
+                ?? "设为桌面新图标默认接收盒";
+            var defaultInboxMi = new MenuItem
+            {
+                Header = defaultInboxHeader,
+                IsCheckable = true,
+                IsChecked = _box.IsDefaultInbox
+            };
+            defaultInboxMi.Click += (_, _) =>
+            {
+                _boxManager.SetDefaultInboxBox(_box.Id, !_box.IsDefaultInbox);
+            };
+            menu.Items.Add(defaultInboxMi);
+
             var cleanMi = new MenuItem { Header = "清理失效快捷方式" };
             cleanMi.Click += (_, _) =>
             {

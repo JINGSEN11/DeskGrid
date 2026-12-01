@@ -271,6 +271,7 @@ public sealed class ConfigService
         config.Dock.MagnificationScale = Math.Clamp(config.Dock.MagnificationScale, 1.0, 1.8);
         config.Dock.MagnificationRadius = Math.Clamp(config.Dock.MagnificationRadius, 60, 260);
 
+        var hasDefaultInbox = false;
         foreach (var box in config.Boxes)
         {
             box.Id = string.IsNullOrWhiteSpace(box.Id) ? Guid.NewGuid().ToString("N") : box.Id;
@@ -280,6 +281,18 @@ public sealed class ConfigService
             box.Opacity = Math.Clamp(box.Opacity, 0.15, 0.90);
             box.VirtualItems ??= [];
             box.CustomItemOrder ??= [];
+
+            if (box.Mode != BoxMode.Virtual)
+            {
+                box.IsDefaultInbox = false;
+            }
+            else if (box.IsDefaultInbox)
+            {
+                if (hasDefaultInbox)
+                    box.IsDefaultInbox = false;
+                else
+                    hasDefaultInbox = true;
+            }
         }
 
         return config;

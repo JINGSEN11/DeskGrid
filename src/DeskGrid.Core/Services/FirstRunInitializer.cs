@@ -133,7 +133,8 @@ public static class FirstRunInitializer
         double? workAreaWidth = null,
         double? workAreaHeight = null,
         IEnumerable<string>? desktopDirectories = null,
-        DesktopScanResult? preScanned = null)
+        DesktopScanResult? preScanned = null,
+        IEnumerable<DesktopCategorySelection>? selections = null)
     {
         ArgumentNullException.ThrowIfNull(config);
         config.Appearance ??= new AppearanceSettings();
@@ -144,6 +145,7 @@ public static class FirstRunInitializer
             var organizedBoxes = preScanned is not null
                 ? DesktopOrganizerService.BuildOrganizedBoxes(
                     preScanned,
+                    selections,
                     workAreaWidth,
                     workAreaHeight,
                     config.Appearance.DefaultBoxOpacity,
@@ -153,7 +155,8 @@ public static class FirstRunInitializer
                     workAreaHeight,
                     config.Appearance.DefaultBoxOpacity,
                     config.Appearance.DefaultIconSize,
-                    desktopDirectories);
+                    desktopDirectories,
+                    selections);
 
             config.Boxes = organizedBoxes.Count > 0
                 ? organizedBoxes
@@ -169,6 +172,59 @@ public static class FirstRunInitializer
         }
 
         config.HasCompletedFirstRunPrompt = true;
+    }
+
+    /// <summary>
+    /// Applies selections from CategorizationGuideDialog to <paramref name="config"/>,
+    /// creating only checked Virtual boxes laid out neatly in the primary work area grid.
+    /// </summary>
+    public static int ApplyCategorizationSelections(
+        AppConfig config,
+        DesktopScanResult scan,
+        IEnumerable<DesktopCategorySelection> selections,
+        bool replaceExistingBoxes = true,
+        double? workAreaWidth = null,
+        double? workAreaHeight = null)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        ArgumentNullException.ThrowIfNull(scan);
+        ArgumentNullException.ThrowIfNull(selections);
+
+        config.Appearance ??= new AppearanceSettings();
+        config.Behavior ??= new BehaviorSettings();
+        config.Boxes ??= [];
+
+        var generated = DesktopOrganizerService.BuildOrganizedBoxes(
+            scan,
+            selections,
+            workAreaWidth,
+            workAreaHeight,
+            config.Appearance.DefaultBoxOpacity,
+            config.Appearance.DefaultIconSize);
+
+        if (generated.Count == 0)
+            return 0;
+
+        if (replaceExistingBoxes || config.Boxes.Count == 0)
+        {
+            config.Boxes = generated;
+        }
+        else
+        {
+            var existingIds = new HashSet<string>(config.Boxes.Select(b => b.Id), StringComparer.Ordinal);
+            foreach (var box in generated)
+            {
+                if (existingIds.Contains(box.Id))
+                    box.Id = Guid.NewGuid().ToString("N");
+                existingIds.Add(box.Id);
+                config.Boxes.Add(box);
+            }
+        }
+
+        config.HideNativeDesktopIcons = true;
+        config.Behavior.BoxesVisible = true;
+        config.HasCompletedFirstRunPrompt = true;
+        return generated.Count;
     }
 
     private static List<VirtualBoxItemConfig> ScanDesktopShortcuts(string userDesktopPath, int maxCount)

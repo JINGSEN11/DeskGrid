@@ -83,6 +83,7 @@ public sealed class BehaviorSettings
     public bool EnableGridSnap { get; set; } = true;
     public int GridSnapStep { get; set; } = 12;
     public bool BoxesVisible { get; set; } = true;
+    public bool AutoRouteNewDesktopIconsToInbox { get; set; } = true;
 }
 
 public static class DockMultiMonitorModes
@@ -151,6 +152,7 @@ public sealed class BoxConfig
     public bool AutoFitHeight { get; set; } = false;
     public bool IsCollapsed { get; set; } = false;
     public bool IsLocked { get; set; } = false;
+    public bool IsDefaultInbox { get; set; } = false;
     public BoxIconSize IconSize { get; set; } = BoxIconSize.Medium;
     public double Opacity { get; set; } = 0.35;
     public BoxSortMode SortMode { get; set; } = BoxSortMode.NameAsc;

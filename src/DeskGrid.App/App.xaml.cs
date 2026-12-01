@@ -29,12 +29,14 @@ public partial class App : Application
     private readonly WindowTrackerService _windowTracker = new();
     private readonly FullscreenMonitorService _fullscreenMonitor = new();
     private readonly StartupRegistryService _startupService = new();
+    private readonly DesktopWatcherService _desktopWatcher = new();
     private TaskbarService _taskbarService = null!;
     private TrayIconController? _trayController;
 
     private readonly Dictionary<string, DesktopBoxWindow> _boxWindows = new(StringComparer.Ordinal);
     private readonly List<DockWindow> _dockWindows = [];
     private SettingsWindow? _settingsWindow;
+    private NotificationToastWindow? _activeToast;
 
     private DispatcherTimer? _followMouseTimer;
     private DispatcherTimer? _edgeRevealTimer;
@@ -111,8 +113,10 @@ public partial class App : Application
             if (_boxWindows.TryGetValue(boxId, out var win))
                 win.RefreshItems();
         });
+        _boxManager.DefaultInboxChanged += (_, _) => Dispatcher.Invoke(RefreshAllBoxVisuals);
 
         _dockManager.DockChanged += (_, _) => Dispatcher.Invoke(RefreshAllDocks);
+        _desktopWatcher.DesktopItemDetected += OnDesktopItemDetected;
 
         _windowTracker.WindowsChanged += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Background, RefreshAllDocks);
         _fullscreenMonitor.FullscreenMonitorsChanged += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Background, SyncFullscreenStateToDocks);
@@ -183,19 +187,97 @@ public partial class App : Application
         _firstRunPromptShown = true;
 
         var scanResult = DesktopOrganizerService.ScanDesktop();
-        var dialog = new FirstRunWelcomeDialog(scanResult, _config.Appearance.Theme);
-        var shouldOrganize = dialog.ShowDialog() == true && dialog.ShouldOrganizeDesktop;
+        var welcomeDialog = new FirstRunWelcomeDialog(scanResult, _config.Appearance.Theme);
+        var startGuide = welcomeDialog.ShowDialog() == true && welcomeDialog.ShouldOrganizeDesktop;
 
         var workArea = SystemParameters.WorkArea;
-        FirstRunInitializer.ApplyFirstRunChoice(
-            _config,
-            organizeDesktop: shouldOrganize,
-            workAreaWidth: workArea.Width,
-            workAreaHeight: workArea.Height,
-            preScanned: scanResult);
+        var appliedCustomGuide = false;
+
+        if (startGuide && scanResult.TotalCount > 0)
+        {
+            var guideDialog = new CategorizationGuideDialog(
+                scanResult,
+                _config.Appearance.Theme,
+                showReplaceOption: false);
+
+            if (guideDialog.ShowDialog() == true && guideDialog.SelectedGroups.Any(g => g.IsSelected))
+            {
+                var created = FirstRunInitializer.ApplyCategorizationSelections(
+                    _config,
+                    scanResult,
+                    guideDialog.SelectedGroups,
+                    replaceExistingBoxes: true,
+                    workAreaWidth: workArea.Width,
+                    workAreaHeight: workArea.Height);
+                appliedCustomGuide = created > 0;
+            }
+        }
+
+        if (!appliedCustomGuide)
+        {
+            FirstRunInitializer.ApplyFirstRunChoice(
+                _config,
+                organizeDesktop: false,
+                workAreaWidth: workArea.Width,
+                workAreaHeight: workArea.Height,
+                preScanned: scanResult);
+        }
 
         _configService.Save(_config);
+        RebuildAllBoxWindows();
 
+        if (appliedCustomGuide)
+            ApplyConfiguredNativeIconVisibility(retryIfNotReady: true);
+        else
+            UpdateAllDockQuickToolStates();
+
+        SyncDesktopWatcherState();
+
+        if (_settingsWindow is { IsClosed: false, IsLoaded: true })
+            _settingsWindow.SyncFromConfig();
+    }
+
+    private void OpenCategorizationGuideFromSettings()
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(OpenCategorizationGuideFromSettings);
+            return;
+        }
+
+        var scanResult = DesktopOrganizerService.ScanDesktop();
+        var guideDialog = new CategorizationGuideDialog(
+            scanResult,
+            _config.Appearance.Theme,
+            showReplaceOption: _config.Boxes.Count > 0);
+
+        if (guideDialog.ShowDialog() != true || !guideDialog.SelectedGroups.Any(g => g.IsSelected))
+            return;
+
+        var workArea = SystemParameters.WorkArea;
+        var createdCount = FirstRunInitializer.ApplyCategorizationSelections(
+            _config,
+            scanResult,
+            guideDialog.SelectedGroups,
+            replaceExistingBoxes: guideDialog.ReplaceExistingBoxes,
+            workAreaWidth: workArea.Width,
+            workAreaHeight: workArea.Height);
+
+        if (createdCount <= 0)
+            return;
+
+        _configService.Save(_config);
+        RebuildAllBoxWindows();
+        ApplyConfiguredNativeIconVisibility(retryIfNotReady: true);
+        UpdateAllDockQuickToolStates();
+        SyncDesktopWatcherState();
+
+        if (_settingsWindow is { IsClosed: false, IsLoaded: true })
+            _settingsWindow.SyncFromConfig();
+    }
+
+    private void RebuildAllBoxWindows()
+    {
         foreach (var existing in _boxWindows.Values.ToList())
             existing.Close();
         _boxWindows.Clear();
@@ -203,14 +285,66 @@ public partial class App : Application
         _boxManager.SyncWatchers();
         foreach (var box in _config.Boxes)
             SpawnBoxWindow(box);
+    }
 
-        if (shouldOrganize)
-            ApplyConfiguredNativeIconVisibility(retryIfNotReady: true);
+    private void RefreshAllBoxVisuals()
+    {
+        foreach (var win in _boxWindows.Values)
+            win.ApplyVisualSettings();
+    }
+
+    private void SyncDesktopWatcherState()
+    {
+        if (_config is not null && _config.Behavior.AutoRouteNewDesktopIconsToInbox)
+            _desktopWatcher.Start();
         else
-            UpdateAllDockQuickToolStates();
+            _desktopWatcher.Stop();
+    }
 
-        if (_settingsWindow is { IsClosed: false, IsLoaded: true })
-            _settingsWindow.SyncFromConfig();
+    private void OnDesktopItemDetected(object? sender, DesktopItemDetectedEventArgs e)
+    {
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        {
+            if (_config is null || _boxManager is null || !_config.Behavior.AutoRouteNewDesktopIconsToInbox)
+                return;
+
+            var routed = _boxManager.TryRouteNewDesktopItemToInbox(e.FullPath);
+            if (routed is null)
+                return;
+
+            if (_config.Behavior.BoxesVisible && _boxWindows.TryGetValue(routed.BoxId, out var targetBoxWindow))
+            {
+                targetBoxWindow.PulseHighlight();
+            }
+
+            ShowInboxNotificationToast(routed);
+        });
+    }
+
+    private void ShowInboxNotificationToast(DesktopInboxRouteResult routed)
+    {
+        if (_activeToast is not null)
+        {
+            var previous = _activeToast;
+            _activeToast = null;
+            try { previous.DismissWithFade(); } catch { }
+        }
+
+        var toast = new NotificationToastWindow(
+            routed.DisplayName,
+            routed.BoxTitle,
+            _config,
+            onUndo: () => _boxManager.RemoveVirtualItem(routed.BoxId, routed.ItemId),
+            windowTracker: _windowTracker);
+
+        toast.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_activeToast, toast))
+                _activeToast = null;
+        };
+
+        _activeToast = toast;
+        toast.Show();
     }
 
     private void StartDeferredBackgroundMonitors()
@@ -222,6 +356,7 @@ public partial class App : Application
         _windowTracker.Start();
         _fullscreenMonitor.Start();
         _desktopHost.StartEmptyDesktopDoubleClickMonitor(Dispatcher);
+        SyncDesktopWatcherState();
 
         RefreshAllDocks();
         SyncFullscreenStateToDocks();
@@ -731,6 +866,7 @@ public partial class App : Application
                 ApplyDockMagnificationScaleLive,
                 ApplyDockOffsetLive,
                 ReplaceConfigAndReload,
+                OpenCategorizationGuideFromSettings,
                 EmergencyRestoreSystemState,
                 ShutdownSafely);
 
@@ -934,6 +1070,7 @@ public partial class App : Application
         }
 
         ApplySystemSettings();
+        SyncDesktopWatcherState();
     }
 
     private void ApplySystemSettings()
@@ -989,6 +1126,7 @@ public partial class App : Application
             if (_boxWindows.TryGetValue(boxId, out var win))
                 win.RefreshItems();
         });
+        _boxManager.DefaultInboxChanged += (_, _) => Dispatcher.Invoke(RefreshAllBoxVisuals);
         _dockManager.DockChanged += (_, _) => Dispatcher.Invoke(RefreshAllDocks);
 
         foreach (var box in _config.Boxes)
@@ -997,6 +1135,7 @@ public partial class App : Application
         ScheduleRebuildDockWindows(refreshDisplayCache: true);
         ApplyConfiguredNativeIconVisibility(retryIfNotReady: false);
         ApplySystemSettings();
+        SyncDesktopWatcherState();
     }
 
     private void EmergencyRestoreSystemState()
@@ -1036,6 +1175,9 @@ public partial class App : Application
             _displaySettingsSubscribed = false;
         }
         CloseAndClearAllDockWindows();
+        try { _activeToast?.Close(); } catch { }
+        _activeToast = null;
+        _desktopWatcher.Dispose();
         _trayController?.Dispose();
         _desktopHost.Dispose();
         _fullscreenMonitor.Dispose();

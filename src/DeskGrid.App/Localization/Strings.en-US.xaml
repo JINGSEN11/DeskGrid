@@ -4,6 +4,9 @@
 
     <!-- Desktop Behavior Settings (English) -->
     <sys:String x:Key="StrSettingsHideNativeDesktopIcons">Hide native Windows desktop icons (remembered on launch &amp; startup, auto-restored on Safe Exit)</sys:String>
+    <sys:String x:Key="StrSettingsAutoRouteNewDesktopIcons">Automatically route new desktop icons into the default inbox box and notify</sys:String>
+    <sys:String x:Key="StrSettingsCategorizationGuideButton">✨ Desktop Categorization Guide...</sys:String>
+    <sys:String x:Key="StrSettingsCategorizationGuideHint">Rescan personal &amp; public desktops, pick groups and customize box names, then arrange cleanly in a grid</sys:String>
 
     <!-- Dock Settings (English) -->
     <sys:String x:Key="StrSettingsDockEnable">Enable Floating Dock</sys:String>
@@ -35,11 +38,34 @@
     <sys:String x:Key="StrFirstRunWindowTitle">Welcome to DeskGrid</sys:String>
     <sys:String x:Key="StrFirstRunTitle">Welcome to DeskGrid</sys:String>
     <sys:String x:Key="StrFirstRunSubtitle">Lightweight Liquid Glass desktop organizer &amp; floating Dock</sys:String>
-    <sys:String x:Key="StrFirstRunScanSummaryFormat">Welcome to DeskGrid! Found {0} shortcuts and files on your desktop. Organize them losslessly by type into frosted glass boxes now? (Original file paths on disk will not be modified)</sys:String>
+    <sys:String x:Key="StrFirstRunScanSummaryFormat">Welcome to DeskGrid! Found {0} shortcuts and files on your desktop. Open the Categorization Guide to pick groups and customize your frosted glass box names?</sys:String>
     <sys:String x:Key="StrFirstRunScanEmpty">Your desktop is already tidy with no shortcuts or files to categorize. You can start right away with the standard default layout.</sys:String>
-    <sys:String x:Key="StrFirstRunSafeHint">Safe &amp; lossless: Smart Organize creates virtual shortcut references only without moving or deleting real files, and hides native desktop icons (reversible anytime in Dock or Settings).</sys:String>
-    <sys:String x:Key="StrFirstRunOrganizeButton">Smart Organize Now</sys:String>
-    <sys:String x:Key="StrFirstRunUseDefaultButton">Not Now, Use Default Layout</sys:String>
+    <sys:String x:Key="StrFirstRunSafeHint">Safe &amp; lossless: The guide creates virtual boxes for selected groups only without moving or deleting disk files, and hides native desktop icons (reversible anytime in Dock or Settings).</sys:String>
+    <sys:String x:Key="StrFirstRunOrganizeButton">Start Categorization Guide</sys:String>
+    <sys:String x:Key="StrFirstRunUseDefaultButton">Skip, Use Default Layout</sys:String>
     <sys:String x:Key="StrFirstRunCloseTooltip">Close and use default layout</sys:String>
+
+    <!-- Desktop Categorization Guide Dialog (English) -->
+    <sys:String x:Key="StrCatGuideWindowTitle">Desktop Categorization Guide</sys:String>
+    <sys:String x:Key="StrCatGuideTitle">Desktop Categorization Guide</sys:String>
+    <sys:String x:Key="StrCatGuideSubtitle">Check the virtual boxes you want to create and rename them freely</sys:String>
+    <sys:String x:Key="StrCatGuideScanSummaryFormat">Scanned your personal and public desktops and found {0} items across these non-empty groups:</sys:String>
+    <sys:String x:Key="StrCatGuideEmpty">No files or shortcuts found on your personal or public desktop.</sys:String>
+    <sys:String x:Key="StrCatGuideItemCountFormat">{0} items</sys:String>
+    <sys:String x:Key="StrCatGuideNamePlaceholder">Enter custom box name (e.g. Games, Work)</sys:String>
+    <sys:String x:Key="StrCatGuideReplaceExisting">Replace existing desktop boxes and arrange neatly in a grid (recommended)</sys:String>
+    <sys:String x:Key="StrCatGuideSafeHint">Safe &amp; lossless: creates Virtual boxes for checked groups only without moving files on disk, and hides native desktop icons (reversible anytime).</sys:String>
+    <sys:String x:Key="StrCatGuideConfirmButton">Create Selected Boxes</sys:String>
+    <sys:String x:Key="StrCatGuideCancelButton">Cancel</sys:String>
+    <sys:String x:Key="StrCatApplications">Apps &amp; Shortcuts</sys:String>
+    <sys:String x:Key="StrCatDocuments">Documents &amp; Office</sys:String>
+    <sys:String x:Key="StrCatMedia">Media &amp; Images</sys:String>
+    <sys:String x:Key="StrCatArchives">Archives &amp; Installers</sys:String>
+    <sys:String x:Key="StrCatFoldersAndOthers">Folders &amp; Others</sys:String>
+
+    <!-- Default Inbox Box & New Desktop Icon Toast (English) -->
+    <sys:String x:Key="StrBoxMenuSetDefaultInbox">Set as Default Inbox for New Desktop Icons</sys:String>
+    <sys:String x:Key="StrToastInboxAddedFormat">✨ Added "{0}" to "{1}"</sys:String>
+    <sys:String x:Key="StrToastUndo">Undo</sys:String>
 
 </ResourceDictionary>

@@ -227,5 +227,22 @@
                        DragCompleted="OnResizeDragCompleted"/>
             </Grid>
         </Border>
+
+        <!-- Dedicated sibling border breathing highlight overlay (1.2s PulseHighlight, zero text blur) -->
+        <Border x:Name="PulseHighlightBorder"
+                CornerRadius="18"
+                Background="Transparent"
+                BorderThickness="2"
+                BorderBrush="#6CD4FF"
+                Opacity="0"
+                Visibility="Collapsed"
+                IsHitTestVisible="False">
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="16"
+                                  ShadowDepth="0"
+                                  Opacity="0.88"
+                                  Color="#4CC4FF"/>
+            </Border.Effect>
+        </Border>
     </Grid>
 </Window>

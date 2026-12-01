@@ -29,6 +29,7 @@ public partial class SettingsWindow : Window
     private readonly Action<double> _onDockMagnificationScaleChanged;
     private readonly Action<int, int> _onDockOffsetChanged;
     private readonly Action<AppConfig> _onConfigReplaced;
+    private readonly Action _onOpenCategorizationGuide;
     private readonly Action _onEmergencyRestore;
     private readonly Action _onSafeExit;
     private readonly DispatcherTimer _sliderSaveDebounceTimer;
@@ -46,6 +47,7 @@ public partial class SettingsWindow : Window
         Action<double> onDockMagnificationScaleChanged,
         Action<int, int> onDockOffsetChanged,
         Action<AppConfig> onConfigReplaced,
+        Action onOpenCategorizationGuide,
         Action onEmergencyRestore,
         Action onSafeExit)
     {
@@ -57,6 +59,7 @@ public partial class SettingsWindow : Window
         _onDockMagnificationScaleChanged = onDockMagnificationScaleChanged ?? throw new ArgumentNullException(nameof(onDockMagnificationScaleChanged));
         _onDockOffsetChanged = onDockOffsetChanged ?? throw new ArgumentNullException(nameof(onDockOffsetChanged));
         _onConfigReplaced = onConfigReplaced ?? throw new ArgumentNullException(nameof(onConfigReplaced));
+        _onOpenCategorizationGuide = onOpenCategorizationGuide ?? throw new ArgumentNullException(nameof(onOpenCategorizationGuide));
         _onEmergencyRestore = onEmergencyRestore ?? throw new ArgumentNullException(nameof(onEmergencyRestore));
         _onSafeExit = onSafeExit ?? throw new ArgumentNullException(nameof(onSafeExit));
 
@@ -288,6 +291,7 @@ public partial class SettingsWindow : Window
 
         StartupCheck.IsChecked = _config.Behavior.LaunchAtStartup;
         HideNativeDesktopIconsCheck.IsChecked = _config.HideNativeDesktopIcons;
+        AutoRouteNewDesktopIconsCheck.IsChecked = _config.Behavior.AutoRouteNewDesktopIconsToInbox;
         DoubleClickDesktopCheck.IsChecked = _config.Behavior.DoubleClickDesktopToToggleBoxes;
         GridSnapCheck.IsChecked = _config.Behavior.EnableGridSnap;
 
@@ -479,6 +483,7 @@ public partial class SettingsWindow : Window
 
         _config.Behavior.LaunchAtStartup = StartupCheck.IsChecked == true;
         _config.HideNativeDesktopIcons = HideNativeDesktopIconsCheck.IsChecked == true;
+        _config.Behavior.AutoRouteNewDesktopIconsToInbox = AutoRouteNewDesktopIconsCheck.IsChecked == true;
         _config.Behavior.DoubleClickDesktopToToggleBoxes = DoubleClickDesktopCheck.IsChecked == true;
         _config.Behavior.EnableGridSnap = GridSnapCheck.IsChecked == true;
 
@@ -530,6 +535,12 @@ public partial class SettingsWindow : Window
         _configService.Save(_config);
         _onSettingsApplied();
         ApplyThemeVisuals();
+    }
+
+    private void OnOpenCategorizationGuide(object sender, RoutedEventArgs e)
+    {
+        FlushPendingSliderSave();
+        _onOpenCategorizationGuide();
     }
 
     private void OnOpenGitHub(object sender, RoutedEventArgs e)

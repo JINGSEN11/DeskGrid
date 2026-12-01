@@ -123,6 +123,16 @@ public sealed class DesktopHostService : IDisposable
         }
     }
 
+    public static void ConfigureNoActivateToastWindow(Window window)
+    {
+        var hwnd = new WindowInteropHelper(window).Handle;
+        if (hwnd == 0) return;
+
+        var exStyle = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE);
+        exStyle = (exStyle | NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE) & ~NativeMethods.WS_EX_APPWINDOW;
+        NativeMethods.SetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE, exStyle);
+    }
+
     /// <summary>
     /// Dynamically switches a DockWindow between AlwaysOnTop and DesktopOnly (HWND_BOTTOM + Win+D immune),
     /// or temporarily elevates a DesktopOnly Dock to HWND_TOPMOST during edge-hotzone reveal — all live without restart.

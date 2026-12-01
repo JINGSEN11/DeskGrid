@@ -5,17 +5,21 @@ namespace DeskGrid.Core.Services;
 public enum DesktopCategory
 {
     Applications,
-    Folders,
     Documents,
     Media,
     Archives,
-    Others
+    FoldersAndOthers
 }
 
 public sealed record DesktopCategorySummary(
     DesktopCategory Category,
     string DefaultTitle,
     int ItemCount);
+
+public sealed record DesktopCategorySelection(
+    DesktopCategory Category,
+    string CustomTitle,
+    bool IsSelected = true);
 
 public sealed record DesktopScanEntry(
     string DisplayName,
@@ -30,13 +34,13 @@ public sealed record DesktopScanResult(
 
 /// <summary>
 /// Scans user and public desktop directories and losslessly organizes shortcuts, folders, and files
-/// into categorized virtual DeskGrid boxes without modifying or moving any files on disk.
+/// into user-selected categorized virtual DeskGrid boxes without modifying or moving any files on disk.
 /// </summary>
 public static class DesktopOrganizerService
 {
     private static readonly HashSet<string> ApplicationExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".lnk", ".url", ".exe", ".appref-ms", ".bat", ".cmd", ".msi"
+        ".lnk", ".url", ".exe", ".appref-ms", ".bat", ".cmd"
     };
 
     private static readonly HashSet<string> DocumentExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -56,17 +60,21 @@ public static class DesktopOrganizerService
 
     private static readonly HashSet<string> ArchiveExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".zip", ".rar", ".7z", ".tar", ".gz", ".bz2", ".xz", ".iso", ".cab", ".msix", ".appx"
+        ".zip", ".rar", ".7z", ".tar", ".gz", ".bz2", ".xz", ".iso", ".cab", ".msix", ".appx", ".msi", ".msu"
+    };
+
+    private static readonly HashSet<string> IgnoredTempExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".tmp", ".crdownload", ".part"
     };
 
     private static readonly DesktopCategory[] CategoryDisplayOrder =
     [
         DesktopCategory.Applications,
-        DesktopCategory.Folders,
         DesktopCategory.Documents,
         DesktopCategory.Media,
         DesktopCategory.Archives,
-        DesktopCategory.Others
+        DesktopCategory.FoldersAndOthers
     ];
 
     public static IReadOnlyList<string> GetDefaultDesktopDirectories()
@@ -94,6 +102,40 @@ public static class DesktopOrganizerService
         TryAdd(Environment.SpecialFolder.CommonDesktopDirectory);
 
         return dirs;
+    }
+
+    public static bool IsIgnoredDesktopEntryName(string? name, bool isDirectory = false)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            return true;
+
+        var trimmed = name.Trim();
+        if (trimmed.Equals("desktop.ini", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.Equals("Thumbs.db", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.Equals("DeskGrid.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (!isDirectory)
+        {
+            var ext = Path.GetExtension(trimmed);
+            if (!string.IsNullOrEmpty(ext) && IgnoredTempExtensions.Contains(ext))
+                return true;
+
+            if (ext.Equals(".lnk", StringComparison.OrdinalIgnoreCase) ||
+                ext.Equals(".url", StringComparison.OrdinalIgnoreCase))
+            {
+                var stem = Path.GetFileNameWithoutExtension(trimmed);
+                if (!string.IsNullOrWhiteSpace(stem) &&
+                    stem.Contains("DeskGrid", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     public static DesktopScanResult ScanDesktop(IEnumerable<string>? desktopDirectories = null)
@@ -125,17 +167,14 @@ public static class DesktopOrganizerService
                     if ((info.Attributes & (FileAttributes.Hidden | FileAttributes.System)) != 0)
                         continue;
 
-                    if (info.Name.Equals("desktop.ini", StringComparison.OrdinalIgnoreCase) ||
-                        info.Name.Equals("Thumbs.db", StringComparison.OrdinalIgnoreCase))
-                    {
+                    var isDir = info is DirectoryInfo;
+                    if (IsIgnoredDesktopEntryName(info.Name, isDir))
                         continue;
-                    }
 
                     var normalizedPath = BoxManager.NormalizeTargetPathForComparison(info.FullName);
                     if (string.IsNullOrEmpty(normalizedPath) || !seenPaths.Add(normalizedPath))
                         continue;
 
-                    var isDir = info is DirectoryInfo;
                     var ext = isDir ? string.Empty : info.Extension;
                     var isShortcut = !isDir &&
                         (ext.Equals(".lnk", StringComparison.OrdinalIgnoreCase) ||
@@ -151,14 +190,8 @@ public static class DesktopOrganizerService
                     if (string.IsNullOrWhiteSpace(displayName))
                         continue;
 
-                    if (isShortcut)
-                    {
-                        if (displayName.Contains("DeskGrid", StringComparison.OrdinalIgnoreCase))
-                            continue;
-
-                        if (!seenShortcutNames.Add(displayName))
-                            continue;
-                    }
+                    if (isShortcut && !seenShortcutNames.Add(displayName))
+                        continue;
 
                     var category = ClassifyEntry(isDir, ext);
                     entries.Add(new DesktopScanEntry(displayName, info.FullName, kind, category));
@@ -186,10 +219,11 @@ public static class DesktopOrganizerService
         double? workAreaHeight = null,
         double defaultOpacity = 0.35,
         BoxIconSize defaultIconSize = BoxIconSize.Medium,
-        IEnumerable<string>? desktopDirectories = null)
+        IEnumerable<string>? desktopDirectories = null,
+        IEnumerable<DesktopCategorySelection>? selections = null)
     {
         var scan = ScanDesktop(desktopDirectories);
-        return BuildOrganizedBoxes(scan, workAreaWidth, workAreaHeight, defaultOpacity, defaultIconSize);
+        return BuildOrganizedBoxes(scan, selections, workAreaWidth, workAreaHeight, defaultOpacity, defaultIconSize);
     }
 
     public static List<BoxConfig> BuildOrganizedBoxes(
@@ -199,20 +233,58 @@ public static class DesktopOrganizerService
         double defaultOpacity = 0.35,
         BoxIconSize defaultIconSize = BoxIconSize.Medium)
     {
+        return BuildOrganizedBoxes(scan, null, workAreaWidth, workAreaHeight, defaultOpacity, defaultIconSize);
+    }
+
+    public static List<BoxConfig> BuildOrganizedBoxes(
+        DesktopScanResult scan,
+        IEnumerable<DesktopCategorySelection>? selections,
+        double? workAreaWidth = null,
+        double? workAreaHeight = null,
+        double defaultOpacity = 0.35,
+        BoxIconSize defaultIconSize = BoxIconSize.Medium)
+    {
         ArgumentNullException.ThrowIfNull(scan);
 
         var clampedOpacity = Math.Clamp(defaultOpacity, 0.15, 0.90);
-        var grouped = new List<(DesktopCategory Category, List<DesktopScanEntry> Items)>();
+        var grouped = new List<(DesktopCategory Category, string Title, List<DesktopScanEntry> Items)>();
 
-        foreach (var category in CategoryDisplayOrder)
+        if (selections is not null)
         {
-            var items = scan.Entries
-                .Where(e => e.Category == category)
-                .OrderBy(e => e.DisplayName, StringComparer.CurrentCultureIgnoreCase)
-                .ToList();
+            var addedCategories = new HashSet<DesktopCategory>();
+            foreach (var sel in selections)
+            {
+                if (!sel.IsSelected || !addedCategories.Add(sel.Category))
+                    continue;
 
-            if (items.Count > 0)
-                grouped.Add((category, items));
+                var items = scan.Entries
+                    .Where(e => e.Category == sel.Category)
+                    .OrderBy(e => e.Kind == BoxItemKind.Folder ? 0 : 1)
+                    .ThenBy(e => e.DisplayName, StringComparer.CurrentCultureIgnoreCase)
+                    .ToList();
+
+                if (items.Count == 0)
+                    continue;
+
+                var title = !string.IsNullOrWhiteSpace(sel.CustomTitle)
+                    ? sel.CustomTitle.Trim()
+                    : GetCategoryTitle(sel.Category);
+                grouped.Add((sel.Category, title, items));
+            }
+        }
+        else
+        {
+            foreach (var category in CategoryDisplayOrder)
+            {
+                var items = scan.Entries
+                    .Where(e => e.Category == category)
+                    .OrderBy(e => e.Kind == BoxItemKind.Folder ? 0 : 1)
+                    .ThenBy(e => e.DisplayName, StringComparer.CurrentCultureIgnoreCase)
+                    .ToList();
+
+                if (items.Count > 0)
+                    grouped.Add((category, GetCategoryTitle(category), items));
+            }
         }
 
         if (grouped.Count == 0)
@@ -242,7 +314,7 @@ public static class DesktopOrganizerService
         var boxes = new List<BoxConfig>(grouped.Count);
         for (var i = 0; i < grouped.Count; i++)
         {
-            var (category, items) = grouped[i];
+            var (category, title, items) = grouped[i];
             var col = i % cols;
             var row = i / cols;
 
@@ -265,7 +337,7 @@ public static class DesktopOrganizerService
             boxes.Add(new BoxConfig
             {
                 Id = GetCategoryBoxId(category),
-                Title = GetCategoryTitle(category),
+                Title = title,
                 Mode = BoxMode.Virtual,
                 FolderPath = null,
                 Left = left,
@@ -275,6 +347,7 @@ public static class DesktopOrganizerService
                 AutoFitHeight = false,
                 IsCollapsed = false,
                 IsLocked = false,
+                IsDefaultInbox = false,
                 IconSize = defaultIconSize,
                 Opacity = clampedOpacity,
                 SortMode = BoxSortMode.NameAsc,
@@ -288,10 +361,10 @@ public static class DesktopOrganizerService
     public static DesktopCategory ClassifyEntry(bool isDirectory, string? extension)
     {
         if (isDirectory)
-            return DesktopCategory.Folders;
+            return DesktopCategory.FoldersAndOthers;
 
         if (string.IsNullOrWhiteSpace(extension))
-            return DesktopCategory.Others;
+            return DesktopCategory.FoldersAndOthers;
 
         if (ApplicationExtensions.Contains(extension))
             return DesktopCategory.Applications;
@@ -305,26 +378,24 @@ public static class DesktopOrganizerService
         if (ArchiveExtensions.Contains(extension))
             return DesktopCategory.Archives;
 
-        return DesktopCategory.Others;
+        return DesktopCategory.FoldersAndOthers;
     }
 
     public static string GetCategoryTitle(DesktopCategory category) => category switch
     {
-        DesktopCategory.Applications => "应用程序",
-        DesktopCategory.Folders => "文件夹",
-        DesktopCategory.Documents => "文档资料",
-        DesktopCategory.Media => "图片影音",
-        DesktopCategory.Archives => "压缩归档",
-        _ => "其他文件"
+        DesktopCategory.Applications => "软件与快捷方式",
+        DesktopCategory.Documents => "文档与办公",
+        DesktopCategory.Media => "图片与影音",
+        DesktopCategory.Archives => "压缩与安装包",
+        _ => "文件夹与其它"
     };
 
     public static string GetCategoryBoxId(DesktopCategory category) => category switch
     {
         DesktopCategory.Applications => "box-auto-apps",
-        DesktopCategory.Folders => "box-auto-folders",
         DesktopCategory.Documents => "box-auto-docs",
         DesktopCategory.Media => "box-auto-media",
         DesktopCategory.Archives => "box-auto-archives",
-        _ => "box-auto-others"
+        _ => "box-auto-folders-others"
     };
 }

@@ -4,6 +4,9 @@
 
     <!-- 桌面交互设置项（简体中文） -->
     <sys:String x:Key="StrSettingsHideNativeDesktopIcons">隐藏系统原生桌面图标（启动与开机自启时自动记住，安全退出时自动恢复显示）</sys:String>
+    <sys:String x:Key="StrSettingsAutoRouteNewDesktopIcons">桌面新增图标时自动归入默认接收盒并提示</sys:String>
+    <sys:String x:Key="StrSettingsCategorizationGuideButton">✨ 桌面分类整理引导...</sys:String>
+    <sys:String x:Key="StrSettingsCategorizationGuideHint">重新扫描个人与公共桌面，自定义勾选候选分组与盒子名称，按主屏网格一键无损排版</sys:String>
 
     <!-- Dock 栏设置项（简体中文） -->
     <sys:String x:Key="StrSettingsDockEnable">启用悬浮 Dock 栏</sys:String>
@@ -35,11 +38,34 @@
     <sys:String x:Key="StrFirstRunWindowTitle">欢迎使用 DeskGrid</sys:String>
     <sys:String x:Key="StrFirstRunTitle">欢迎使用 DeskGrid</sys:String>
     <sys:String x:Key="StrFirstRunSubtitle">轻量级液态毛玻璃桌面整理与悬浮 Dock 助手</sys:String>
-    <sys:String x:Key="StrFirstRunScanSummaryFormat">欢迎使用 DeskGrid！检测到桌面共有 {0} 个快捷方式与文件，是否立即按类型无损归类进毛玻璃盒子？（不改动磁盘原文件路径）</sys:String>
+    <sys:String x:Key="StrFirstRunScanSummaryFormat">欢迎使用 DeskGrid！检测到桌面共有 {0} 个快捷方式与文件，是否开启分类整理引导，自由勾选并自定义毛玻璃盒子名称？</sys:String>
     <sys:String x:Key="StrFirstRunScanEmpty">检测到当前桌面非常整洁，暂无待归类的快捷方式或文件。你可以直接使用标准默认布局开始体验。</sys:String>
-    <sys:String x:Key="StrFirstRunSafeHint">安全无损：一键整理仅创建虚拟快捷索引并隐藏原生桌面图标，不会移动或删除任何真实文件；随时可在 Dock 或设置中一键恢复。</sys:String>
-    <sys:String x:Key="StrFirstRunOrganizeButton">立即一键智能整理</sys:String>
-    <sys:String x:Key="StrFirstRunUseDefaultButton">暂不整理，使用默认布局</sys:String>
+    <sys:String x:Key="StrFirstRunSafeHint">安全无损：分类引导仅为您勾选的分组创建虚拟盒子并隐藏系统原生桌面图标，不会移动或删除任何磁盘原文件；随时可在设置或 Dock 恢复。</sys:String>
+    <sys:String x:Key="StrFirstRunOrganizeButton">开始分类整理引导</sys:String>
+    <sys:String x:Key="StrFirstRunUseDefaultButton">跳过，使用默认布局</sys:String>
     <sys:String x:Key="StrFirstRunCloseTooltip">关闭并使用默认布局</sys:String>
+
+    <!-- 桌面分类整理引导弹窗（简体中文） -->
+    <sys:String x:Key="StrCatGuideWindowTitle">桌面分类整理引导</sys:String>
+    <sys:String x:Key="StrCatGuideTitle">桌面分类整理引导</sys:String>
+    <sys:String x:Key="StrCatGuideSubtitle">勾选需要生成的虚拟盒子，并可直接自定义盒子名称</sys:String>
+    <sys:String x:Key="StrCatGuideScanSummaryFormat">已扫描个人桌面与公共桌面，共发现 {0} 个项目。以下为有内容的候选分类：</sys:String>
+    <sys:String x:Key="StrCatGuideEmpty">当前个人桌面与公共桌面均无待整理的文件或快捷方式。</sys:String>
+    <sys:String x:Key="StrCatGuideItemCountFormat">{0} 项</sys:String>
+    <sys:String x:Key="StrCatGuideNamePlaceholder">输入自定义盒子名称（如“游戏”“工作”）</sys:String>
+    <sys:String x:Key="StrCatGuideReplaceExisting">替换现有桌面盒子并按主屏网格重新整齐排版（推荐，避免重叠）</sys:String>
+    <sys:String x:Key="StrCatGuideSafeHint">安全无损：仅为您勾选的分组创建虚拟盒子，绝不移动磁盘原文件；确认后将自动隐藏系统原生桌面图标，随时可一键恢复。</sys:String>
+    <sys:String x:Key="StrCatGuideConfirmButton">确认生成选中盒子</sys:String>
+    <sys:String x:Key="StrCatGuideCancelButton">取消</sys:String>
+    <sys:String x:Key="StrCatApplications">软件与快捷方式</sys:String>
+    <sys:String x:Key="StrCatDocuments">文档与办公</sys:String>
+    <sys:String x:Key="StrCatMedia">图片与影音</sys:String>
+    <sys:String x:Key="StrCatArchives">压缩与安装包</sys:String>
+    <sys:String x:Key="StrCatFoldersAndOthers">文件夹与其它</sys:String>
+
+    <!-- 桌面盒子默认接收盒与新图标轻提示（简体中文） -->
+    <sys:String x:Key="StrBoxMenuSetDefaultInbox">设为桌面新图标默认接收盒</sys:String>
+    <sys:String x:Key="StrToastInboxAddedFormat">✨ 已将「{0}」放入「{1}」</sys:String>
+    <sys:String x:Key="StrToastUndo">撤销</sys:String>
 
 </ResourceDictionary>
