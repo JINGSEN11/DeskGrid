@@ -195,6 +195,7 @@ public partial class CategorizationGuideDialog : Window
             : Color.FromRgb(0x0A, 0x84, 0xFF));
 
         var countFmt = GetLocalizedString("StrCatGuideItemCountFormat", "{0} 项");
+        var previewSeparator = GetLocalizedString("StrCatGuidePreviewSeparator", "、");
         var textBoxStyle = (Style)FindResource("GuideTitleTextBoxStyle");
 
         for (var i = 0; i < _scanResult.CategorySummaries.Count; i++)
@@ -209,7 +210,7 @@ public partial class CategorizationGuideDialog : Window
                 .Select(e => e.DisplayName)
                 .ToList();
             var previewText = sampleNames.Count > 0
-                ? string.Join("、", sampleNames) + (summary.ItemCount > sampleNames.Count ? " ..." : string.Empty)
+                ? string.Join(previewSeparator, sampleNames) + (summary.ItemCount > sampleNames.Count ? " ..." : string.Empty)
                 : string.Empty;
 
             var grid = new Grid();

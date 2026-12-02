@@ -52,6 +52,7 @@
     <sys:String x:Key="StrCatGuideScanSummaryFormat">Scanned your personal and public desktops and found {0} items across these non-empty groups:</sys:String>
     <sys:String x:Key="StrCatGuideEmpty">No files or shortcuts found on your personal or public desktop.</sys:String>
     <sys:String x:Key="StrCatGuideItemCountFormat">{0} items</sys:String>
+    <sys:String x:Key="StrCatGuidePreviewSeparator">, </sys:String>
     <sys:String x:Key="StrCatGuideNamePlaceholder">Enter custom box name (e.g. Games, Work)</sys:String>
     <sys:String x:Key="StrCatGuideReplaceExisting">Replace existing desktop boxes and arrange neatly in a grid (recommended)</sys:String>
     <sys:String x:Key="StrCatGuideSafeHint">Safe &amp; lossless: creates Virtual boxes for checked groups only without moving files on disk, and hides native desktop icons (reversible anytime).</sys:String>

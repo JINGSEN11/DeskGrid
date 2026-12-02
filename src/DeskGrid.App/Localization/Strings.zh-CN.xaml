@@ -52,6 +52,7 @@
     <sys:String x:Key="StrCatGuideScanSummaryFormat">已扫描个人桌面与公共桌面，共发现 {0} 个项目。以下为有内容的候选分类：</sys:String>
     <sys:String x:Key="StrCatGuideEmpty">当前个人桌面与公共桌面均无待整理的文件或快捷方式。</sys:String>
     <sys:String x:Key="StrCatGuideItemCountFormat">{0} 项</sys:String>
+    <sys:String x:Key="StrCatGuidePreviewSeparator">、</sys:String>
     <sys:String x:Key="StrCatGuideNamePlaceholder">输入自定义盒子名称（如“游戏”“工作”）</sys:String>
     <sys:String x:Key="StrCatGuideReplaceExisting">替换现有桌面盒子并按主屏网格重新整齐排版（推荐，避免重叠）</sys:String>
     <sys:String x:Key="StrCatGuideSafeHint">安全无损：仅为您勾选的分组创建虚拟盒子，绝不移动磁盘原文件；确认后将自动隐藏系统原生桌面图标，随时可一键恢复。</sys:String>
