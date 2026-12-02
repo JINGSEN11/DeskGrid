@@ -426,4 +426,77 @@ public sealed class CategorizationAndInboxTests
         AssertEx.True(names.Contains("VS Code"));
         AssertEx.False(names.Contains("5E对战平台"), "Unchecked item must not be generated into the virtual box.");
     }
+
+    [TestFact]
+    public void CategorizationGuide_SimplifiesDisplayNamesForUrlShortcutsAndFilesWhilePreservingFriendlyNamesAndFolders()
+    {
+        // 1. BoxManager.DeriveDisplayName must strip path and .url extension for local .url files,
+        //    while preserving actual http/https URLs and regular filenames.
+        AssertEx.Equal(
+            "Kingdom Rush Vengeance",
+            BoxManager.DeriveDisplayName(@"C:\Users\Demo\Desktop\Kingdom Rush Vengeance.url", BoxItemKind.Url));
+        AssertEx.Equal(
+            "Steam",
+            BoxManager.DeriveDisplayName(@"C:\Users\Demo\Desktop\Steam.lnk", BoxItemKind.Application));
+        AssertEx.Equal(
+            "https://github.com/JINGSEN11/DeskGrid",
+            BoxManager.DeriveDisplayName("https://github.com/JINGSEN11/DeskGrid", BoxItemKind.Url));
+        AssertEx.Equal(
+            "Spec.docx",
+            BoxManager.DeriveDisplayName(@"C:\Users\Demo\Desktop\Spec.docx", BoxItemKind.File));
+
+        // 2. ScanDesktop produces clean DisplayName for .url shortcuts
+        var tempDir = Path.Combine(Path.GetTempPath(), "DeskGridUrlDisplayNameTests_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(tempDir);
+            var urlPath = Path.Combine(tempDir, "Kingdom Rush Vengeance.url");
+            File.WriteAllText(urlPath, "[InternetShortcut]\r\nURL=steam://rungameid/1367550\r\n");
+
+            var scan = DesktopOrganizerService.ScanDesktop([tempDir]);
+            var urlEntry = scan.Entries.Single();
+            AssertEx.Equal("Kingdom Rush Vengeance", urlEntry.DisplayName);
+            AssertEx.Equal(urlPath, urlEntry.FullPath);
+            AssertEx.Equal(DesktopCategory.GamesAndEntertainment, urlEntry.Category);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+
+        // 3. CategorizationGuideSession.GetSimplifiedDisplayName handles all edge cases uniformly
+        AssertEx.Equal("Kingdom Rush Vengeance", CategorizationGuideSession.GetSimplifiedDisplayName(
+            @"C:\Users\Demo\Desktop\Kingdom Rush Vengeance.url",
+            @"C:\Users\Demo\Desktop\Kingdom Rush Vengeance.url",
+            BoxItemKind.Url));
+        AssertEx.Equal("Steam", CategorizationGuideSession.GetSimplifiedDisplayName(
+            "Steam",
+            @"C:\Users\Demo\Desktop\Steam.lnk",
+            BoxItemKind.Application));
+        AssertEx.Equal("Node.js", CategorizationGuideSession.GetSimplifiedDisplayName(
+            "Node.js",
+            @"C:\Users\Demo\Desktop\Node.js.lnk",
+            BoxItemKind.Application));
+        AssertEx.Equal("Spec", CategorizationGuideSession.GetSimplifiedDisplayName(
+            "Spec.docx",
+            @"C:\Users\Demo\Desktop\Spec.docx",
+            BoxItemKind.File));
+        AssertEx.Equal("Report.v2", CategorizationGuideSession.GetSimplifiedDisplayName(
+            "Report.v2.pdf",
+            @"C:\Users\Demo\Desktop\Report.v2.pdf",
+            BoxItemKind.File));
+        AssertEx.Equal("My.Project", CategorizationGuideSession.GetSimplifiedDisplayName(
+            "My.Project",
+            @"C:\Users\Demo\Desktop\My.Project",
+            BoxItemKind.Folder));
+        AssertEx.Equal(".gitignore", CategorizationGuideSession.GetSimplifiedDisplayName(
+            ".gitignore",
+            @"C:\Users\Demo\Desktop\.gitignore",
+            BoxItemKind.File));
+        AssertEx.Equal("Visual Studio Code", CategorizationGuideSession.GetSimplifiedDisplayName(
+            "Visual Studio Code",
+            @"C:\Users\Demo\Desktop\Code.lnk",
+            BoxItemKind.Application));
+    }
 }

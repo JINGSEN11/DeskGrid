@@ -112,8 +112,16 @@ public partial class CategorizationGuideDialog : Window
         ApplyThemeVisuals();
         PopulateCategoryRows();
 
-        Loaded += (_, _) => BringToFrontAndFocus();
-        ContentRendered += (_, _) => BringToFrontAndFocus();
+        Loaded += (_, _) =>
+        {
+            EnsureWithinWorkArea();
+            BringToFrontAndFocus();
+        };
+        ContentRendered += (_, _) =>
+        {
+            EnsureWithinWorkArea();
+            BringToFrontAndFocus();
+        };
         Closed += (_, _) =>
         {
             try { _iconLoadCts.Cancel(); } catch { }
@@ -185,6 +193,29 @@ public partial class CategorizationGuideDialog : Window
         }
 
         return null;
+    }
+
+    private void EnsureWithinWorkArea()
+    {
+        var workArea = SystemParameters.WorkArea;
+        if (!double.IsFinite(workArea.Width) || workArea.Width <= 0 ||
+            !double.IsFinite(workArea.Height) || workArea.Height <= 0)
+        {
+            return;
+        }
+
+        var w = ActualWidth > 0 ? ActualWidth : Width;
+        var h = ActualHeight > 0 ? ActualHeight : Math.Min(MaxHeight, 520.0);
+        if (!double.IsFinite(w) || !double.IsFinite(h))
+            return;
+
+        var maxLeft = Math.Max(workArea.Left, workArea.Right - w);
+        var maxTop = Math.Max(workArea.Top, workArea.Bottom - h);
+
+        if (double.IsFinite(Left))
+            Left = Math.Round(Math.Clamp(Left, workArea.Left, maxLeft));
+        if (double.IsFinite(Top))
+            Top = Math.Round(Math.Clamp(Top, workArea.Top, maxTop));
     }
 
     private void BringToFrontAndFocus()
@@ -768,11 +799,13 @@ public partial class CategorizationGuideDialog : Window
             var iconVisual = CreateEntryIconElement(item.Entry);
             var nameText = new TextBlock
             {
-                Text = item.Entry.DisplayName,
+                Text = item.DisplayTitle,
                 FontSize = 12.5,
                 Foreground = item.IsChecked ? _palette.ItemFg : _palette.ItemMutedFg,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                VerticalAlignment = VerticalAlignment.Center
+                TextWrapping = TextWrapping.NoWrap,
+                VerticalAlignment = VerticalAlignment.Center,
+                ToolTip = item.Entry.FullPath
             };
 
             var contentGrid = new Grid();
@@ -800,6 +833,7 @@ public partial class CategorizationGuideDialog : Window
                 CornerRadius = new CornerRadius(6),
                 Padding = new Thickness(6, 4, 6, 4),
                 Margin = new Thickness(0, 1, 0, 1),
+                ToolTip = item.Entry.FullPath,
                 Child = itemCheckBox
             };
 
@@ -910,11 +944,13 @@ public partial class CategorizationGuideDialog : Window
 
                 var nameText = new TextBlock
                 {
-                    Text = candidate.Entry.DisplayName,
+                    Text = CategorizationGuideSession.GetSimplifiedDisplayName(candidate.Entry),
                     FontSize = 12.2,
                     Foreground = _palette.ItemFg,
                     TextTrimming = TextTrimming.CharacterEllipsis,
-                    VerticalAlignment = VerticalAlignment.Center
+                    TextWrapping = TextWrapping.NoWrap,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    ToolTip = candidate.Entry.FullPath
                 };
 
                 var badgeLabel = candidate.SourceCategory is null

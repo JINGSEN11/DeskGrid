@@ -112,6 +112,31 @@ public partial class SettingsWindow : Window
         InvalidateVisual();
     }
 
+    public void SetModalOverlayVisible(bool isVisible)
+    {
+        if (IsClosed || ModalBackdropOverlay is null)
+            return;
+
+        ModalBackdropOverlay.BeginAnimation(OpacityProperty, null);
+
+        if (isVisible)
+        {
+            ModalBackdropOverlay.Opacity = 0.0;
+            ModalBackdropOverlay.Visibility = Visibility.Visible;
+
+            var fadeIn = new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(140))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            };
+            ModalBackdropOverlay.BeginAnimation(OpacityProperty, fadeIn);
+        }
+        else
+        {
+            ModalBackdropOverlay.Visibility = Visibility.Collapsed;
+            ModalBackdropOverlay.Opacity = 1.0;
+        }
+    }
+
     public void SyncFromConfig()
     {
         if (IsClosed || !IsInitialized)

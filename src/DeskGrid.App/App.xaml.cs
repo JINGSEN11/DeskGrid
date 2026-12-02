@@ -246,6 +246,7 @@ public partial class App : Application
             return;
         }
 
+        var ownerSettings = _settingsWindow is { IsClosed: false, IsLoaded: true, IsVisible: true } sw ? sw : null;
         var scanResult = DesktopOrganizerService.ScanDesktop();
         var guideDialog = new CategorizationGuideDialog(
             scanResult,
@@ -253,7 +254,25 @@ public partial class App : Application
             showReplaceOption: _config.Boxes.Count > 0,
             shellIconService: _shellService);
 
-        if (guideDialog.ShowDialog() != true || !guideDialog.SelectedGroups.Any(g => g.IsSelected))
+        if (ownerSettings is not null)
+        {
+            guideDialog.Owner = ownerSettings;
+            guideDialog.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+            guideDialog.ShowInTaskbar = false;
+        }
+
+        bool? dialogResult;
+        ownerSettings?.SetModalOverlayVisible(true);
+        try
+        {
+            dialogResult = guideDialog.ShowDialog();
+        }
+        finally
+        {
+            ownerSettings?.SetModalOverlayVisible(false);
+        }
+
+        if (dialogResult != true || !guideDialog.SelectedGroups.Any(g => g.IsSelected))
             return;
 
         var workArea = SystemParameters.WorkArea;

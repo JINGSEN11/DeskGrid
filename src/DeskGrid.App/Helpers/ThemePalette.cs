@@ -120,6 +120,7 @@ public static class ThemePalette
             res["DgSettingsDividerBrush"] = CreateFrozenBrush(Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF));
             res["DgSettingsBadgeBackgroundBrush"] = CreateFrozenBrush(Color.FromArgb(0x38, 0x0A, 0x84, 0xFF));
             res["DgSettingsBadgeForegroundBrush"] = CreateFrozenBrush(Color.FromRgb(0x6C, 0xD4, 0xFF));
+            res["DgSettingsModalOverlayBrush"] = CreateFrozenBrush(Color.FromArgb(0x78, 0x00, 0x00, 0x00));
         }
         else
         {
@@ -159,6 +160,7 @@ public static class ThemePalette
             res["DgSettingsDividerBrush"] = CreateFrozenBrush(Color.FromArgb(0x1A, 0x00, 0x00, 0x00));
             res["DgSettingsBadgeBackgroundBrush"] = CreateFrozenBrush(Color.FromArgb(0x1F, 0x0A, 0x84, 0xFF));
             res["DgSettingsBadgeForegroundBrush"] = CreateFrozenBrush(Color.FromRgb(0x0A, 0x84, 0xFF));
+            res["DgSettingsModalOverlayBrush"] = CreateFrozenBrush(Color.FromArgb(0x66, 0x0F, 0x17, 0x2A));
         }
     }
 

@@ -848,5 +848,12 @@
                            HorizontalAlignment="Center"/>
             </StackPanel>
         </Grid>
+
+        <!-- Semi-transparent modal dimming overlay shown while child modal dialogs are open -->
+        <Border x:Name="ModalBackdropOverlay"
+                Panel.ZIndex="110"
+                Background="{DynamicResource DgSettingsModalOverlayBrush}"
+                Visibility="Collapsed"
+                IsHitTestVisible="True"/>
     </Grid>
 </Window>

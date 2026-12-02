@@ -6,12 +6,14 @@ public sealed class CategorizationGuideItem
 {
     public DesktopScanEntry Entry { get; }
     public string NormalizedPath { get; }
+    public string DisplayTitle { get; }
     public bool IsChecked { get; internal set; }
 
     internal CategorizationGuideItem(DesktopScanEntry entry, string normalizedPath, bool isChecked)
     {
         Entry = entry;
         NormalizedPath = normalizedPath;
+        DisplayTitle = CategorizationGuideSession.GetSimplifiedDisplayName(entry);
         IsChecked = isChecked;
     }
 }
@@ -96,7 +98,7 @@ public sealed class CategorizationGuideSession
             foreach (var entry in scanResult.Entries
                 .Where(e => e.Category == summary.Category)
                 .OrderBy(e => e.Kind == BoxItemKind.Folder ? 0 : 1)
-                .ThenBy(e => e.DisplayName, StringComparer.CurrentCultureIgnoreCase))
+                .ThenBy(GetSimplifiedDisplayName, StringComparer.CurrentCultureIgnoreCase))
             {
                 var normalized = BoxManager.NormalizeTargetPathForComparison(entry.FullPath);
                 if (string.IsNullOrEmpty(normalized) || !seenPaths.Add(normalized))
@@ -113,7 +115,7 @@ public sealed class CategorizationGuideSession
         // Track any scanned desktop entries not assigned to a summary group as unassigned items
         foreach (var entry in scanResult.Entries
             .OrderBy(e => e.Kind == BoxItemKind.Folder ? 0 : 1)
-            .ThenBy(e => e.DisplayName, StringComparer.CurrentCultureIgnoreCase))
+            .ThenBy(GetSimplifiedDisplayName, StringComparer.CurrentCultureIgnoreCase))
         {
             var normalized = BoxManager.NormalizeTargetPathForComparison(entry.FullPath);
             if (string.IsNullOrEmpty(normalized) || !seenPaths.Add(normalized))
@@ -201,7 +203,9 @@ public sealed class CategorizationGuideSession
             if (filter is null)
                 return true;
 
-            return entry.DisplayName.Contains(filter, StringComparison.CurrentCultureIgnoreCase) ||
+            var simplified = GetSimplifiedDisplayName(entry);
+            return simplified.Contains(filter, StringComparison.CurrentCultureIgnoreCase) ||
+                   entry.DisplayName.Contains(filter, StringComparison.CurrentCultureIgnoreCase) ||
                    (!string.IsNullOrEmpty(sourceTitle) &&
                     sourceTitle.Contains(filter, StringComparison.CurrentCultureIgnoreCase));
         }
@@ -252,10 +256,10 @@ public sealed class CategorizationGuideSession
         result.AddRange(unassignedTier
             .OrderBy(c => c.SourceCategory is null ? 0 : 1)
             .ThenBy(c => c.Entry.Kind == BoxItemKind.Folder ? 0 : 1)
-            .ThenBy(c => c.Entry.DisplayName, StringComparer.CurrentCultureIgnoreCase));
+            .ThenBy(c => GetSimplifiedDisplayName(c.Entry), StringComparer.CurrentCultureIgnoreCase));
         result.AddRange(otherGroupTier
             .OrderBy(c => c.Entry.Kind == BoxItemKind.Folder ? 0 : 1)
-            .ThenBy(c => c.Entry.DisplayName, StringComparer.CurrentCultureIgnoreCase));
+            .ThenBy(c => GetSimplifiedDisplayName(c.Entry), StringComparer.CurrentCultureIgnoreCase));
         return result;
     }
 
@@ -341,6 +345,76 @@ public sealed class CategorizationGuideSession
         return selections;
     }
 
+    public static string GetSimplifiedDisplayName(DesktopScanEntry entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        return GetSimplifiedDisplayName(entry.DisplayName, entry.FullPath, entry.Kind);
+    }
+
+    public static string GetSimplifiedDisplayName(string? displayName, string? fullPath, BoxItemKind kind)
+    {
+        var rawDisplay = displayName?.Trim() ?? string.Empty;
+        var rawPath = fullPath?.Trim() ?? string.Empty;
+
+        // Preserve web URLs (http/https) when they are not local shortcut files
+        if (kind == BoxItemKind.Url &&
+            Uri.TryCreate(rawPath, UriKind.Absolute, out var uri) &&
+            (uri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase) ||
+             uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase)))
+        {
+            return !string.IsNullOrWhiteSpace(rawDisplay) ? rawDisplay : rawPath;
+        }
+
+        var trimmedPath = rawPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var fileNameFromPath = string.IsNullOrEmpty(trimmedPath) ? string.Empty : Path.GetFileName(trimmedPath);
+        var looksLikePath = LooksLikeFilePath(rawDisplay);
+
+        // Folders do not have file extensions (e.g. "v0.3.0" or "My.Project" must stay intact)
+        if (kind == BoxItemKind.Folder)
+        {
+            if (!string.IsNullOrEmpty(rawDisplay) && !looksLikePath)
+                return rawDisplay;
+
+            return !string.IsNullOrEmpty(fileNameFromPath) ? fileNameFromPath : rawDisplay;
+        }
+
+        // Prefer an existing friendly display name (not a full path and not the raw filename-with-extension)
+        if (!string.IsNullOrEmpty(rawDisplay) &&
+            !looksLikePath &&
+            (string.IsNullOrEmpty(fileNameFromPath) ||
+             !string.Equals(rawDisplay, fileNameFromPath, StringComparison.OrdinalIgnoreCase) ||
+             string.IsNullOrEmpty(Path.GetExtension(fileNameFromPath))))
+        {
+            if (rawDisplay.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) ||
+                rawDisplay.EndsWith(".url", StringComparison.OrdinalIgnoreCase))
+            {
+                var stem = Path.GetFileNameWithoutExtension(rawDisplay);
+                if (!string.IsNullOrWhiteSpace(stem))
+                    return stem;
+            }
+
+            return rawDisplay;
+        }
+
+        // Otherwise derive extension-less filename from FullPath (or rawDisplay as fallback)
+        var sourceForStem = !string.IsNullOrEmpty(fileNameFromPath) ? fileNameFromPath : rawDisplay;
+        if (string.IsNullOrEmpty(sourceForStem))
+            return rawPath;
+
+        var withoutExt = Path.GetFileNameWithoutExtension(sourceForStem);
+        return !string.IsNullOrWhiteSpace(withoutExt) ? withoutExt : sourceForStem;
+    }
+
+    private static bool LooksLikeFilePath(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return false;
+
+        return value.Contains('\\') ||
+               value.Contains('/') ||
+               (value.Length >= 2 && char.IsLetter(value[0]) && value[1] == ':');
+    }
+
     private static void InsertItemSorted(CategorizationGuideGroup group, CategorizationGuideItem item)
     {
         group.MutableItems.Add(item);
@@ -351,7 +425,7 @@ public sealed class CategorizationGuideSession
             if (folderCmp != 0)
                 return folderCmp;
 
-            return StringComparer.CurrentCultureIgnoreCase.Compare(a.Entry.DisplayName, b.Entry.DisplayName);
+            return StringComparer.CurrentCultureIgnoreCase.Compare(a.DisplayTitle, b.DisplayTitle);
         });
     }
 }

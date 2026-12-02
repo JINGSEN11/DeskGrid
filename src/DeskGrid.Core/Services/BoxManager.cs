@@ -461,8 +461,13 @@ public sealed class BoxManager : IDisposable
 
     public static string DeriveDisplayName(string targetPath, BoxItemKind kind)
     {
-        if (kind == BoxItemKind.Url)
+        if (kind == BoxItemKind.Url &&
+            Uri.TryCreate(targetPath, UriKind.Absolute, out var uri) &&
+            (uri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase) ||
+             uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase)))
+        {
             return targetPath;
+        }
 
         var trimmed = targetPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         var name = Path.GetFileName(trimmed);
@@ -472,7 +477,8 @@ public sealed class BoxManager : IDisposable
         if (name.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) ||
             name.EndsWith(".url", StringComparison.OrdinalIgnoreCase))
         {
-            return Path.GetFileNameWithoutExtension(name);
+            var stem = Path.GetFileNameWithoutExtension(name);
+            return string.IsNullOrWhiteSpace(stem) ? name : stem;
         }
 
         return name;
