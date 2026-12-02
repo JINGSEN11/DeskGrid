@@ -310,4 +310,120 @@ public sealed class CategorizationAndInboxTests
                 Directory.Delete(tempDir, recursive: true);
         }
     }
+
+    [TestFact]
+    public void CategorizationGuideSession_SupportsPerItemToggleZeroAutoUncheckMigrationAndExactBoxGeneration()
+    {
+        var entries = new List<DesktopScanEntry>
+        {
+            new("Steam", @"C:\Users\Demo\Desktop\Steam.lnk", BoxItemKind.Application, DesktopCategory.GamesAndEntertainment),
+            new("5E对战平台", @"C:\Users\Demo\Desktop\5E对战平台.lnk", BoxItemKind.Application, DesktopCategory.GamesAndEntertainment),
+            new("VS Code", @"C:\Users\Demo\Desktop\VS Code.lnk", BoxItemKind.Application, DesktopCategory.DevAndTools),
+            new("Spec.docx", @"C:\Users\Demo\Desktop\Spec.docx", BoxItemKind.File, DesktopCategory.Documents),
+            new("LooseNote.txt", @"C:\Users\Demo\Desktop\LooseNote.txt", BoxItemKind.File, DesktopCategory.FoldersAndOthers)
+        };
+
+        // Intentionally omit FoldersAndOthers from summaries so LooseNote.txt starts in the unassigned pool
+        var summaries = new List<DesktopCategorySummary>
+        {
+            new(DesktopCategory.GamesAndEntertainment, "游戏与娱乐", 2),
+            new(DesktopCategory.DevAndTools, "开发与工具", 1),
+            new(DesktopCategory.Documents, "文档与办公", 1)
+        };
+
+        var scan = new DesktopScanResult(entries.Count, summaries, entries);
+        var session = new CategorizationGuideSession(scan);
+
+        AssertEx.Equal(3, session.Groups.Count);
+        AssertEx.Equal(1, session.UnassignedEntries.Count);
+        AssertEx.True(session.HasAnyConfirmedSelection);
+
+        var games = session.GetGroup(DesktopCategory.GamesAndEntertainment)!;
+        var dev = session.GetGroup(DesktopCategory.DevAndTools)!;
+        var docs = session.GetGroup(DesktopCategory.Documents)!;
+
+        AssertEx.Equal(2, games.SelectedCount);
+        AssertEx.Equal(1, dev.SelectedCount);
+        AssertEx.Equal(1, docs.SelectedCount);
+
+        // 1. Uncheck one item in Games -> count updates to 1, group stays checked
+        AssertEx.True(session.SetItemChecked(DesktopCategory.GamesAndEntertainment, @"C:\Users\Demo\Desktop\5E对战平台.lnk", false));
+        AssertEx.Equal(1, games.SelectedCount);
+        AssertEx.True(games.IsSelected);
+
+        // 2. Uncheck the only item in Documents -> count hits 0, Documents auto-unchecks
+        AssertEx.True(session.SetItemChecked(DesktopCategory.Documents, @"C:\Users\Demo\Desktop\Spec.docx", false));
+        AssertEx.Equal(0, docs.SelectedCount);
+        AssertEx.False(docs.IsSelected, "Category must auto-uncheck when selected item count reaches 0.");
+
+        // 3. Candidates for Games should list unassigned LooseNote.txt and unchecked Spec.docx first, then active VS Code
+        var candidates = session.GetAddCandidates(DesktopCategory.GamesAndEntertainment);
+        AssertEx.Equal(3, candidates.Count);
+        AssertEx.Equal("LooseNote.txt", candidates[0].Entry.DisplayName);
+        AssertEx.True(candidates[0].IsUnassignedOrUnchecked);
+        AssertEx.True(candidates[0].SourceCategory is null);
+        AssertEx.Equal("Spec.docx", candidates[1].Entry.DisplayName);
+        AssertEx.True(candidates[1].IsUnassignedOrUnchecked);
+        AssertEx.Equal(DesktopCategory.Documents, candidates[1].SourceCategory);
+        AssertEx.Equal("VS Code", candidates[2].Entry.DisplayName);
+        AssertEx.False(candidates[2].IsUnassignedOrUnchecked);
+
+        // Search filter matches display name
+        var filtered = session.GetAddCandidates(DesktopCategory.GamesAndEntertainment, "code");
+        AssertEx.Equal(1, filtered.Count);
+        AssertEx.Equal("VS Code", filtered[0].Entry.DisplayName);
+
+        // 4. Add unassigned item to Games -> removed from unassigned pool, added checked to Games
+        var addUnassigned = session.AddOrMigrateItemToGroup(DesktopCategory.GamesAndEntertainment, @"C:\Users\Demo\Desktop\LooseNote.txt");
+        AssertEx.True(addUnassigned.Succeeded);
+        AssertEx.True(addUnassigned.MigratedFromCategory is null);
+        AssertEx.Equal(0, session.UnassignedEntries.Count);
+        AssertEx.Equal(2, games.SelectedCount);
+
+        // 5. Migrate VS Code from DevAndTools into Games -> removed from DevAndTools (auto-unchecks DevAndTools), no duplicates
+        var migrate = session.AddOrMigrateItemToGroup(DesktopCategory.GamesAndEntertainment, @"C:\Users\Demo\Desktop\VS Code.lnk");
+        AssertEx.True(migrate.Succeeded);
+        AssertEx.Equal(DesktopCategory.DevAndTools, migrate.MigratedFromCategory);
+        AssertEx.Equal(0, dev.TotalCount);
+        AssertEx.Equal(0, dev.SelectedCount);
+        AssertEx.False(dev.IsSelected, "Source category must auto-uncheck after its last item is migrated out.");
+        AssertEx.False(session.SetGroupSelected(DesktopCategory.DevAndTools, true), "Empty category cannot be checked.");
+        AssertEx.Equal(3, games.SelectedCount);
+
+        // Re-adding an already present item does NOT duplicate
+        var dupAttempt = session.AddOrMigrateItemToGroup(DesktopCategory.GamesAndEntertainment, @"C:\Users\Demo\Desktop\VS Code.lnk");
+        AssertEx.True(dupAttempt.Succeeded);
+        AssertEx.Equal(4, games.TotalCount); // Steam (checked), 5E (unchecked), LooseNote (checked), VS Code (checked)
+        AssertEx.Equal(3, games.SelectedCount);
+
+        // Re-checking Documents while all items are unchecked re-checks its items
+        AssertEx.True(session.SetGroupSelected(DesktopCategory.Documents, true));
+        AssertEx.True(docs.IsSelected);
+        AssertEx.Equal(1, docs.SelectedCount);
+
+        // Uncheck Documents again so only Games is generated
+        AssertEx.True(session.SetGroupSelected(DesktopCategory.Documents, false));
+        session.SetCustomTitle(DesktopCategory.GamesAndEntertainment, "我的游戏");
+
+        // 6. Confirm -> only checked categories and only checked items within them are generated
+        var selections = session.BuildSelections();
+        var config = FirstRunInitializer.CreateFirstRunShellConfig(1920, 1040);
+        var created = FirstRunInitializer.ApplyCategorizationSelections(
+            config,
+            scan,
+            selections,
+            replaceExistingBoxes: true,
+            workAreaWidth: 1920,
+            workAreaHeight: 1040);
+
+        AssertEx.Equal(1, created);
+        AssertEx.Equal(1, config.Boxes.Count);
+        AssertEx.Equal("我的游戏", config.Boxes[0].Title);
+        AssertEx.Equal(3, config.Boxes[0].VirtualItems.Count);
+        var names = config.Boxes[0].VirtualItems.Select(i => i.DisplayName).ToHashSet(StringComparer.Ordinal);
+        AssertEx.True(names.Contains("Steam"));
+        AssertEx.True(names.Contains("LooseNote.txt"));
+        AssertEx.True(names.Contains("VS Code"));
+        AssertEx.False(names.Contains("5E对战平台"), "Unchecked item must not be generated into the virtual box.");
+    }
 }

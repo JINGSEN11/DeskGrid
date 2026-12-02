@@ -48,14 +48,22 @@
     <!-- 桌面分类整理引导弹窗（简体中文） -->
     <sys:String x:Key="StrCatGuideWindowTitle">桌面分类整理引导</sys:String>
     <sys:String x:Key="StrCatGuideTitle">桌面分类整理引导</sys:String>
-    <sys:String x:Key="StrCatGuideSubtitle">勾选需要生成的虚拟盒子，并可直接自定义盒子名称</sys:String>
-    <sys:String x:Key="StrCatGuideScanSummaryFormat">已扫描个人桌面与公共桌面，共发现 {0} 个项目。以下为有内容的候选分类：</sys:String>
+    <sys:String x:Key="StrCatGuideScanSummaryFormat">已扫描 {0} 个桌面项目</sys:String>
     <sys:String x:Key="StrCatGuideEmpty">当前个人桌面与公共桌面均无待整理的文件或快捷方式。</sys:String>
     <sys:String x:Key="StrCatGuideItemCountFormat">{0} 项</sys:String>
-    <sys:String x:Key="StrCatGuidePreviewSeparator">、</sys:String>
+    <sys:String x:Key="StrCatGuideCountPillTooltip">点击展开或收起分组项目明细</sys:String>
     <sys:String x:Key="StrCatGuideNamePlaceholder">输入自定义盒子名称（如“游戏”“工作”）</sys:String>
-    <sys:String x:Key="StrCatGuideReplaceExisting">替换现有桌面盒子并按主屏网格重新整齐排版（推荐，避免重叠）</sys:String>
-    <sys:String x:Key="StrCatGuideSafeHint">安全无损：仅为您勾选的分组创建虚拟盒子，绝不移动磁盘原文件；确认后将自动隐藏系统原生桌面图标，随时可一键恢复。</sys:String>
+    <sys:String x:Key="StrCatGuideReplaceExisting">替换现有桌面盒子并重新排版</sys:String>
+    <sys:String x:Key="StrCatGuideAddItemButton">+ 添加项目</sys:String>
+    <sys:String x:Key="StrCatGuideCollapsePicker">收起</sys:String>
+    <sys:String x:Key="StrCatGuideSearchPlaceholder">搜索桌面项目...</sys:String>
+    <sys:String x:Key="StrCatGuideDrawerEmpty">当前分组暂无项目，可点击下方按钮添加</sys:String>
+    <sys:String x:Key="StrCatGuideAddNoCandidates">暂无可添加的其他桌面项目</sys:String>
+    <sys:String x:Key="StrCatGuideAddNoSearchMatch">未找到匹配的桌面项目</sys:String>
+    <sys:String x:Key="StrCatGuideUnassignedSection">未分类 / 未选项目</sys:String>
+    <sys:String x:Key="StrCatGuideOtherCategoriesSection">其他分类（添加后自动迁移）</sys:String>
+    <sys:String x:Key="StrCatGuideUnassignedBadge">未分类</sys:String>
+    <sys:String x:Key="StrCatGuideUncheckedFromFormat">未选 · {0}</sys:String>
     <sys:String x:Key="StrCatGuideConfirmButton">确认生成选中盒子</sys:String>
     <sys:String x:Key="StrCatGuideCancelButton">取消</sys:String>
     <sys:String x:Key="StrCatGamesAndEntertainment">游戏与娱乐</sys:String>

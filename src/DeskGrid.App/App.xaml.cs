@@ -198,7 +198,8 @@ public partial class App : Application
             var guideDialog = new CategorizationGuideDialog(
                 scanResult,
                 _config.Appearance.Theme,
-                showReplaceOption: false);
+                showReplaceOption: false,
+                shellIconService: _shellService);
 
             if (guideDialog.ShowDialog() == true && guideDialog.SelectedGroups.Any(g => g.IsSelected))
             {
@@ -249,7 +250,8 @@ public partial class App : Application
         var guideDialog = new CategorizationGuideDialog(
             scanResult,
             _config.Appearance.Theme,
-            showReplaceOption: _config.Boxes.Count > 0);
+            showReplaceOption: _config.Boxes.Count > 0,
+            shellIconService: _shellService);
 
         if (guideDialog.ShowDialog() != true || !guideDialog.SelectedGroups.Any(g => g.IsSelected))
             return;

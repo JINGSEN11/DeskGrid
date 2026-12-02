@@ -23,7 +23,8 @@ public sealed record DesktopCategorySummary(
 public sealed record DesktopCategorySelection(
     DesktopCategory Category,
     string CustomTitle,
-    bool IsSelected = true);
+    bool IsSelected = true,
+    IReadOnlyList<DesktopScanEntry>? SelectedEntries = null);
 
 public sealed record DesktopScanEntry(
     string DisplayName,
@@ -278,16 +279,31 @@ public static class DesktopOrganizerService
         if (selections is not null)
         {
             var addedCategories = new HashSet<DesktopCategory>();
+            var assignedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
             foreach (var sel in selections)
             {
                 if (!sel.IsSelected || !addedCategories.Add(sel.Category))
                     continue;
 
-                var items = scan.Entries
-                    .Where(e => e.Category == sel.Category)
+                var candidateEntries = sel.SelectedEntries is not null
+                    ? sel.SelectedEntries
+                    : scan.Entries.Where(e => e.Category == sel.Category);
+
+                var items = new List<DesktopScanEntry>();
+                foreach (var entry in candidateEntries
                     .OrderBy(e => e.Kind == BoxItemKind.Folder ? 0 : 1)
-                    .ThenBy(e => e.DisplayName, StringComparer.CurrentCultureIgnoreCase)
-                    .ToList();
+                    .ThenBy(e => e.DisplayName, StringComparer.CurrentCultureIgnoreCase))
+                {
+                    if (entry is null || string.IsNullOrWhiteSpace(entry.FullPath))
+                        continue;
+
+                    var normalized = BoxManager.NormalizeTargetPathForComparison(entry.FullPath);
+                    if (string.IsNullOrEmpty(normalized) || !assignedPaths.Add(normalized))
+                        continue;
+
+                    items.Add(entry);
+                }
 
                 if (items.Count == 0)
                     continue;

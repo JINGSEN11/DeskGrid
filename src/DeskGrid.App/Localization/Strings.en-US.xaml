@@ -48,14 +48,22 @@
     <!-- Desktop Categorization Guide Dialog (English) -->
     <sys:String x:Key="StrCatGuideWindowTitle">Desktop Categorization Guide</sys:String>
     <sys:String x:Key="StrCatGuideTitle">Desktop Categorization Guide</sys:String>
-    <sys:String x:Key="StrCatGuideSubtitle">Check the virtual boxes you want to create and rename them freely</sys:String>
-    <sys:String x:Key="StrCatGuideScanSummaryFormat">Scanned your personal and public desktops and found {0} items across these non-empty groups:</sys:String>
+    <sys:String x:Key="StrCatGuideScanSummaryFormat">Scanned {0} desktop items</sys:String>
     <sys:String x:Key="StrCatGuideEmpty">No files or shortcuts found on your personal or public desktop.</sys:String>
     <sys:String x:Key="StrCatGuideItemCountFormat">{0} items</sys:String>
-    <sys:String x:Key="StrCatGuidePreviewSeparator">, </sys:String>
+    <sys:String x:Key="StrCatGuideCountPillTooltip">Expand or collapse group items</sys:String>
     <sys:String x:Key="StrCatGuideNamePlaceholder">Enter custom box name (e.g. Games, Work)</sys:String>
-    <sys:String x:Key="StrCatGuideReplaceExisting">Replace existing desktop boxes and arrange neatly in a grid (recommended)</sys:String>
-    <sys:String x:Key="StrCatGuideSafeHint">Safe &amp; lossless: creates Virtual boxes for checked groups only without moving files on disk, and hides native desktop icons (reversible anytime).</sys:String>
+    <sys:String x:Key="StrCatGuideReplaceExisting">Replace existing desktop boxes and rearrange</sys:String>
+    <sys:String x:Key="StrCatGuideAddItemButton">+ Add Item</sys:String>
+    <sys:String x:Key="StrCatGuideCollapsePicker">Done</sys:String>
+    <sys:String x:Key="StrCatGuideSearchPlaceholder">Search desktop items...</sys:String>
+    <sys:String x:Key="StrCatGuideDrawerEmpty">No items in this group yet. Click below to add.</sys:String>
+    <sys:String x:Key="StrCatGuideAddNoCandidates">No other desktop items available to add.</sys:String>
+    <sys:String x:Key="StrCatGuideAddNoSearchMatch">No matching desktop items found.</sys:String>
+    <sys:String x:Key="StrCatGuideUnassignedSection">Uncategorized / Unselected</sys:String>
+    <sys:String x:Key="StrCatGuideOtherCategoriesSection">Other Categories (auto-migrated)</sys:String>
+    <sys:String x:Key="StrCatGuideUnassignedBadge">Uncategorized</sys:String>
+    <sys:String x:Key="StrCatGuideUncheckedFromFormat">Unchecked · {0}</sys:String>
     <sys:String x:Key="StrCatGuideConfirmButton">Create Selected Boxes</sys:String>
     <sys:String x:Key="StrCatGuideCancelButton">Cancel</sys:String>
     <sys:String x:Key="StrCatGamesAndEntertainment">Games &amp; Entertainment</sys:String>
