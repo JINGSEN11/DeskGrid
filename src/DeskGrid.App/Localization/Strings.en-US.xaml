@@ -57,7 +57,11 @@
     <sys:String x:Key="StrCatGuideSafeHint">Safe &amp; lossless: creates Virtual boxes for checked groups only without moving files on disk, and hides native desktop icons (reversible anytime).</sys:String>
     <sys:String x:Key="StrCatGuideConfirmButton">Create Selected Boxes</sys:String>
     <sys:String x:Key="StrCatGuideCancelButton">Cancel</sys:String>
-    <sys:String x:Key="StrCatApplications">Apps &amp; Shortcuts</sys:String>
+    <sys:String x:Key="StrCatGamesAndEntertainment">Games &amp; Entertainment</sys:String>
+    <sys:String x:Key="StrCatDevAndTools">Dev &amp; Tools</sys:String>
+    <sys:String x:Key="StrCatPeripheralsAndSystem">Peripherals &amp; System</sys:String>
+    <sys:String x:Key="StrCatOfficeAndCloud">Office &amp; Cloud</sys:String>
+    <sys:String x:Key="StrCatApplications">Common Apps</sys:String>
     <sys:String x:Key="StrCatDocuments">Documents &amp; Office</sys:String>
     <sys:String x:Key="StrCatMedia">Media &amp; Images</sys:String>
     <sys:String x:Key="StrCatArchives">Archives &amp; Installers</sys:String>

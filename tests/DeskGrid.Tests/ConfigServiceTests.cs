@@ -223,10 +223,10 @@ public sealed class ConfigServiceTests
             var dirs = new[] { personalDesktop, publicDesktop };
             var scan = DesktopOrganizerService.ScanDesktop(dirs);
 
-            // Expected: Chrome.lnk, VSCode.lnk (Apps=2), Projects (Folders=1), Report.pdf + Notes.md (Docs=2),
-            // Wallpaper.png (Media=1), Archive.zip (Archives=1) => Total = 7, non-empty categories = 5 (no Others)
+            // Expected: Chrome.lnk (OfficeAndCloud=1), VSCode.lnk (DevAndTools=1), Projects (Folders=1),
+            // Report.pdf + Notes.md (Docs=2), Wallpaper.png (Media=1), Archive.zip (Archives=1) => Total = 7, non-empty categories = 6
             AssertEx.Equal(7, scan.TotalCount, "Should scan both desktops, skip desktop.ini & DeskGrid.lnk, and dedupe shortcut names.");
-            AssertEx.Equal(5, scan.CategorySummaries.Count, "Only non-empty categories should appear.");
+            AssertEx.Equal(6, scan.CategorySummaries.Count, "Only non-empty categories should appear.");
 
             var boxes = DesktopOrganizerService.OrganizeDesktop(
                 workAreaWidth: 1280,
@@ -235,7 +235,7 @@ public sealed class ConfigServiceTests
                 defaultIconSize: BoxIconSize.Medium,
                 desktopDirectories: dirs);
 
-            AssertEx.Equal(5, boxes.Count);
+            AssertEx.Equal(6, boxes.Count);
             foreach (var box in boxes)
             {
                 AssertEx.Equal(BoxMode.Virtual, box.Mode, "Organized boxes must be lossless Virtual boxes.");

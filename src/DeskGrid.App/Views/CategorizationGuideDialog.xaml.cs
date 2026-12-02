@@ -42,11 +42,40 @@ public partial class CategorizationGuideDialog : Window
         ReplaceExistingCheckBox.Visibility = _showReplaceOption ? Visibility.Visible : Visibility.Collapsed;
         ReplaceExistingCheckBox.IsChecked = true;
 
+        ApplyResponsiveMaxHeight();
         ApplyThemeVisuals();
         PopulateCategoryRows();
 
         Loaded += (_, _) => BringToFrontAndFocus();
         ContentRendered += (_, _) => BringToFrontAndFocus();
+    }
+
+    private void ApplyResponsiveMaxHeight()
+    {
+        var workAreaHeight = SystemParameters.WorkArea.Height;
+        if (workAreaHeight <= 0 || double.IsNaN(workAreaHeight) || double.IsInfinity(workAreaHeight))
+            return;
+
+        // Keep dialog comfortably within screen work area even on 150%/175% HiDPI laptops
+        var dialogMaxHeight = Math.Clamp(workAreaHeight - 48.0, 420.0, 660.0);
+        MaxHeight = dialogMaxHeight;
+
+        var chromeReserve = _showReplaceOption ? 336.0 : 306.0;
+        GroupsScrollViewer.MaxHeight = Math.Clamp(dialogMaxHeight - chromeReserve, 160.0, 340.0);
+    }
+
+    private void OnGroupsScrollViewerPreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        // Prevent inner single-line TextBox PART_ContentHost from swallowing vertical wheel scrolling
+        if (e.Delta == 0 || GroupsScrollViewer.ScrollableHeight <= 0)
+            return;
+
+        var targetOffset = Math.Clamp(
+            GroupsScrollViewer.VerticalOffset - e.Delta * 0.45,
+            0.0,
+            GroupsScrollViewer.ScrollableHeight);
+        GroupsScrollViewer.ScrollToVerticalOffset(targetOffset);
+        e.Handled = true;
     }
 
     private void BringToFrontAndFocus()
@@ -363,6 +392,10 @@ public partial class CategorizationGuideDialog : Window
     {
         var key = category switch
         {
+            DesktopCategory.GamesAndEntertainment => "StrCatGamesAndEntertainment",
+            DesktopCategory.DevAndTools => "StrCatDevAndTools",
+            DesktopCategory.PeripheralsAndSystem => "StrCatPeripheralsAndSystem",
+            DesktopCategory.OfficeAndCloud => "StrCatOfficeAndCloud",
             DesktopCategory.Applications => "StrCatApplications",
             DesktopCategory.Documents => "StrCatDocuments",
             DesktopCategory.Media => "StrCatMedia",
@@ -374,6 +407,10 @@ public partial class CategorizationGuideDialog : Window
 
     private static string GetCategoryGlyph(DesktopCategory category) => category switch
     {
+        DesktopCategory.GamesAndEntertainment => "\uE7FC",
+        DesktopCategory.DevAndTools => "\uE943",
+        DesktopCategory.PeripheralsAndSystem => "\uE90F",
+        DesktopCategory.OfficeAndCloud => "\uE753",
         DesktopCategory.Applications => "\uE74C",
         DesktopCategory.Documents => "\uE8A5",
         DesktopCategory.Media => "\uEB9F",

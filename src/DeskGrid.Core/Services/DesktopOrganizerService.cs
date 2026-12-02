@@ -4,6 +4,10 @@ namespace DeskGrid.Core.Services;
 
 public enum DesktopCategory
 {
+    GamesAndEntertainment,
+    DevAndTools,
+    PeripheralsAndSystem,
+    OfficeAndCloud,
     Applications,
     Documents,
     Media,
@@ -25,7 +29,9 @@ public sealed record DesktopScanEntry(
     string DisplayName,
     string FullPath,
     BoxItemKind Kind,
-    DesktopCategory Category);
+    DesktopCategory Category,
+    string? ResolvedTargetPath = null,
+    string? ResolvedUrlProtocol = null);
 
 public sealed record DesktopScanResult(
     int TotalCount,
@@ -70,6 +76,10 @@ public static class DesktopOrganizerService
 
     private static readonly DesktopCategory[] CategoryDisplayOrder =
     [
+        DesktopCategory.GamesAndEntertainment,
+        DesktopCategory.DevAndTools,
+        DesktopCategory.PeripheralsAndSystem,
+        DesktopCategory.OfficeAndCloud,
         DesktopCategory.Applications,
         DesktopCategory.Documents,
         DesktopCategory.Media,
@@ -138,11 +148,17 @@ public static class DesktopOrganizerService
         return false;
     }
 
-    public static DesktopScanResult ScanDesktop(IEnumerable<string>? desktopDirectories = null)
+    public static DesktopScanResult ScanDesktop(
+        IEnumerable<string>? desktopDirectories = null,
+        IShortcutMetadataResolver? shortcutResolver = null,
+        ShortcutClassificationEngine? classificationEngine = null)
     {
         var dirs = desktopDirectories is not null
             ? desktopDirectories.Where(d => !string.IsNullOrWhiteSpace(d) && Directory.Exists(d)).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
             : GetDefaultDesktopDirectories();
+
+        var resolver = shortcutResolver ?? WindowsShortcutMetadataResolver.Instance;
+        var engine = classificationEngine ?? ShortcutClassificationEngine.Default;
 
         var entries = new List<DesktopScanEntry>();
         var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -193,8 +209,18 @@ public static class DesktopOrganizerService
                     if (isShortcut && !seenShortcutNames.Add(displayName))
                         continue;
 
-                    var category = ClassifyEntry(isDir, ext);
-                    entries.Add(new DesktopScanEntry(displayName, info.FullName, kind, category));
+                    ShortcutMetadata? metadata = null;
+                    if (!isDir && !string.IsNullOrWhiteSpace(ext) && ApplicationExtensions.Contains(ext))
+                        metadata = resolver.Resolve(info.FullName);
+
+                    var category = ClassifyEntry(isDir, ext, displayName, info.FullName, metadata, engine);
+                    entries.Add(new DesktopScanEntry(
+                        displayName,
+                        info.FullName,
+                        kind,
+                        category,
+                        ResolvedTargetPath: metadata?.TargetPath ?? metadata?.TargetUrl,
+                        ResolvedUrlProtocol: metadata?.UrlProtocol));
                 }
                 catch
                 {
@@ -301,15 +327,17 @@ public static class DesktopOrganizerService
         var usableHeight = Math.Max(260.0, safeWorkHeight - margin - dockReserve);
 
         var maxColsByWidth = Math.Max(1, (int)Math.Floor((usableWidth + gapX) / (260.0 + gapX)));
-        var preferredCols = grouped.Count <= 1 ? 1 : (grouped.Count <= 4 ? 2 : 3);
+        var preferredCols = grouped.Count <= 1 ? 1 : (grouped.Count <= 4 ? 2 : (grouped.Count <= 6 ? 3 : 4));
         var cols = Math.Clamp(preferredCols, 1, Math.Min(maxColsByWidth, grouped.Count));
         var rows = (int)Math.Ceiling((double)grouped.Count / cols);
 
         var maxBoxWidth = Math.Floor((usableWidth - gapX * (cols - 1)) / cols);
         var maxBoxHeight = Math.Floor((usableHeight - gapY * (rows - 1)) / rows);
 
-        var boxWidth = Math.Clamp(340.0, Math.Min(240.0, maxBoxWidth), Math.Max(240.0, Math.Min(360.0, maxBoxWidth)));
-        var boxHeight = Math.Clamp(260.0, Math.Min(180.0, maxBoxHeight), Math.Max(180.0, Math.Min(280.0, maxBoxHeight)));
+        var minBoxWidth = Math.Min(240.0, Math.Max(160.0, maxBoxWidth));
+        var minBoxHeight = Math.Min(180.0, Math.Max(120.0, maxBoxHeight));
+        var boxWidth = Math.Clamp(340.0, minBoxWidth, Math.Max(minBoxWidth, Math.Min(360.0, maxBoxWidth)));
+        var boxHeight = Math.Clamp(260.0, minBoxHeight, Math.Max(minBoxHeight, Math.Min(280.0, maxBoxHeight)));
 
         var boxes = new List<BoxConfig>(grouped.Count);
         for (var i = 0; i < grouped.Count; i++)
@@ -358,7 +386,16 @@ public static class DesktopOrganizerService
         return boxes;
     }
 
-    public static DesktopCategory ClassifyEntry(bool isDirectory, string? extension)
+    public static DesktopCategory ClassifyEntry(bool isDirectory, string? extension) =>
+        ClassifyEntry(isDirectory, extension, displayName: null, fullPath: null, metadata: null, classificationEngine: null);
+
+    public static DesktopCategory ClassifyEntry(
+        bool isDirectory,
+        string? extension,
+        string? displayName,
+        string? fullPath,
+        ShortcutMetadata? metadata = null,
+        ShortcutClassificationEngine? classificationEngine = null)
     {
         if (isDirectory)
             return DesktopCategory.FoldersAndOthers;
@@ -367,7 +404,15 @@ public static class DesktopOrganizerService
             return DesktopCategory.FoldersAndOthers;
 
         if (ApplicationExtensions.Contains(extension))
-            return DesktopCategory.Applications;
+        {
+            var engine = classificationEngine ?? ShortcutClassificationEngine.Default;
+            var context = new ShortcutClassificationContext(
+                DisplayName: displayName ?? string.Empty,
+                FullPath: fullPath ?? string.Empty,
+                Extension: extension,
+                Metadata: metadata ?? ShortcutMetadata.Empty);
+            return engine.Classify(context);
+        }
 
         if (DocumentExtensions.Contains(extension))
             return DesktopCategory.Documents;
@@ -383,7 +428,11 @@ public static class DesktopOrganizerService
 
     public static string GetCategoryTitle(DesktopCategory category) => category switch
     {
-        DesktopCategory.Applications => "软件与快捷方式",
+        DesktopCategory.GamesAndEntertainment => "游戏与娱乐",
+        DesktopCategory.DevAndTools => "开发与工具",
+        DesktopCategory.PeripheralsAndSystem => "外设与系统",
+        DesktopCategory.OfficeAndCloud => "办公与网盘",
+        DesktopCategory.Applications => "常用软件",
         DesktopCategory.Documents => "文档与办公",
         DesktopCategory.Media => "图片与影音",
         DesktopCategory.Archives => "压缩与安装包",
@@ -392,6 +441,10 @@ public static class DesktopOrganizerService
 
     public static string GetCategoryBoxId(DesktopCategory category) => category switch
     {
+        DesktopCategory.GamesAndEntertainment => "box-auto-games",
+        DesktopCategory.DevAndTools => "box-auto-dev-tools",
+        DesktopCategory.PeripheralsAndSystem => "box-auto-peripherals-system",
+        DesktopCategory.OfficeAndCloud => "box-auto-office-cloud",
         DesktopCategory.Applications => "box-auto-apps",
         DesktopCategory.Documents => "box-auto-docs",
         DesktopCategory.Media => "box-auto-media",

@@ -57,7 +57,11 @@
     <sys:String x:Key="StrCatGuideSafeHint">安全无损：仅为您勾选的分组创建虚拟盒子，绝不移动磁盘原文件；确认后将自动隐藏系统原生桌面图标，随时可一键恢复。</sys:String>
     <sys:String x:Key="StrCatGuideConfirmButton">确认生成选中盒子</sys:String>
     <sys:String x:Key="StrCatGuideCancelButton">取消</sys:String>
-    <sys:String x:Key="StrCatApplications">软件与快捷方式</sys:String>
+    <sys:String x:Key="StrCatGamesAndEntertainment">游戏与娱乐</sys:String>
+    <sys:String x:Key="StrCatDevAndTools">开发与工具</sys:String>
+    <sys:String x:Key="StrCatPeripheralsAndSystem">外设与系统</sys:String>
+    <sys:String x:Key="StrCatOfficeAndCloud">办公与网盘</sys:String>
+    <sys:String x:Key="StrCatApplications">常用软件</sys:String>
     <sys:String x:Key="StrCatDocuments">文档与办公</sys:String>
     <sys:String x:Key="StrCatMedia">图片与影音</sys:String>
     <sys:String x:Key="StrCatArchives">压缩与安装包</sys:String>

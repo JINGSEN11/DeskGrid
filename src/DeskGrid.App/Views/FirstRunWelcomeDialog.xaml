@@ -12,6 +12,7 @@
         Topmost="True"
         Width="492"
         SizeToContent="Height"
+        MaxHeight="660"
         UseLayoutRounding="True"
         SnapsToDevicePixels="True"
         TextOptions.TextFormattingMode="Ideal"
@@ -222,9 +223,16 @@
                                    TextWrapping="Wrap"/>
 
                         <!-- Dynamic non-empty category preview chips -->
-                        <WrapPanel x:Name="CategoryChipsPanel"
-                                   Margin="0,12,0,0"
-                                   Visibility="Collapsed"/>
+                        <ScrollViewer MaxHeight="132"
+                                      VerticalScrollBarVisibility="Auto"
+                                      HorizontalScrollBarVisibility="Disabled">
+                            <ScrollViewer.Resources>
+                                <Style TargetType="ScrollBar" BasedOn="{StaticResource DgThinScrollBar}"/>
+                            </ScrollViewer.Resources>
+                            <WrapPanel x:Name="CategoryChipsPanel"
+                                       Margin="0,12,0,0"
+                                       Visibility="Collapsed"/>
+                        </ScrollViewer>
 
                         <Border x:Name="SummaryDivider"
                                 Height="1"

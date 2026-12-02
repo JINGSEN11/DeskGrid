@@ -12,7 +12,7 @@
         Topmost="True"
         Width="544"
         SizeToContent="Height"
-        MaxHeight="680"
+        MaxHeight="660"
         UseLayoutRounding="True"
         SnapsToDevicePixels="True"
         TextOptions.TextFormattingMode="Ideal"
@@ -270,10 +270,13 @@
                         Margin="0,0,0,14">
                     <Grid>
                         <ScrollViewer x:Name="GroupsScrollViewer"
-                                      MaxHeight="296"
+                                      MaxHeight="340"
                                       VerticalScrollBarVisibility="Auto"
                                       HorizontalScrollBarVisibility="Disabled"
-                                      Padding="0,0,4,0">
+                                      PanningMode="VerticalOnly"
+                                      CanContentScroll="False"
+                                      Padding="0,0,4,0"
+                                      PreviewMouseWheel="OnGroupsScrollViewerPreviewMouseWheel">
                             <ScrollViewer.Resources>
                                 <Style TargetType="ScrollBar" BasedOn="{StaticResource DgThinScrollBar}"/>
                             </ScrollViewer.Resources>

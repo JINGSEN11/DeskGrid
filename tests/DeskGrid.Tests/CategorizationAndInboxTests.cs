@@ -24,7 +24,7 @@ public sealed class CategorizationAndInboxTests
             File.WriteAllText(Path.Combine(personalDesktop, "work.tmp"), "temp");
             File.WriteAllText(Path.Combine(personalDesktop, "movie.part"), "temp");
 
-            // Categorized entries across all 5 groups
+            // Categorized entries across groups (Steam + Discord -> GamesAndEntertainment)
             File.WriteAllText(Path.Combine(personalDesktop, "Steam.lnk"), "app");
             File.WriteAllText(Path.Combine(publicDesktop, "Discord.lnk"), "app");
             File.WriteAllText(Path.Combine(personalDesktop, "Spec.docx"), "doc");
@@ -35,17 +35,21 @@ public sealed class CategorizationAndInboxTests
 
             var scan = DesktopOrganizerService.ScanDesktop([personalDesktop, publicDesktop]);
             AssertEx.Equal(7, scan.TotalCount, "Should exclude desktop.ini, DeskGrid.exe, DeskGrid.lnk, and temp files.");
-            AssertEx.Equal(5, scan.CategorySummaries.Count, "Should produce all 5 non-empty groups.");
-            AssertEx.Equal("软件与快捷方式", DesktopOrganizerService.GetCategoryTitle(DesktopCategory.Applications));
+            AssertEx.Equal(5, scan.CategorySummaries.Count, "Should produce only the 5 non-empty groups and hide empty ones.");
+            AssertEx.Equal("游戏与娱乐", DesktopOrganizerService.GetCategoryTitle(DesktopCategory.GamesAndEntertainment));
+            AssertEx.Equal("开发与工具", DesktopOrganizerService.GetCategoryTitle(DesktopCategory.DevAndTools));
+            AssertEx.Equal("外设与系统", DesktopOrganizerService.GetCategoryTitle(DesktopCategory.PeripheralsAndSystem));
+            AssertEx.Equal("办公与网盘", DesktopOrganizerService.GetCategoryTitle(DesktopCategory.OfficeAndCloud));
+            AssertEx.Equal("常用软件", DesktopOrganizerService.GetCategoryTitle(DesktopCategory.Applications));
             AssertEx.Equal("文档与办公", DesktopOrganizerService.GetCategoryTitle(DesktopCategory.Documents));
             AssertEx.Equal("图片与影音", DesktopOrganizerService.GetCategoryTitle(DesktopCategory.Media));
             AssertEx.Equal("压缩与安装包", DesktopOrganizerService.GetCategoryTitle(DesktopCategory.Archives));
             AssertEx.Equal("文件夹与其它", DesktopOrganizerService.GetCategoryTitle(DesktopCategory.FoldersAndOthers));
 
-            // User checks ONLY Applications (renamed "游戏") and Documents (renamed "工作"), unchecks the rest
+            // User checks ONLY GamesAndEntertainment (renamed "游戏") and Documents (renamed "工作"), unchecks the rest
             var selections = new[]
             {
-                new DesktopCategorySelection(DesktopCategory.Applications, "游戏", IsSelected: true),
+                new DesktopCategorySelection(DesktopCategory.GamesAndEntertainment, "游戏", IsSelected: true),
                 new DesktopCategorySelection(DesktopCategory.Documents, "工作", IsSelected: true),
                 new DesktopCategorySelection(DesktopCategory.Media, "图片与影音", IsSelected: false),
                 new DesktopCategorySelection(DesktopCategory.Archives, "压缩与安装包", IsSelected: false),
