@@ -28,6 +28,15 @@
 - **Roll-Up / Hover-to-Expand**: Double-click the title bar or click the collapse button to roll up a box into its header; hover over it or drag files onto it to smoothly expand.
 - **Desktop-Native Feel**: Native Win11 DWM Acrylic/Mica backdrop, smooth live global opacity slider (plus per-box 4-level opacity overrides), automatic light/dark theme sync, position & size locking, grid & edge snapping, `Win+D` immunity, and double-click empty desktop to toggle all boxes.
 
+### Smart Categorization Guide
+- **Both desktops, one pass**: Scans the personal desktop plus `Public\Desktop`, classifies every item into one of nine candidate groups, and shows each group with an icon, an editable box name, the first four sample items, and an item-count badge.
+- **Four-stage priority rule engine** (`ShortcutClassificationEngine`): URL protocol first (`steam://`, `epic://`, `vscode://`, `cursor://`, `onedrive://` …), then resolved install-path / URL keywords, then display-name keywords, then a fallback to Applications. First match wins, so a game named like a tool is not misfiled.
+- **Five shortcut verticals**: Games & Entertainment, Dev & Tools, Peripherals & System, Office & Cloud, Applications — 30+ launcher protocols and 300+ path / name keywords covering Steam, Epic, WeGame, Battle.net, HoYoverse, VS Code, JetBrains, GitHub Desktop, OneDrive and cloud-drive clients.
+- **Extensible rules**: `ShortcutClassificationEngine.Default.WithAdditionalRules(...)` adds your own rules without touching the engine; lower `Priority` wins. `Evaluate` also returns the matched stage and token for diagnostics.
+- **Short-token guard**: two-to-three letter keywords are matched on word boundaries, so `5e` never drags `5edit` into Games.
+- **Real shortcut resolution**: `.lnk` is resolved through Shell COM for target path and arguments, `.url` parses `URL=` and `WorkingDirectory=`; a broken shortcut degrades safely instead of aborting the scan.
+- **Lossless by design**: only the checked groups become Virtual boxes and no file on disk is moved; native desktop icons are hidden on confirm and restored anytime.
+
 ### Enhanced Fluent Dock
 - **4-Edge Docking & Pixel-Level Fine-Tuning**: Dock cleanly along **Bottom, Top, Left, or Right** edges (Left/Right automatically switch to vertical layout, horizontal hairline dividers, and a compact bottom clock) with `-500 to +500 px` X/Y smooth offset sliders, one-click center reset, and off-screen boundary clamping.
 - **Adaptive Wave Magnification & Popups**: Wave magnification vectors, edge-reveal hotzones, power menu, and multi-window list popups automatically expand inward away from the docked edge; GPU-only `RenderTransform` 60fps animation idles at 0% CPU.

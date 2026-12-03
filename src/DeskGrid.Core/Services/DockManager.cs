@@ -27,6 +27,9 @@ public sealed class DockManager
 
         var trimmed = pathOrName.Trim().Trim('"');
 
+        if (SystemShellCatalog.TryNormalizeShellPath(trimmed, out var shellPath))
+            return SystemShellCatalog.BuildAppKey(shellPath);
+
         if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) &&
             (uri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase) ||
              uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase)))

@@ -34,6 +34,7 @@ public partial class DesktopBoxWindow : Window
 
     private string? _currentSubfolderPath;
     private bool _hasRenderedFirstFrame;
+    private bool _isClosed;
     private bool _isHoverExpanded;
     private bool _isContextMenuOpen;
     private bool _isRenaming;
@@ -128,6 +129,37 @@ public partial class DesktopBoxWindow : Window
             if (_deferredIconRequests.Count > 0)
                 Dispatcher.BeginInvoke(DispatcherPriority.Background, FlushDeferredIconLoads);
         };
+        Closed += (_, _) =>
+        {
+            _isClosed = true;
+            _shellService.IconCacheInvalidated -= OnShellIconCacheInvalidated;
+        };
+        _shellService.IconCacheInvalidated += OnShellIconCacheInvalidated;
+    }
+
+    private void OnShellIconCacheInvalidated(object? sender, string invalidatedPath)
+    {
+        if (_isClosed || _box.Mode != BoxMode.Virtual || string.IsNullOrWhiteSpace(invalidatedPath))
+            return;
+
+        var normalizedTarget = BoxManager.NormalizeTargetPathForComparison(invalidatedPath);
+        if (string.IsNullOrEmpty(normalizedTarget))
+            return;
+
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        {
+            if (_isClosed || _box.Mode != BoxMode.Virtual)
+                return;
+
+            var hasMatchingItem = _box.VirtualItems.Any(item =>
+                string.Equals(
+                    BoxManager.NormalizeTargetPathForComparison(item.TargetPath),
+                    normalizedTarget,
+                    StringComparison.OrdinalIgnoreCase));
+
+            if (hasMatchingItem)
+                RefreshItems();
+        });
     }
 
     private void OnSourceInitialized(object? sender, EventArgs e)
@@ -390,6 +422,7 @@ public partial class DesktopBoxWindow : Window
     private Border BuildItemTile(BoxItem item, double tileWidth, int iconPx, double fontSize)
     {
         var isSelected = string.Equals(_selectedItemId, item.Id, StringComparison.Ordinal);
+        var isSystemShellItem = SystemShellCatalog.IsShellClsidPath(item.TargetPath);
 
         var border = new Border
         {
@@ -402,7 +435,9 @@ public partial class DesktopBoxWindow : Window
             Background = isSelected ? (Brush)FindResource("DgSelectedBrush") : Brushes.Transparent,
             Cursor = Cursors.Hand,
             Tag = item,
-            ToolTip = item.IsMissing ? $"{item.DisplayName}\n(目标已失效：{item.TargetPath})" : item.TargetPath
+            ToolTip = item.IsMissing
+                ? $"{item.DisplayName}\n(目标已失效：{item.TargetPath})"
+                : (isSystemShellItem ? item.DisplayName : item.TargetPath)
         };
 
         var stack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
@@ -437,7 +472,9 @@ public partial class DesktopBoxWindow : Window
         {
             var placeholder = new TextBlock
             {
-                Text = item.Kind == BoxItemKind.Folder ? "\uE8B7" : item.Kind == BoxItemKind.Url ? "\uE774" : "\uE8A5",
+                Text = isSystemShellItem
+                    ? SystemShellCatalog.GetFallbackGlyph(item.TargetPath)
+                    : (item.Kind == BoxItemKind.Folder ? "\uE8B7" : item.Kind == BoxItemKind.Url ? "\uE774" : "\uE8A5"),
                 FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
                 FontSize = iconPx * 0.64,
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -699,6 +736,11 @@ public partial class DesktopBoxWindow : Window
         openMi.Click += (_, _) => OpenBoxItem(item);
         menu.Items.Add(openMi);
 
+        if (SystemShellCatalog.IsRecycleBinPath(item.TargetPath))
+        {
+            menu.Items.Add(SystemShellMenuHelper.CreateEmptyRecycleBinMenuItem(_shellService));
+        }
+
         if (item.Kind == BoxItemKind.Application && item.TargetPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
         {
             var adminMi = new MenuItem { Header = "以管理员身份运行" };
@@ -712,14 +754,15 @@ public partial class DesktopBoxWindow : Window
         var pinMi = new MenuItem { Header = "固定到 Dock 栏" };
         pinMi.Click += (_, _) =>
         {
-            var resolved = item.TargetPath.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)
+            var resolved = !SystemShellCatalog.IsShellClsidPath(item.TargetPath) &&
+                           item.TargetPath.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)
                 ? _shellService.ResolveShortcutTarget(item.TargetPath)
                 : null;
             _dockManager.PinItem(item.TargetPath, item.DisplayName, resolved);
         };
         menu.Items.Add(pinMi);
 
-        if (item.Kind != BoxItemKind.Url)
+        if (item.Kind != BoxItemKind.Url && !SystemShellCatalog.IsShellClsidPath(item.TargetPath))
         {
             var revealMi = new MenuItem { Header = "打开文件所在位置" };
             revealMi.Click += (_, _) => _shellService.RevealInExplorer(item.TargetPath);
@@ -1063,6 +1106,19 @@ public partial class DesktopBoxWindow : Window
 
         if (_box.Mode == BoxMode.Virtual)
         {
+            var addSystemIconMi = SystemShellMenuHelper.CreateAddSystemIconMenuItem(
+                shellPath => _box.VirtualItems.Any(v =>
+                    string.Equals(
+                        BoxManager.NormalizeTargetPathForComparison(v.TargetPath),
+                        BoxManager.NormalizeTargetPathForComparison(shellPath),
+                        StringComparison.OrdinalIgnoreCase)),
+                info =>
+                {
+                    if (_boxManager.AddVirtualItem(_box.Id, info.ShellPath, info.DisplayName))
+                        RefreshItems();
+                });
+            menu.Items.Add(addSystemIconMi);
+
             var defaultInboxHeader = Application.Current?.TryFindResource("StrBoxMenuSetDefaultInbox") as string
                 ?? "设为桌面新图标默认接收盒";
             var defaultInboxMi = new MenuItem
@@ -1293,17 +1349,19 @@ public partial class DesktopBoxWindow : Window
         }
 
         HideReorderDropIndicator();
-        var paths = DragDropFormats.GetDroppedPaths(e.Data);
-        if (paths.Length > 0)
+        if (DragDropFormats.CanAcceptDrop(e.Data, allowSystemShellItems: _box.Mode == BoxMode.Virtual))
         {
             e.Effects = _box.Mode == BoxMode.Virtual
-                ? DragDropEffects.Link
+                ? (e.AllowedEffects.HasFlag(DragDropEffects.Link)
+                    ? DragDropEffects.Link
+                    : (e.AllowedEffects.HasFlag(DragDropEffects.Copy) ? DragDropEffects.Copy : DragDropEffects.Move))
                 : (e.KeyStates.HasFlag(DragDropKeyStates.ControlKey) ? DragDropEffects.Copy : DragDropEffects.Move);
             DropHighlightBorder.Visibility = Visibility.Visible;
         }
         else
         {
             e.Effects = DragDropEffects.None;
+            DropHighlightBorder.Visibility = Visibility.Collapsed;
         }
 
         e.Handled = true;
@@ -1336,17 +1394,14 @@ public partial class DesktopBoxWindow : Window
             return;
         }
 
-        var paths = DragDropFormats.GetDroppedPaths(e.Data);
-        if (paths.Length == 0) return;
+        var entries = DragDropFormats.GetDroppedEntries(e.Data);
+        if (entries.Count == 0) return;
 
         if (_box.Mode == BoxMode.Virtual)
         {
-            foreach (var p in paths)
+            foreach (var entry in entries)
             {
-                var name = internalPayload is not null && internalPayload.TargetPath == p
-                    ? internalPayload.DisplayName
-                    : null;
-                _boxManager.AddVirtualItem(_box.Id, p, name);
+                _boxManager.AddVirtualItem(_box.Id, entry.TargetPath, entry.DisplayName);
             }
         }
         else
@@ -1358,16 +1413,27 @@ public partial class DesktopBoxWindow : Window
             var forceCopy = e.KeyStates.HasFlag(DragDropKeyStates.ControlKey) ||
                             internalPayload?.Source == InternalDragSource.Dock;
 
-            foreach (var p in paths)
+            var transferredAny = false;
+            foreach (var entry in entries)
             {
+                if (entry.IsSystemShellItem || SystemShellCatalog.IsShellClsidPath(entry.TargetPath))
+                    continue;
+
                 try
                 {
-                    _shellService.TransferIntoFolder(p, destFolder, forceCopy);
+                    _shellService.TransferIntoFolder(entry.TargetPath, destFolder, forceCopy);
+                    transferredAny = true;
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show($"无法放入 \"{Path.GetFileName(p)}\"：{ex.Message}", "DeskGrid", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    MessageBox.Show($"无法放入 \"{Path.GetFileName(entry.TargetPath)}\"：{ex.Message}", "DeskGrid", MessageBoxButton.OK, MessageBoxImage.Warning);
                 }
+            }
+
+            if (!transferredAny)
+            {
+                e.Handled = true;
+                return;
             }
         }
 

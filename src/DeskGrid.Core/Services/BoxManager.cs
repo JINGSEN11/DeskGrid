@@ -204,6 +204,9 @@ public sealed class BoxManager : IDisposable
         if (string.IsNullOrWhiteSpace(targetPath))
             return string.Empty;
 
+        if (SystemShellCatalog.TryNormalizeShellPath(targetPath, out var canonicalShellPath))
+            return canonicalShellPath;
+
         var trimmed = targetPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         var fileName = Path.GetFileName(trimmed);
         return string.IsNullOrWhiteSpace(fileName) ? trimmed : fileName;
@@ -217,6 +220,9 @@ public sealed class BoxManager : IDisposable
         var trimmed = targetPath.Trim().Trim('"').Trim();
         if (string.IsNullOrWhiteSpace(trimmed))
             return string.Empty;
+
+        if (SystemShellCatalog.TryNormalizeShellPath(trimmed, out var canonicalShellPath))
+            return canonicalShellPath;
 
         if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) &&
             (uri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase) ||
@@ -243,6 +249,9 @@ public sealed class BoxManager : IDisposable
         var cleaned = CleanTargetPath(targetPath);
         if (string.IsNullOrEmpty(cleaned))
             return string.Empty;
+
+        if (SystemShellCatalog.TryNormalizeShellPath(cleaned, out var canonicalShellPath))
+            return canonicalShellPath.ToLowerInvariant();
 
         if (Uri.TryCreate(cleaned, UriKind.Absolute, out var uri) &&
             (uri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase) ||
@@ -337,7 +346,7 @@ public sealed class BoxManager : IDisposable
     public bool IsPathCoveredByFolderPortal(string targetPath)
     {
         var cleaned = CleanTargetPath(targetPath);
-        if (string.IsNullOrEmpty(cleaned))
+        if (string.IsNullOrEmpty(cleaned) || SystemShellCatalog.IsShellClsidPath(cleaned))
             return false;
 
         var parentDir = Path.GetDirectoryName(cleaned);
@@ -436,6 +445,9 @@ public sealed class BoxManager : IDisposable
 
     public static BoxItemKind DetectItemKind(string targetPath)
     {
+        if (SystemShellCatalog.IsShellClsidPath(targetPath))
+            return BoxItemKind.Folder;
+
         if (Uri.TryCreate(targetPath, UriKind.Absolute, out var uri) &&
             (uri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase) ||
              uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase)))
@@ -461,6 +473,9 @@ public sealed class BoxManager : IDisposable
 
     public static string DeriveDisplayName(string targetPath, BoxItemKind kind)
     {
+        if (SystemShellCatalog.IsShellClsidPath(targetPath))
+            return SystemShellCatalog.GetDefaultDisplayName(targetPath);
+
         if (kind == BoxItemKind.Url &&
             Uri.TryCreate(targetPath, UriKind.Absolute, out var uri) &&
             (uri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase) ||
@@ -489,9 +504,10 @@ public sealed class BoxManager : IDisposable
         var result = new List<BoxItem>(box.VirtualItems.Count);
         foreach (var item in box.VirtualItems)
         {
-            var exists = TargetExists(item.TargetPath, item.Kind);
+            var isShellItem = SystemShellCatalog.IsShellClsidPath(item.TargetPath);
+            var exists = isShellItem || TargetExists(item.TargetPath, item.Kind);
             DateTime modified = DateTime.MinValue;
-            if (exists && item.Kind != BoxItemKind.Url)
+            if (exists && !isShellItem && item.Kind != BoxItemKind.Url)
             {
                 try
                 {
@@ -513,7 +529,9 @@ public sealed class BoxManager : IDisposable
                 Kind = item.Kind,
                 IsMissing = !exists,
                 DateModified = modified,
-                Extension = item.Kind == BoxItemKind.Folder ? string.Empty : Path.GetExtension(item.TargetPath)
+                Extension = isShellItem || item.Kind == BoxItemKind.Folder
+                    ? string.Empty
+                    : Path.GetExtension(item.TargetPath)
             });
         }
 
@@ -611,6 +629,9 @@ public sealed class BoxManager : IDisposable
 
     private static bool TargetExists(string targetPath, BoxItemKind kind)
     {
+        if (SystemShellCatalog.IsShellClsidPath(targetPath))
+            return true;
+
         if (kind == BoxItemKind.Url)
             return Uri.TryCreate(targetPath, UriKind.Absolute, out _);
 

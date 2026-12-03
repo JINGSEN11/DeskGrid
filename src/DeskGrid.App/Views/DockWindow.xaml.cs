@@ -209,6 +209,32 @@ public partial class DockWindow : Window
         };
         Deactivated += (_, _) => OnDockWindowDeactivated();
         Closed += (_, _) => CleanupBeforeClose();
+        _shellService.IconCacheInvalidated += OnShellIconCacheInvalidated;
+    }
+
+    private void OnShellIconCacheInvalidated(object? sender, string invalidatedPath)
+    {
+        if (_isClosed || string.IsNullOrWhiteSpace(invalidatedPath))
+            return;
+
+        var normalizedTarget = BoxManager.NormalizeTargetPathForComparison(invalidatedPath);
+        if (string.IsNullOrEmpty(normalizedTarget))
+            return;
+
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        {
+            if (_isClosed)
+                return;
+
+            var hasMatchingPinned = _appConfig.Dock.PinnedItems.Any(p =>
+                string.Equals(
+                    BoxManager.NormalizeTargetPathForComparison(p.TargetPath),
+                    normalizedTarget,
+                    StringComparison.OrdinalIgnoreCase));
+
+            if (hasMatchingPinned)
+                RefreshDock(forceIconReload: true);
+        });
     }
 
     /// <summary>
@@ -221,6 +247,7 @@ public partial class DockWindow : Window
         _repositionScheduled = false;
         _dpiRefreshScheduled = false;
         _deferredIconRequests.Clear();
+        _shellService.IconCacheInvalidated -= OnShellIconCacheInvalidated;
         UnsubscribeGlobalMouseDismiss();
         DesktopHostService.DetachDockLayerHook(this);
 
@@ -1344,9 +1371,13 @@ public partial class DockWindow : Window
 
     private TextBlock CreateSlotIconPlaceholder(DockSlotItem slot, DockLayoutMetrics metrics)
     {
+        var glyph = SystemShellCatalog.IsShellClsidPath(slot.TargetPath)
+            ? SystemShellCatalog.GetFallbackGlyph(slot.TargetPath)
+            : (slot.Kind == BoxItemKind.Folder ? "\uE8B7" : "\uE756");
+
         return new TextBlock
         {
-            Text = slot.Kind == BoxItemKind.Folder ? "\uE8B7" : "\uE756",
+            Text = glyph,
             FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
             FontSize = Math.Round(metrics.IconSize * 0.56, 1),
             HorizontalAlignment = HorizontalAlignment.Center,
@@ -1568,6 +1599,14 @@ public partial class DockWindow : Window
         };
         menu.Items.Add(addPinnedMi);
 
+        menu.Items.Add(SystemShellMenuHelper.CreateAddSystemIconMenuItem(
+            IsSystemShellPathPinned,
+            info =>
+            {
+                menu.IsOpen = false;
+                PinSystemShellIcon(info);
+            }));
+
         menu.Items.Add(new Separator());
 
         var newBoxMi = new MenuItem { Header = "新建桌面盒子..." };
@@ -1618,10 +1657,32 @@ public partial class DockWindow : Window
         }
     }
 
+    private bool IsSystemShellPathPinned(string shellPath)
+    {
+        var targetKey = BoxManager.NormalizeTargetPathForComparison(shellPath);
+        if (string.IsNullOrEmpty(targetKey))
+            return false;
+
+        return _appConfig.Dock.PinnedItems.Any(p =>
+            string.Equals(
+                BoxManager.NormalizeTargetPathForComparison(p.TargetPath),
+                targetKey,
+                StringComparison.OrdinalIgnoreCase));
+    }
+
+    private void PinSystemShellIcon(SystemShellIconInfo info)
+    {
+        if (_dockManager.PinItem(info.ShellPath, info.DisplayName, resolvedExecutablePath: null))
+            RefreshDock();
+    }
+
     private bool PinDroppedOrSelectedPath(string path, string? displayName)
     {
         if (string.IsNullOrWhiteSpace(path))
             return false;
+
+        if (SystemShellCatalog.IsShellClsidPath(path))
+            return _dockManager.PinItem(path, displayName, resolvedExecutablePath: null);
 
         var resolved = path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)
             ? _shellService.ResolveShortcutTarget(path)
@@ -1648,6 +1709,14 @@ public partial class DockWindow : Window
                 try { _shellService.OpenPath(targetPath, slot.Arguments); } catch { }
             };
             menu.Items.Add(openNewMi);
+
+            if (SystemShellCatalog.IsRecycleBinPath(targetPath))
+            {
+                menu.Items.Add(SystemShellMenuHelper.CreateEmptyRecycleBinMenuItem(
+                    _shellService,
+                    onDialogOpening: () => _isPowerConfirmDialogOpen = true,
+                    onDialogClosed: () => _isPowerConfirmDialogOpen = false));
+            }
         }
 
         if (slot.IsPinned)
@@ -2067,6 +2136,14 @@ public partial class DockWindow : Window
         };
         menu.Items.Add(addPinnedMi);
 
+        menu.Items.Add(SystemShellMenuHelper.CreateAddSystemIconMenuItem(
+            IsSystemShellPathPinned,
+            info =>
+            {
+                menu.IsOpen = false;
+                PinSystemShellIcon(info);
+            }));
+
         var newBoxMi = new MenuItem { Header = "新建桌面盒子..." };
         newBoxMi.Click += (_, _) =>
         {
@@ -2207,8 +2284,7 @@ public partial class DockWindow : Window
         }
 
         HidePinnedDropIndicator();
-        var paths = DragDropFormats.GetDroppedPaths(e.Data);
-        if (paths.Length > 0)
+        if (DragDropFormats.CanAcceptDrop(e.Data, allowSystemShellItems: true))
         {
             e.Effects = e.AllowedEffects.HasFlag(DragDropEffects.Link)
                 ? DragDropEffects.Link
@@ -2254,13 +2330,10 @@ public partial class DockWindow : Window
             return;
         }
 
-        var paths = DragDropFormats.GetDroppedPaths(e.Data);
-        foreach (var path in paths)
+        var entries = DragDropFormats.GetDroppedEntries(e.Data);
+        foreach (var entry in entries)
         {
-            var name = internalPayload is not null && internalPayload.TargetPath == path
-                ? internalPayload.DisplayName
-                : null;
-            PinDroppedOrSelectedPath(path, name);
+            PinDroppedOrSelectedPath(entry.TargetPath, entry.DisplayName);
         }
 
         RefreshDock();

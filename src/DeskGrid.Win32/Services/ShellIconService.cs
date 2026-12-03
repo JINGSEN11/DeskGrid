@@ -8,6 +8,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using DeskGrid.Core.Abstractions;
+using DeskGrid.Core.Services;
 using DeskGrid.Win32.Interop;
 
 namespace DeskGrid.Win32.Services;
@@ -32,6 +33,8 @@ public sealed class ShellIconService : IFileOperationsService
     private readonly BlockingCollection<Action> _staQueue = new();
     private readonly object _workerStartLock = new();
     private Thread? _staWorker;
+
+    public event EventHandler<string>? IconCacheInvalidated;
 
     public ShellIconService()
     {
@@ -160,8 +163,73 @@ public sealed class ShellIconService : IFileOperationsService
         }
     }
 
-    private static string BuildPathCacheKey(string path, int requestPx) => $"path:{path}|{requestPx}";
+    private static string BuildPathCacheKey(string path, int requestPx)
+    {
+        var normalized = SystemShellCatalog.TryNormalizeShellPath(path, out var canonicalShellPath)
+            ? canonicalShellPath
+            : path;
+        return $"path:{normalized}|{requestPx}";
+    }
+
     private static string BuildWindowCacheKey(nint hwnd, int requestPx) => $"hwnd:{hwnd}|{requestPx}";
+
+    public void InvalidateIconCacheForPath(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return;
+
+        var normalizedPath = SystemShellCatalog.TryNormalizeShellPath(path, out var canonicalShellPath)
+            ? canonicalShellPath
+            : path.Trim();
+        var prefix = $"path:{normalizedPath}|";
+
+        lock (_lruLock)
+        {
+            var keysToRemove = new List<string>();
+            foreach (var key in _lruMap.Keys)
+            {
+                if (key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                    keysToRemove.Add(key);
+            }
+
+            foreach (var key in keysToRemove)
+            {
+                if (_lruMap.Remove(key, out var node))
+                    _lruList.Remove(node);
+            }
+        }
+
+        foreach (var key in _inFlightLoads.Keys)
+        {
+            if (key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                _inFlightLoads.TryRemove(key, out _);
+        }
+
+        var handlers = IconCacheInvalidated;
+        if (handlers is null)
+            return;
+
+        foreach (var handler in handlers.GetInvocationList())
+        {
+            try
+            {
+                ((EventHandler<string>)handler)(this, normalizedPath);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[ShellIconService] IconCacheInvalidated handler threw for '{normalizedPath}': {ex}");
+            }
+        }
+    }
+
+    public EmptyRecycleBinResult EmptyRecycleBin(nint ownerHwnd = 0, bool noConfirmation = true)
+    {
+        var result = ShellNamespaceHelper.EmptyRecycleBin(ownerHwnd, noConfirmation);
+        if (result is EmptyRecycleBinResult.Emptied or EmptyRecycleBinResult.AlreadyEmpty)
+            InvalidateIconCacheForPath(SystemShellCatalog.RecycleBinPath);
+
+        return result;
+    }
 
     /// <summary>
     /// Fast non-blocking O(1) LRU cache check for UI threads.
@@ -339,8 +407,16 @@ public sealed class ShellIconService : IFileOperationsService
 
     private static BitmapSource? ExtractIconForPathCore(string path, int requestPx)
     {
-        var icon = TryGetShellItemBitmap(path, requestPx)
-            ?? TryGetShGetFileInfoIcon(path);
+        BitmapSource? icon;
+        if (SystemShellCatalog.TryNormalizeShellPath(path, out var canonicalShellPath))
+        {
+            icon = ShellNamespaceHelper.ExtractShellClsidIcon(canonicalShellPath, requestPx);
+        }
+        else
+        {
+            icon = TryGetShellItemBitmap(path, requestPx)
+                ?? TryGetShGetFileInfoIcon(path);
+        }
 
         if (icon is not null && icon.CanFreeze && !icon.IsFrozen)
             icon.Freeze();
@@ -470,6 +546,12 @@ public sealed class ShellIconService : IFileOperationsService
         if (string.IsNullOrWhiteSpace(path))
             return;
 
+        if (SystemShellCatalog.TryNormalizeShellPath(path, out var canonicalShellPath))
+        {
+            ShellNamespaceHelper.LaunchShellClsid(canonicalShellPath);
+            return;
+        }
+
         var psi = new ProcessStartInfo
         {
             FileName = path,
@@ -515,7 +597,10 @@ public sealed class ShellIconService : IFileOperationsService
         };
 
         var result = NativeMethods.SHFileOperation(ref op);
-        return result == 0 && !op.fAnyOperationsAborted;
+        var moved = result == 0 && !op.fAnyOperationsAborted;
+        if (moved)
+            InvalidateIconCacheForPath(SystemShellCatalog.RecycleBinPath);
+        return moved;
     }
 
     public string? ResolveShortcutTarget(string lnkPath)

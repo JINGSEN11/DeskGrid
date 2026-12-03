@@ -105,11 +105,19 @@ internal static partial class NativeMethods
 
     public const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 
+    public const uint SHGFI_PIDL = 0x000000008;
     public const uint SHGFI_ICON = 0x000000100;
+    public const uint SHGFI_DISPLAYNAME = 0x000000200;
     public const uint SHGFI_LARGEICON = 0x000000000;
     public const uint SHGFI_USEFILEATTRIBUTES = 0x000000010;
     public const uint FILE_ATTRIBUTE_DIRECTORY = 0x00000010;
     public const uint FILE_ATTRIBUTE_NORMAL = 0x00000080;
+
+    public const uint SHERB_NOCONFIRMATION = 0x00000001;
+    public const uint SHERB_NOPROGRESSUI = 0x00000002;
+    public const uint SHERB_NOSOUND = 0x00000004;
+    public const int HRESULT_E_UNEXPECTED = unchecked((int)0x8000FFFF);
+    public const int HRESULT_ERROR_CANCELLED = unchecked((int)0x800704C7);
 
     public const uint FO_DELETE = 0x0003;
     public const ushort FOF_SILENT = 0x0004;
@@ -295,6 +303,12 @@ internal static partial class NativeMethods
         SIIGBF_ICONONLY = 0x04,
         SIIGBF_THUMBNAILONLY = 0x08,
         SIIGBF_INCACHEONLY = 0x10
+    }
+
+    public enum SIGDN
+    {
+        SIGDN_NORMALDISPLAY = 0x00000000,
+        SIGDN_DESKTOPABSOLUTEPARSING = unchecked((int)0x80028000)
     }
 
     [ComImport]
@@ -563,12 +577,55 @@ internal static partial class NativeMethods
         [MarshalAs(UnmanagedType.Interface)] out IShellItemImageFactory ppv);
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    public static extern int SHParseDisplayName(
+        [MarshalAs(UnmanagedType.LPWStr)] string pszName,
+        nint pbc,
+        out nint ppidl,
+        uint sfgaoIn,
+        out uint psfgaoOut);
+
+    [DllImport("shell32.dll")]
+    public static extern int SHCreateItemFromIDList(
+        nint pidl,
+        [MarshalAs(UnmanagedType.LPStruct)] Guid riid,
+        [MarshalAs(UnmanagedType.Interface)] out IShellItemImageFactory? ppv);
+
+    [DllImport("shell32.dll")]
+    public static extern int SHGetNameFromIDList(
+        nint pidl,
+        SIGDN sigdnName,
+        out nint ppszName);
+
+    [DllImport("shell32.dll")]
+    public static extern nint ILCombine(nint pidl1, nint pidl2);
+
+    [DllImport("shell32.dll")]
+    public static extern void ILFree(nint pidl);
+
+    [DllImport("ole32.dll")]
+    public static extern void CoTaskMemFree(nint pv);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     public static extern nint SHGetFileInfo(
         string pszPath,
         uint dwFileAttributes,
         ref SHFILEINFO psfi,
         uint cbFileInfo,
         uint uFlags);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "SHGetFileInfoW")]
+    public static extern nint SHGetFileInfo(
+        nint pidl,
+        uint dwFileAttributes,
+        ref SHFILEINFO psfi,
+        uint cbFileInfo,
+        uint uFlags);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "SHEmptyRecycleBinW")]
+    public static extern int SHEmptyRecycleBin(
+        nint hwnd,
+        [MarshalAs(UnmanagedType.LPWStr)] string? pszRootPath,
+        uint dwFlags);
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     public static extern int SHFileOperation(ref SHFILEOPSTRUCT FileOp);
