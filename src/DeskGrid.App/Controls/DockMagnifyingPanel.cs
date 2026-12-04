@@ -416,7 +416,7 @@ public sealed class DockMagnifyingPanel : StackPanel
             return;
 
         var slot = Math.Clamp(_dragInsertionSlot.Value, 0, count);
-        var partShift = DragPartShiftPixels * DockLayoutMetrics.ClampScale(DockScale);
+        var partShift = DragPartShiftPixels * DockLayoutMetrics.ClampAdaptiveScale(DockScale);
         for (var i = 0; i < count; i++)
         {
             if (slot == 0)
@@ -453,7 +453,7 @@ public sealed class DockMagnifyingPanel : StackPanel
             return null;
         }
 
-        var safeDockScale = DockLayoutMetrics.ClampScale(DockScale);
+        var safeDockScale = DockLayoutMetrics.ClampAdaptiveScale(DockScale);
         var crossDim = IsVerticalLayout ? ActualWidth : ActualHeight;
         var maxHeadroom = Math.Max(
             DockLayoutMetrics.ComputeTopBufferHeight(safeDockScale, MaxScale, EnableMagnification),
@@ -534,7 +534,7 @@ public sealed class DockMagnifyingPanel : StackPanel
             }
         }
 
-        var effectiveRadius = EffectRadius * DockLayoutMetrics.ClampScale(DockScale);
+        var effectiveRadius = EffectRadius * DockLayoutMetrics.ClampAdaptiveScale(DockScale);
         _targetScales = DockMagnificationCalculator.ComputeScales(
             _mouseAxisCoord,
             _centersBuffer,
@@ -649,7 +649,7 @@ public sealed class DockMagnifyingPanel : StackPanel
 
     private void ApplyTransforms()
     {
-        var liftPx = 14.0 * DockLayoutMetrics.ClampScale(DockScale);
+        var liftPx = 14.0 * DockLayoutMetrics.ClampAdaptiveScale(DockScale);
         var vec = DockMagnificationCalculator.GetMagnificationVector(_dockEdge);
         var desiredOrigin = new Point(vec.OriginX, vec.OriginY);
 

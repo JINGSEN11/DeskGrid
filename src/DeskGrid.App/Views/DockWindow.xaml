@@ -178,12 +178,13 @@
                             VerticalAlignment="Center"
                             Background="{DynamicResource DgDividerBrush}"/>
 
-                    <!-- 4. Rightmost Anchor: Minimalist Custom Clock (does NOT magnify) -->
+                    <!-- 4. Rightmost / Bottommost Anchor: Minimalist Custom Clock Capsule (does NOT magnify) -->
                     <Border x:Name="DockClockButton"
                             Background="Transparent"
                             CornerRadius="10"
                             Padding="10,4,10,4"
                             VerticalAlignment="Center"
+                            HorizontalAlignment="Center"
                             Cursor="Hand"
                             SnapsToDevicePixels="True"
                             MouseEnter="OnClockMouseEnter"
@@ -193,13 +194,13 @@
                             <TextBlock x:Name="ClockTimeText"
                                        FontSize="13"
                                        FontWeight="SemiBold"
-                                       Foreground="#F3F4F6"
+                                       Foreground="{DynamicResource DgTextPrimaryBrush}"
                                        HorizontalAlignment="Center"
                                        TextAlignment="Center"/>
                             <TextBlock x:Name="ClockDateText"
                                        FontSize="10"
                                        FontWeight="Normal"
-                                       Foreground="#B8F3F4F6"
+                                       Foreground="{DynamicResource DgTextSecondaryBrush}"
                                        HorizontalAlignment="Center"
                                        TextAlignment="Center"
                                        Margin="0,1,0,0"/>

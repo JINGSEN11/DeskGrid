@@ -711,10 +711,9 @@ public partial class SettingsWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        FlushPendingSliderSave();
         IsClosed = true;
         _sliderSaveDebounceTimer?.Stop();
         base.OnClosed(e);
     }
-
-    private void OnClose(object sender, RoutedEventArgs e) => Close();
 }

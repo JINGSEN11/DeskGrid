@@ -87,6 +87,8 @@ public partial class CategorizationGuideDialog : Window
     private DialogThemeBrushes _palette = null!;
     private CategoryRowBinding? _expandedRow;
     private string _countFormat = "{0} 项";
+    private double _itemsScrollMaxHeight = 180.0;
+    private double _candidatesScrollMaxHeight = 204.0;
 
     public IReadOnlyList<DesktopCategorySelection> SelectedGroups { get; private set; } = [];
     public bool ReplaceExistingBoxes { get; private set; } = true;
@@ -136,11 +138,16 @@ public partial class CategorizationGuideDialog : Window
             return;
 
         // Keep dialog comfortably within screen work area even on 150%/175% HiDPI laptops
-        var dialogMaxHeight = Math.Clamp(workAreaHeight - 48.0, 420.0, 680.0);
+        var dialogMaxHeight = Math.Clamp(workAreaHeight - 48.0, 420.0, 700.0);
         MaxHeight = dialogMaxHeight;
 
-        var chromeReserve = _showReplaceOption ? 252.0 : 218.0;
-        GroupsScrollViewer.MaxHeight = Math.Clamp(dialogMaxHeight - chromeReserve, 190.0, 430.0);
+        var chromeReserve = _showReplaceOption ? 248.0 : 214.0;
+        var groupsMaxHeight = Math.Clamp(dialogMaxHeight - chromeReserve, 200.0, 456.0);
+        GroupsScrollViewer.MaxHeight = groupsMaxHeight;
+
+        // Budget inner scroll viewport heights proportionally so active drawers stay compact and readable
+        _itemsScrollMaxHeight = Math.Clamp(Math.Round(groupsMaxHeight * 0.48), 116.0, 196.0);
+        _candidatesScrollMaxHeight = Math.Clamp(Math.Round(groupsMaxHeight * 0.56), 132.0, 236.0);
     }
 
     private void OnGroupsScrollViewerPreviewMouseWheel(object sender, MouseWheelEventArgs e)
@@ -148,26 +155,26 @@ public partial class CategorizationGuideDialog : Window
         if (e.Delta == 0)
             return;
 
-        // Allow inner drawer / candidate ScrollViewers to scroll first when hovered and scrollable
+        // Strictly contain mouse-wheel scrolling inside an active scrollable inner drawer list
+        // so reaching the inner top/bottom boundary never fights with or jumps the outer category list.
         var innerScrollViewer = FindInnerScrollViewer(e.OriginalSource as DependencyObject);
-        if (innerScrollViewer is not null && innerScrollViewer.ScrollableHeight > 0.5)
+        if (innerScrollViewer is not null &&
+            innerScrollViewer.IsVisible &&
+            innerScrollViewer.ScrollableHeight > 0.5)
         {
-            var canScrollInner = (e.Delta > 0 && innerScrollViewer.VerticalOffset > 0.5) ||
-                                 (e.Delta < 0 && innerScrollViewer.VerticalOffset < innerScrollViewer.ScrollableHeight - 0.5);
-            if (canScrollInner)
-            {
-                var nextInner = Math.Clamp(
-                    innerScrollViewer.VerticalOffset - e.Delta * 0.45,
-                    0.0,
-                    innerScrollViewer.ScrollableHeight);
+            var nextInner = Math.Clamp(
+                innerScrollViewer.VerticalOffset - e.Delta * 0.45,
+                0.0,
+                innerScrollViewer.ScrollableHeight);
+            if (Math.Abs(nextInner - innerScrollViewer.VerticalOffset) > 0.05)
                 innerScrollViewer.ScrollToVerticalOffset(nextInner);
-                e.Handled = true;
-                return;
-            }
+
+            e.Handled = true;
+            return;
         }
 
         // Prevent inner single-line TextBox PART_ContentHost from swallowing vertical wheel scrolling
-        if (GroupsScrollViewer.ScrollableHeight <= 0)
+        if (GroupsScrollViewer.ScrollableHeight <= 0.5)
             return;
 
         var targetOffset = Math.Clamp(
@@ -485,7 +492,7 @@ public partial class CategorizationGuideDialog : Window
             var itemsStackPanel = new StackPanel();
             var itemsScrollViewer = new ScrollViewer
             {
-                MaxHeight = 192,
+                MaxHeight = _itemsScrollMaxHeight,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
                 PanningMode = PanningMode.VerticalOnly,
@@ -550,7 +557,7 @@ public partial class CategorizationGuideDialog : Window
             var candidatesStackPanel = new StackPanel();
             var candidatesScrollViewer = new ScrollViewer
             {
-                MaxHeight = 152,
+                MaxHeight = _candidatesScrollMaxHeight,
                 Margin = new Thickness(0, 6, 0, 0),
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
@@ -787,11 +794,12 @@ public partial class CategorizationGuideDialog : Window
         if (group.Items.Count == 0)
         {
             binding.ItemsScrollViewer.Visibility = Visibility.Collapsed;
-            binding.DrawerEmptyText.Visibility = Visibility.Visible;
+            binding.DrawerEmptyText.Visibility = binding.IsPickerOpen ? Visibility.Collapsed : Visibility.Visible;
             return;
         }
 
-        binding.ItemsScrollViewer.Visibility = Visibility.Visible;
+        // Keep item list collapsed while inline add-item picker is active to avoid 3-level nested scrolling
+        binding.ItemsScrollViewer.Visibility = binding.IsPickerOpen ? Visibility.Collapsed : Visibility.Visible;
         binding.DrawerEmptyText.Visibility = Visibility.Collapsed;
 
         foreach (var item in group.Items)
@@ -871,6 +879,10 @@ public partial class CategorizationGuideDialog : Window
 
         if (open)
         {
+            // Converge nested scroll layers: show only the focused candidate picker while adding items
+            binding.ItemsScrollViewer.Visibility = Visibility.Collapsed;
+            binding.DrawerEmptyText.Visibility = Visibility.Collapsed;
+
             // Ensure drawer height is Auto so inline picker expands naturally
             binding.DrawerClipHost.BeginAnimation(HeightProperty, null);
             binding.DrawerClipHost.Height = double.NaN;
@@ -888,6 +900,8 @@ public partial class CategorizationGuideDialog : Window
         else
         {
             binding.CandidatesStackPanel.Children.Clear();
+            if (binding.IsExpanded)
+                RebuildDrawerItems(binding);
         }
     }
 

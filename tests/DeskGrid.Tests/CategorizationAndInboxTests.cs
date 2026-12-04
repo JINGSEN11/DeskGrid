@@ -499,4 +499,76 @@ public sealed class CategorizationAndInboxTests
             @"C:\Users\Demo\Desktop\Code.lnk",
             BoxItemKind.Application));
     }
+
+    [TestFact]
+    public void AdaptiveBoxSizing_ScalesCompactlyForSmallGroupsAndExpandsWithPaddingForLargeGroups()
+    {
+        // 1. Direct adaptive dimension scaling by item count (Medium icon size)
+        var smallDims = DesktopOrganizerService.CalculateAdaptiveBoxDimensions(2, BoxIconSize.Medium, maxAllowedWidth: 460, maxAllowedHeight: 900);
+        var mediumDims = DesktopOrganizerService.CalculateAdaptiveBoxDimensions(7, BoxIconSize.Medium, maxAllowedWidth: 460, maxAllowedHeight: 900);
+        var largeDims = DesktopOrganizerService.CalculateAdaptiveBoxDimensions(12, BoxIconSize.Medium, maxAllowedWidth: 460, maxAllowedHeight: 900);
+        var hugeDims = DesktopOrganizerService.CalculateAdaptiveBoxDimensions(24, BoxIconSize.Medium, maxAllowedWidth: 460, maxAllowedHeight: 900);
+
+        AssertEx.Equal(1, smallDims.VisibleRows, "1-4 items should use a compact single-row height.");
+        AssertEx.True(smallDims.Height < 190, $"Small group height ({smallDims.Height}) should be compact.");
+        AssertEx.Equal(2, mediumDims.VisibleRows);
+        AssertEx.True(mediumDims.Height > smallDims.Height + 60, "2-row group must be taller than 1-row group.");
+        AssertEx.Equal(3, largeDims.VisibleRows);
+        AssertEx.True(largeDims.Height > mediumDims.Height + 60, "3-row group must be taller than 2-row group.");
+        AssertEx.Equal(5, hugeDims.ColumnsPerRow, "20+ item group should allocate wider 5-column layout when space allows.");
+        AssertEx.Equal(5, hugeDims.VisibleRows);
+        AssertEx.True(hugeDims.Width > smallDims.Width, "20+ item group should receive wider area than small group.");
+        AssertEx.True(hugeDims.Height > largeDims.Height + 100, "20+ item group should receive larger height.");
+        AssertEx.True(hugeDims.ExtraBottomPadding >= 14.0, "20+ item group must add generous bottom padding to avoid 2nd-line text clipping.");
+
+        // 2. End-to-end heterogeneous BuildOrganizedBoxes on 1920x1040 and compact 1280x680
+        var entries = new List<DesktopScanEntry>();
+        for (var i = 0; i < 2; i++)
+            entries.Add(new($"Doc{i}.pdf", $@"C:\Desktop\Doc{i}.pdf", BoxItemKind.File, DesktopCategory.Documents));
+        for (var i = 0; i < 3; i++)
+            entries.Add(new($"Pic{i}.png", $@"C:\Desktop\Pic{i}.png", BoxItemKind.File, DesktopCategory.Media));
+        for (var i = 0; i < 8; i++)
+            entries.Add(new($"Tool{i}", $@"C:\Desktop\Tool{i}.lnk", BoxItemKind.Application, DesktopCategory.DevAndTools));
+        for (var i = 0; i < 24; i++)
+            entries.Add(new($"Game{i}", $@"C:\Desktop\Game{i}.lnk", BoxItemKind.Application, DesktopCategory.GamesAndEntertainment));
+
+        var summaries = new List<DesktopCategorySummary>
+        {
+            new(DesktopCategory.GamesAndEntertainment, "游戏与娱乐", 24),
+            new(DesktopCategory.DevAndTools, "开发与工具", 8),
+            new(DesktopCategory.Documents, "文档与办公", 2),
+            new(DesktopCategory.Media, "图片与影音", 3)
+        };
+        var scan = new DesktopScanResult(entries.Count, summaries, entries);
+
+        foreach (var (workW, workH) in new[] { (1920.0, 1040.0), (1280.0, 680.0) })
+        {
+            var boxes = DesktopOrganizerService.BuildOrganizedBoxes(scan, workAreaWidth: workW, workAreaHeight: workH);
+            AssertEx.Equal(4, boxes.Count);
+
+            var gamesBox = boxes.Single(b => b.Id == DesktopOrganizerService.GetCategoryBoxId(DesktopCategory.GamesAndEntertainment));
+            var docsBox = boxes.Single(b => b.Id == DesktopOrganizerService.GetCategoryBoxId(DesktopCategory.Documents));
+
+            AssertEx.True(gamesBox.Height > docsBox.Height, $"24-item box ({gamesBox.Height}) must be taller than 2-item box ({docsBox.Height}) on {workW}x{workH}.");
+
+            foreach (var box in boxes)
+            {
+                AssertEx.True(box.Left >= 0 && box.Left + box.Width <= workW, $"Box '{box.Title}' out of X bounds on {workW}x{workH}.");
+                AssertEx.True(box.Top >= 0 && box.Top + box.Height <= workH - 104, $"Box '{box.Title}' overlaps Dock reserve on {workW}x{workH}.");
+            }
+
+            // Verify zero pairwise overlap between generated boxes
+            for (var a = 0; a < boxes.Count; a++)
+            {
+                for (var b = a + 1; b < boxes.Count; b++)
+                {
+                    var ba = boxes[a];
+                    var bb = boxes[b];
+                    var overlapsX = ba.Left < bb.Left + bb.Width && bb.Left < ba.Left + ba.Width;
+                    var overlapsY = ba.Top < bb.Top + bb.Height && bb.Top < ba.Top + ba.Height;
+                    AssertEx.False(overlapsX && overlapsY, $"Boxes '{ba.Title}' and '{bb.Title}' must not overlap on {workW}x{workH}.");
+                }
+            }
+        }
+    }
 }

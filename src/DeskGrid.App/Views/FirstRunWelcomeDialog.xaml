@@ -63,11 +63,11 @@
             </Setter>
         </Style>
 
-        <!-- Primary vibrant accent CTA button -->
+        <!-- Primary vibrant accent CTA button (unified with DgAccentFillBrush token) -->
         <Style x:Key="WelcomePrimaryButtonStyle" TargetType="Button">
             <Setter Property="Height" Value="42"/>
-            <Setter Property="Background" Value="#0A84FF"/>
-            <Setter Property="Foreground" Value="#FFFFFF"/>
+            <Setter Property="Background" Value="{DynamicResource DgAccentFillBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource DgAccentForegroundOnFillBrush}"/>
             <Setter Property="FontSize" Value="14"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="BorderThickness" Value="0"/>
@@ -88,10 +88,10 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="#2294FF"/>
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource DgAccentHoverBrush}"/>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="#0070E0"/>
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource DgAccentPressedBrush}"/>
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter TargetName="Bd" Property="Opacity" Value="0.42"/>

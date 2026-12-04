@@ -138,12 +138,12 @@
                                       Background="Transparent"
                                       VerticalScrollBarVisibility="Auto"
                                       HorizontalScrollBarVisibility="Disabled"
-                                      Padding="14,6,14,14">
+                                      Padding="14,6,14,12">
                             <ScrollViewer.Resources>
                                 <Style TargetType="ScrollBar" BasedOn="{StaticResource DgThinScrollBar}"/>
                             </ScrollViewer.Resources>
                             <Grid>
-                                <WrapPanel x:Name="ItemsWrapPanel" Orientation="Horizontal"/>
+                                <WrapPanel x:Name="ItemsWrapPanel" Orientation="Horizontal" Margin="0,0,0,8"/>
                                 <Canvas x:Name="ReorderIndicatorCanvas"
                                         IsHitTestVisible="False"
                                         ClipToBounds="False">

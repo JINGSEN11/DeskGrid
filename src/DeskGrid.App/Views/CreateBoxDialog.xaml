@@ -182,10 +182,12 @@
                         IsCancel="True"
                         Margin="0,0,8,0"/>
                 <Button x:Name="ConfirmButton"
+                        Style="{StaticResource DgPrimaryButtonStyle}"
                         Content="{DynamicResource StrCreateBoxConfirmButton}"
                         MinWidth="96"
                         Height="32"
                         Padding="16,0"
+                        FontSize="13"
                         IsDefault="True"
                         Click="OnConfirm"/>
             </StackPanel>

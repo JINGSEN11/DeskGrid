@@ -107,6 +107,40 @@ public static class ThemePalette
             res["DgPopupBrush"] = CreateFrozenBrush(Color.FromArgb(0xCC, 0x16, 0x18, 0x20));
             res["DgDangerBrush"] = CreateFrozenBrush(Color.FromRgb(0xFF, 0x7A, 0x7A));
 
+            // Unified Primary Accent & Low-Saturation Danger semantic tokens (Dark Mode)
+            res["DgAccentFillBrush"] = CreateFrozenBrush(Color.FromRgb(0x0A, 0x84, 0xFF));
+            res["DgAccentHoverBrush"] = CreateFrozenBrush(Color.FromRgb(0x22, 0x94, 0xFF));
+            res["DgAccentPressedBrush"] = CreateFrozenBrush(Color.FromRgb(0x00, 0x70, 0xE0));
+            res["DgAccentForegroundOnFillBrush"] = CreateFrozenBrush(Color.FromRgb(0xFF, 0xFF, 0xFF));
+            res["DgAccentTextBrush"] = CreateFrozenBrush(Color.FromRgb(0x6C, 0xD4, 0xFF));
+            res["DgAccentSubtleBrush"] = CreateFrozenBrush(Color.FromArgb(0x24, 0x0A, 0x84, 0xFF));
+            res["DgAccentBorderBrush"] = CreateFrozenBrush(Color.FromArgb(0x52, 0x6C, 0xD4, 0xFF));
+
+            res["DgDangerOutlineForegroundBrush"] = CreateFrozenBrush(Color.FromRgb(0xE0, 0x7A, 0x7A));
+            res["DgDangerOutlineBackgroundBrush"] = CreateFrozenBrush(Color.FromArgb(0x0A, 0xE0, 0x7A, 0x7A));
+            res["DgDangerOutlineBorderBrush"] = CreateFrozenBrush(Color.FromArgb(0x48, 0xE0, 0x7A, 0x7A));
+            res["DgDangerOutlineHoverBackgroundBrush"] = CreateFrozenBrush(Color.FromArgb(0x1E, 0xE0, 0x7A, 0x7A));
+            res["DgDangerOutlineHoverBorderBrush"] = CreateFrozenBrush(Color.FromArgb(0x80, 0xE0, 0x7A, 0x7A));
+            res["DgDangerOutlinePressedBackgroundBrush"] = CreateFrozenBrush(Color.FromArgb(0x30, 0xE0, 0x7A, 0x7A));
+
+            // Unified Fluent Control & Frosted ComboBox Popup tokens (Dark Mode)
+            res["DgControlBackgroundBrush"] = CreateFrozenBrush(Color.FromArgb(0x12, 0xFF, 0xFF, 0xFF));
+            res["DgControlHoverBackgroundBrush"] = CreateFrozenBrush(Color.FromArgb(0x1C, 0xFF, 0xFF, 0xFF));
+            res["DgControlPressedBackgroundBrush"] = CreateFrozenBrush(Color.FromArgb(0x0D, 0xFF, 0xFF, 0xFF));
+            res["DgControlBorderBrush"] = CreateFrozenBrush(Color.FromArgb(0x2A, 0xFF, 0xFF, 0xFF));
+            res["DgControlHoverBorderBrush"] = CreateFrozenBrush(Color.FromArgb(0x45, 0xFF, 0xFF, 0xFF));
+            res["DgControlForegroundBrush"] = CreateFrozenBrush(Color.FromRgb(0xF3, 0xF4, 0xF6));
+            res["DgControlDisabledForegroundBrush"] = CreateFrozenBrush(Color.FromRgb(0x6E, 0x77, 0x85));
+            res["DgControlTrackBrush"] = CreateFrozenBrush(Color.FromArgb(0x2C, 0xFF, 0xFF, 0xFF));
+            res["DgControlThumbBackgroundBrush"] = CreateFrozenBrush(Color.FromRgb(0x2B, 0x30, 0x3B));
+            res["DgControlThumbBorderBrush"] = CreateFrozenBrush(Color.FromArgb(0x48, 0xFF, 0xFF, 0xFF));
+            res["DgComboPopupSurfaceBrush"] = CreateFrozenBrush(Color.FromArgb(0xEB, 0x1B, 0x1F, 0x27));
+            res["DgComboPopupBorderBrush"] = CreateFrozenBrush(Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF));
+            res["DgComboItemHoverBrush"] = CreateFrozenBrush(Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF));
+            res["DgComboItemSelectedBrush"] = CreateFrozenBrush(Color.FromArgb(0x24, 0x0A, 0x84, 0xFF));
+            res["DgComboItemForegroundBrush"] = CreateFrozenBrush(Color.FromRgb(0xF3, 0xF4, 0xF6));
+            res["DgComboItemHighlightForegroundBrush"] = CreateFrozenBrush(Color.FromRgb(0xFF, 0xFF, 0xFF));
+
             // SettingsWindow dedicated high-contrast palette (Dark Mode)
             res["DgSettingsNavForegroundBrush"] = CreateFrozenBrush(Color.FromRgb(0xD1, 0xD5, 0xDB));
             res["DgSettingsNavHoverForegroundBrush"] = CreateFrozenBrush(Color.FromRgb(0xFF, 0xFF, 0xFF));
@@ -146,6 +180,40 @@ public static class ThemePalette
             res["DgAccentMutedBrush"] = CreateFrozenBrush(Color.FromArgb(0x2A, 0x0A, 0x84, 0xFF));
             res["DgPopupBrush"] = CreateFrozenBrush(Color.FromArgb(0xCC, 0xF4, 0xF6, 0xFA));
             res["DgDangerBrush"] = CreateFrozenBrush(Color.FromRgb(0xD9, 0x2D, 0x20));
+
+            // Unified Primary Accent & Low-Saturation Danger semantic tokens (Light Mode)
+            res["DgAccentFillBrush"] = CreateFrozenBrush(Color.FromRgb(0x0A, 0x84, 0xFF));
+            res["DgAccentHoverBrush"] = CreateFrozenBrush(Color.FromRgb(0x1B, 0x8E, 0xFF));
+            res["DgAccentPressedBrush"] = CreateFrozenBrush(Color.FromRgb(0x00, 0x68, 0xD1));
+            res["DgAccentForegroundOnFillBrush"] = CreateFrozenBrush(Color.FromRgb(0xFF, 0xFF, 0xFF));
+            res["DgAccentTextBrush"] = CreateFrozenBrush(Color.FromRgb(0x0A, 0x84, 0xFF));
+            res["DgAccentSubtleBrush"] = CreateFrozenBrush(Color.FromArgb(0x1A, 0x0A, 0x84, 0xFF));
+            res["DgAccentBorderBrush"] = CreateFrozenBrush(Color.FromArgb(0x4A, 0x0A, 0x84, 0xFF));
+
+            res["DgDangerOutlineForegroundBrush"] = CreateFrozenBrush(Color.FromRgb(0xB8, 0x42, 0x45));
+            res["DgDangerOutlineBackgroundBrush"] = CreateFrozenBrush(Color.FromArgb(0x08, 0xB8, 0x42, 0x45));
+            res["DgDangerOutlineBorderBrush"] = CreateFrozenBrush(Color.FromArgb(0x4C, 0xB8, 0x42, 0x45));
+            res["DgDangerOutlineHoverBackgroundBrush"] = CreateFrozenBrush(Color.FromArgb(0x16, 0xB8, 0x42, 0x45));
+            res["DgDangerOutlineHoverBorderBrush"] = CreateFrozenBrush(Color.FromArgb(0x7E, 0xB8, 0x42, 0x45));
+            res["DgDangerOutlinePressedBackgroundBrush"] = CreateFrozenBrush(Color.FromArgb(0x24, 0xB8, 0x42, 0x45));
+
+            // Unified Fluent Control & Frosted ComboBox Popup tokens (Light Mode)
+            res["DgControlBackgroundBrush"] = CreateFrozenBrush(Color.FromArgb(0xCC, 0xFF, 0xFF, 0xFF));
+            res["DgControlHoverBackgroundBrush"] = CreateFrozenBrush(Color.FromArgb(0xEB, 0xFF, 0xFF, 0xFF));
+            res["DgControlPressedBackgroundBrush"] = CreateFrozenBrush(Color.FromArgb(0xB8, 0xF1, 0xF5, 0xF9));
+            res["DgControlBorderBrush"] = CreateFrozenBrush(Color.FromArgb(0x26, 0x0F, 0x17, 0x2A));
+            res["DgControlHoverBorderBrush"] = CreateFrozenBrush(Color.FromArgb(0x42, 0x0F, 0x17, 0x2A));
+            res["DgControlForegroundBrush"] = CreateFrozenBrush(Color.FromRgb(0x11, 0x18, 0x27));
+            res["DgControlDisabledForegroundBrush"] = CreateFrozenBrush(Color.FromRgb(0x9C, 0xA3, 0xAF));
+            res["DgControlTrackBrush"] = CreateFrozenBrush(Color.FromArgb(0x24, 0x0F, 0x17, 0x2A));
+            res["DgControlThumbBackgroundBrush"] = CreateFrozenBrush(Color.FromRgb(0xFF, 0xFF, 0xFF));
+            res["DgControlThumbBorderBrush"] = CreateFrozenBrush(Color.FromArgb(0x28, 0x0F, 0x17, 0x2A));
+            res["DgComboPopupSurfaceBrush"] = CreateFrozenBrush(Color.FromArgb(0xF4, 0xF8, 0xFA, 0xFC));
+            res["DgComboPopupBorderBrush"] = CreateFrozenBrush(Color.FromArgb(0x22, 0x0F, 0x17, 0x2A));
+            res["DgComboItemHoverBrush"] = CreateFrozenBrush(Color.FromArgb(0x10, 0x0F, 0x17, 0x2A));
+            res["DgComboItemSelectedBrush"] = CreateFrozenBrush(Color.FromArgb(0x18, 0x0A, 0x84, 0xFF));
+            res["DgComboItemForegroundBrush"] = CreateFrozenBrush(Color.FromRgb(0x11, 0x18, 0x27));
+            res["DgComboItemHighlightForegroundBrush"] = CreateFrozenBrush(Color.FromRgb(0x0F, 0x17, 0x2A));
 
             // SettingsWindow dedicated high-contrast palette (Light Mode)
             res["DgSettingsNavForegroundBrush"] = CreateFrozenBrush(Color.FromRgb(0x37, 0x41, 0x51));

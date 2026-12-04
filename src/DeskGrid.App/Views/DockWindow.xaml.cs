@@ -43,6 +43,7 @@ public partial class DockWindow : Window
     private CancellationTokenSource _iconLoadCts = new();
     private DisplayMonitorInfo _targetMonitor;
     private DockLayoutMetrics _layoutMetrics;
+    private double _effectiveMaxMagnificationScale = 1.42;
     private PhysicalRect? _cachedWindowPhysicalRect;
     private nint _registeredHwnd;
     private bool _isFullscreenOnMonitor;
@@ -143,7 +144,9 @@ public partial class DockWindow : Window
         Left = initialPlacement.DipLeft;
         Top = initialPlacement.DipTop;
 
-        _layoutMetrics = ComputeCurrentLayoutMetrics();
+        _layoutMetrics = ComputeCurrentLayoutMetrics(
+            pinnedCount: _appConfig.Dock.PinnedItems.Count,
+            runningCount: 0);
         ApplyLayoutMetricsToChrome(_layoutMetrics);
 
         _clockTimer = new DispatcherTimer
@@ -289,7 +292,27 @@ public partial class DockWindow : Window
         if (!monitorChanged)
             return;
 
-        RepositionDock();
+        var refreshedMetrics = ComputeCurrentLayoutMetrics(
+            pinnedCount: PinnedPanel.Children.Count,
+            runningCount: RunningPanel.Children.Count);
+        if (refreshedMetrics != _layoutMetrics ||
+            Math.Abs(PinnedPanel.MaxScale - _effectiveMaxMagnificationScale) > 0.005)
+        {
+            _layoutMetrics = refreshedMetrics;
+            ApplyLayoutMetricsToChrome(_layoutMetrics);
+            PinnedPanel.DockScale = _layoutMetrics.Scale;
+            PinnedPanel.MaxScale = _effectiveMaxMagnificationScale;
+            RunningPanel.DockScale = _layoutMetrics.Scale;
+            RunningPanel.MaxScale = _effectiveMaxMagnificationScale;
+            ApplyMetricsToPanelTiles(PinnedPanel, _layoutMetrics);
+            ApplyMetricsToPanelTiles(RunningPanel, _layoutMetrics);
+            InvalidateMeasure();
+            ScheduleReposition();
+        }
+        else
+        {
+            RepositionDock();
+        }
 
         if (smoothTransition && IsVisible && !IsFullscreenHidden)
         {
@@ -337,39 +360,74 @@ public partial class DockWindow : Window
         });
     }
 
-    private DockLayoutMetrics ComputeCurrentLayoutMetrics(double? overrideDockScale = null, double? overrideMaxMagScale = null)
+    private DockLayoutMetrics ComputeCurrentLayoutMetrics(
+        double? overrideDockScale = null,
+        double? overrideMaxMagScale = null,
+        int? pinnedCount = null,
+        int? runningCount = null)
     {
-        return DockLayoutMetrics.Calculate(
-            dockScale: overrideDockScale ?? _appConfig.Dock.DockScale,
-            maxMagnificationScale: overrideMaxMagScale ?? _appConfig.Dock.MagnificationScale,
+        var anchorRect = _appConfig.Dock.AutoHideSystemTaskbar
+            ? _targetMonitor.BoundsPx
+            : _targetMonitor.WorkingAreaPx;
+        if (anchorRect.Width <= 0 || anchorRect.Height <= 0)
+            anchorRect = _targetMonitor.BoundsPx;
+
+        var workDipW = anchorRect.Width / _targetMonitor.SafeDpiScaleX;
+        var workDipH = anchorRect.Height / _targetMonitor.SafeDpiScaleY;
+
+        var constrained = DockLayoutMetrics.CalculateConstrained(
+            requestedDockScale: overrideDockScale ?? _appConfig.Dock.DockScale,
+            requestedMaxMagnificationScale: overrideMaxMagScale ?? _appConfig.Dock.MagnificationScale,
             enableMagnification: _appConfig.Dock.EnableMagnification,
-            baseMagnificationRadius: _appConfig.Dock.MagnificationRadius);
+            baseMagnificationRadius: _appConfig.Dock.MagnificationRadius,
+            dockEdge: _appConfig.Dock.DockEdge,
+            workAreaDipWidth: workDipW,
+            workAreaDipHeight: workDipH,
+            pinnedCount: pinnedCount ?? PinnedPanel?.Children.Count ?? _appConfig.Dock.PinnedItems.Count,
+            runningCount: runningCount ?? RunningPanel?.Children.Count ?? 0,
+            showClock: _appConfig.Dock.ShowDockClock,
+            clockShowDate: _appConfig.Dock.ClockShowDate,
+            clockShowSeconds: _appConfig.Dock.ClockShowSeconds,
+            clockUse24Hour: _appConfig.Dock.ClockUse24Hour);
+
+        _effectiveMaxMagnificationScale = constrained.EffectiveMaxMagnificationScale;
+        return constrained.Metrics;
     }
 
     public void ApplyDockScale(double dockScale)
     {
         var clamped = DockLayoutMetrics.ClampScale(dockScale);
-        _layoutMetrics = ComputeCurrentLayoutMetrics(overrideDockScale: clamped);
+        _layoutMetrics = ComputeCurrentLayoutMetrics(
+            overrideDockScale: clamped,
+            pinnedCount: PinnedPanel.Children.Count,
+            runningCount: RunningPanel.Children.Count);
 
         ApplyLayoutMetricsToChrome(_layoutMetrics);
         PinnedPanel.DockScale = _layoutMetrics.Scale;
+        PinnedPanel.MaxScale = _effectiveMaxMagnificationScale;
         RunningPanel.DockScale = _layoutMetrics.Scale;
+        RunningPanel.MaxScale = _effectiveMaxMagnificationScale;
 
         ApplyMetricsToPanelTiles(PinnedPanel, _layoutMetrics);
         ApplyMetricsToPanelTiles(RunningPanel, _layoutMetrics);
 
-        RepositionDock();
+        InvalidateMeasure();
+        ScheduleReposition();
     }
 
     public void ApplyMagnificationScale(double scale)
     {
         var clamped = Math.Clamp(scale, 1.05, 2.0);
-        PinnedPanel.MaxScale = clamped;
-        RunningPanel.MaxScale = clamped;
-        _layoutMetrics = ComputeCurrentLayoutMetrics(overrideMaxMagScale: clamped);
+        _layoutMetrics = ComputeCurrentLayoutMetrics(
+            overrideMaxMagScale: clamped,
+            pinnedCount: PinnedPanel.Children.Count,
+            runningCount: RunningPanel.Children.Count);
+        PinnedPanel.MaxScale = _effectiveMaxMagnificationScale;
+        RunningPanel.MaxScale = _effectiveMaxMagnificationScale;
         var margins = _layoutMetrics.GetRootBufferMargins(_appConfig.Dock.DockEdge);
         DockRootGrid.Margin = new Thickness(margins.Left, margins.Top, margins.Right, margins.Bottom);
-        RepositionDock();
+        InvalidateMeasure();
+        ScheduleReposition();
     }
 
     public void ApplyDockOffset(int offsetX, int offsetY)
@@ -397,19 +455,21 @@ public partial class DockWindow : Window
     public void ApplySettings()
     {
         var edge = _appConfig.Dock.DockEdge;
-        _layoutMetrics = ComputeCurrentLayoutMetrics();
+        _layoutMetrics = ComputeCurrentLayoutMetrics(
+            pinnedCount: PinnedPanel.Children.Count,
+            runningCount: RunningPanel.Children.Count);
         ApplyLayoutMetricsToChrome(_layoutMetrics);
 
         PinnedPanel.DockEdge = edge;
         PinnedPanel.EnableMagnification = _appConfig.Dock.EnableMagnification;
         PinnedPanel.DockScale = _layoutMetrics.Scale;
-        PinnedPanel.MaxScale = _appConfig.Dock.MagnificationScale;
+        PinnedPanel.MaxScale = _effectiveMaxMagnificationScale;
         PinnedPanel.EffectRadius = _appConfig.Dock.MagnificationRadius;
 
         RunningPanel.DockEdge = edge;
         RunningPanel.EnableMagnification = _appConfig.Dock.EnableMagnification;
         RunningPanel.DockScale = _layoutMetrics.Scale;
-        RunningPanel.MaxScale = _appConfig.Dock.MagnificationScale;
+        RunningPanel.MaxScale = _effectiveMaxMagnificationScale;
         RunningPanel.EffectRadius = _appConfig.Dock.MagnificationRadius;
 
         if (!_appConfig.Dock.EnableMagnification)
@@ -442,7 +502,10 @@ public partial class DockWindow : Window
             _activePopup = null;
             UpdateGlobalMouseDismissSubscription();
         }
-        RepositionDock();
+
+        // Wait for WPF layout pass so edge/orientation switches reposition with accurate post-layout dimensions
+        InvalidateMeasure();
+        ScheduleReposition();
     }
 
     private void ApplyLayoutMetricsToChrome(DockLayoutMetrics m)
@@ -481,16 +544,18 @@ public partial class DockWindow : Window
         if (isVertical)
         {
             var compactTimeSize = (_appConfig.Dock.ClockShowSeconds || !_appConfig.Dock.ClockUse24Hour)
-                ? Math.Round(9.5 * m.Scale, 1)
-                : Math.Round(11.5 * m.Scale, 1);
-            var compactDateSize = Math.Round(9.0 * m.Scale, 1);
-            var padH = Math.Round(4.0 * m.Scale, 1);
-            var padV = Math.Round(5.0 * m.Scale, 1);
+                ? Math.Max(9.0, Math.Round(9.5 * m.Scale, 1))
+                : Math.Max(10.0, Math.Round(11.5 * m.Scale, 1));
+            var compactDateSize = Math.Max(8.5, Math.Round(9.0 * m.Scale, 1));
+            var padH = Math.Max(3.0, Math.Round(4.0 * m.Scale, 1));
+            var padV = Math.Max(3.5, Math.Round(5.0 * m.Scale, 1));
+            var baseColWidth = Math.Max(m.TileWidth, m.ToolButtonSize);
 
             DockClockButton.Padding = new Thickness(padH, padV, padH, padV);
             DockClockButton.HorizontalAlignment = HorizontalAlignment.Center;
             DockClockButton.VerticalAlignment = VerticalAlignment.Center;
-            DockClockButton.MaxWidth = Math.Round(m.TileWidth + 6.0 * m.Scale);
+            DockClockButton.MinWidth = Math.Round(baseColWidth);
+            DockClockButton.MaxWidth = Math.Max(54.0, Math.Round(baseColWidth + 12.0 * m.Scale));
             ClockTimeText.FontSize = compactTimeSize;
             ClockDateText.FontSize = compactDateSize;
         }
@@ -499,6 +564,7 @@ public partial class DockWindow : Window
             DockClockButton.Padding = new Thickness(m.ClockPaddingHorizontal, m.ClockPaddingVertical, m.ClockPaddingHorizontal, m.ClockPaddingVertical);
             DockClockButton.HorizontalAlignment = HorizontalAlignment.Center;
             DockClockButton.VerticalAlignment = VerticalAlignment.Center;
+            DockClockButton.MinWidth = 0;
             DockClockButton.MaxWidth = double.PositiveInfinity;
             ClockTimeText.FontSize = m.ClockTimeFontSize;
             ClockDateText.FontSize = m.ClockDateFontSize;
@@ -642,7 +708,9 @@ public partial class DockWindow : Window
 
         var now = DateTime.Now;
         var isVertical = DockMagnificationCalculator.IsVerticalEdge(_appConfig.Dock.DockEdge);
-        var timeText = DockClockFormatter.FormatTime(now, _appConfig.Dock.ClockUse24Hour, _appConfig.Dock.ClockShowSeconds);
+        var timeText = isVertical
+            ? DockClockFormatter.FormatVerticalTime(now, _appConfig.Dock.ClockUse24Hour, _appConfig.Dock.ClockShowSeconds)
+            : DockClockFormatter.FormatTime(now, _appConfig.Dock.ClockUse24Hour, _appConfig.Dock.ClockShowSeconds);
         var dateText = isVertical ? DockClockFormatter.FormatCompactDate(now) : DockClockFormatter.FormatDate(now);
         var tooltipText = DockClockFormatter.FormatTooltip(now, _appConfig.Dock.ClockUse24Hour);
 
@@ -697,8 +765,25 @@ public partial class DockWindow : Window
 
         var running = _windowTracker.GetRunningWindows();
         var snapshot = _dockManager.BuildSnapshot(running);
-        var metrics = _layoutMetrics;
 
+        // Recompute constrained adaptive layout whenever item count changes so vertical/horizontal Docks
+        // never push QuickTools or the Clock capsule off-screen or stretch floor-to-ceiling.
+        var nextMetrics = ComputeCurrentLayoutMetrics(
+            pinnedCount: snapshot.PinnedSlots.Count,
+            runningCount: snapshot.RunningOnlySlots.Count);
+        var metricsChanged = nextMetrics != _layoutMetrics ||
+                             Math.Abs(PinnedPanel.MaxScale - _effectiveMaxMagnificationScale) > 0.005;
+        if (metricsChanged)
+        {
+            _layoutMetrics = nextMetrics;
+            ApplyLayoutMetricsToChrome(_layoutMetrics);
+            PinnedPanel.DockScale = _layoutMetrics.Scale;
+            PinnedPanel.MaxScale = _effectiveMaxMagnificationScale;
+            RunningPanel.DockScale = _layoutMetrics.Scale;
+            RunningPanel.MaxScale = _effectiveMaxMagnificationScale;
+        }
+
+        var metrics = _layoutMetrics;
         var pinnedChanged = SyncPanelSlots(PinnedPanel, snapshot.PinnedSlots, metrics, forceIconReload);
         var runningChanged = SyncPanelSlots(RunningPanel, snapshot.RunningOnlySlots, metrics, forceIconReload);
 
@@ -708,8 +793,11 @@ public partial class DockWindow : Window
             : Visibility.Collapsed;
 
         UpdateQuickToolStates();
-        if (pinnedChanged || runningChanged || prevDividerVis != RunningDivider.Visibility)
-            RepositionDock();
+        if (pinnedChanged || runningChanged || metricsChanged || prevDividerVis != RunningDivider.Visibility)
+        {
+            InvalidateMeasure();
+            ScheduleReposition();
+        }
     }
 
     private bool SyncPanelSlots(
