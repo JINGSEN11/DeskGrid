@@ -39,6 +39,13 @@ public sealed record DesktopScanResult(
     IReadOnlyList<DesktopCategorySummary> CategorySummaries,
     IReadOnlyList<DesktopScanEntry> Entries);
 
+public readonly record struct AdaptiveBoxDimensions(
+    double Width,
+    double Height,
+    int ColumnsPerRow,
+    int VisibleRows,
+    double ExtraBottomPadding);
+
 /// <summary>
 /// Scans user and public desktop directories and losslessly organizes shortcuts, folders, and files
 /// into user-selected categorized virtual DeskGrid boxes without modifying or moving any files on disk.
@@ -342,34 +349,157 @@ public static class DesktopOrganizerService
         var usableWidth = Math.Max(280.0, safeWorkWidth - margin * 2);
         var usableHeight = Math.Max(260.0, safeWorkHeight - margin - dockReserve);
 
+        var (tileOuterW, _, chromeH, _) = GetTileLayoutConstants(defaultIconSize);
+        var standardColWidth = Math.Round(chromeH + 4 * tileOuterW);
+        var wideColWidth = Math.Round(chromeH + 5 * tileOuterW);
+
         var maxColsByWidth = Math.Max(1, (int)Math.Floor((usableWidth + gapX) / (260.0 + gapX)));
         var preferredCols = grouped.Count <= 1 ? 1 : (grouped.Count <= 4 ? 2 : (grouped.Count <= 6 ? 3 : 4));
-        var cols = Math.Clamp(preferredCols, 1, Math.Min(maxColsByWidth, grouped.Count));
-        var rows = (int)Math.Ceiling((double)grouped.Count / cols);
+        var minCandidateCols = Math.Clamp(preferredCols, 1, Math.Min(maxColsByWidth, grouped.Count));
+        var maxCandidateCols = Math.Clamp(Math.Min(maxColsByWidth, grouped.Count), minCandidateCols, Math.Max(minCandidateCols, 4));
 
-        var maxBoxWidth = Math.Floor((usableWidth - gapX * (cols - 1)) / cols);
-        var maxBoxHeight = Math.Floor((usableHeight - gapY * (rows - 1)) / rows);
+        // Pick the fewest columns (>= preferredCols) that packs all adaptive boxes with least vertical overflow
+        var bestCols = minCandidateCols;
+        var bestOverflow = double.PositiveInfinity;
+        List<int>[] bestColumnAssignments = [];
 
-        var minBoxWidth = Math.Min(240.0, Math.Max(160.0, maxBoxWidth));
-        var minBoxHeight = Math.Min(180.0, Math.Max(120.0, maxBoxHeight));
-        var boxWidth = Math.Clamp(340.0, minBoxWidth, Math.Max(minBoxWidth, Math.Min(360.0, maxBoxWidth)));
-        var boxHeight = Math.Clamp(260.0, minBoxHeight, Math.Max(minBoxHeight, Math.Min(280.0, maxBoxHeight)));
+        for (var candidateCols = minCandidateCols; candidateCols <= maxCandidateCols; candidateCols++)
+        {
+            var slotMaxWidth = Math.Floor((usableWidth - gapX * (candidateCols - 1)) / candidateCols);
+            var baseWidth = Math.Clamp(standardColWidth, Math.Min(240.0, slotMaxWidth), Math.Max(Math.Min(240.0, slotMaxWidth), slotMaxWidth));
+
+            var colBuckets = new List<int>[candidateCols];
+            var colHeights = new double[candidateCols];
+            for (var c = 0; c < candidateCols; c++)
+                colBuckets[c] = [];
+
+            for (var i = 0; i < grouped.Count; i++)
+            {
+                var targetCol = 0;
+                for (var c = 1; c < candidateCols; c++)
+                {
+                    if (colHeights[c] < colHeights[targetCol])
+                        targetCol = c;
+                }
+
+                var dims = CalculateAdaptiveBoxDimensions(grouped[i].Items.Count, defaultIconSize, baseWidth, usableHeight);
+                colHeights[targetCol] += (colBuckets[targetCol].Count > 0 ? gapY : 0.0) + dims.Height;
+                colBuckets[targetCol].Add(i);
+            }
+
+            var maxColH = colHeights.Length > 0 ? colHeights.Max() : 0.0;
+            var overflow = Math.Max(0.0, maxColH - usableHeight);
+            if (overflow < bestOverflow - 1.0)
+            {
+                bestOverflow = overflow;
+                bestCols = candidateCols;
+                bestColumnAssignments = colBuckets;
+                if (overflow <= 0.0)
+                    break;
+            }
+        }
+
+        // Determine per-column widths: allow columns hosting large (16+/20+ item) categories to expand to 5 icons/row
+        var slotUniformMaxW = Math.Floor((usableWidth - gapX * (bestCols - 1)) / bestCols);
+        var minAllowedColW = Math.Min(240.0, Math.Max(160.0, slotUniformMaxW));
+        var colWidths = new double[bestCols];
+        var colNeedsWide = new bool[bestCols];
+
+        for (var c = 0; c < bestCols; c++)
+        {
+            colWidths[c] = Math.Clamp(standardColWidth, minAllowedColW, Math.Max(minAllowedColW, slotUniformMaxW));
+            colNeedsWide[c] = bestColumnAssignments[c].Any(idx => grouped[idx].Items.Count >= 16);
+        }
+
+        var usedWidth = colWidths.Sum() + gapX * (bestCols - 1);
+        var extraHorizontalBudget = Math.Max(0.0, usableWidth - usedWidth);
+        if (extraHorizontalBudget > 0.0)
+        {
+            var wideColCount = colNeedsWide.Count(w => w);
+            if (wideColCount > 0)
+            {
+                var perWideBonus = Math.Floor(extraHorizontalBudget / wideColCount);
+                for (var c = 0; c < bestCols; c++)
+                {
+                    if (!colNeedsWide[c])
+                        continue;
+
+                    var desired = Math.Min(wideColWidth, colWidths[c] + perWideBonus);
+                    colWidths[c] = Math.Max(colWidths[c], desired);
+                }
+            }
+        }
+
+        // Compute adaptive heights per column and compress cleanly if any column exceeds usableHeight
+        var boxWidths = new double[grouped.Count];
+        var boxHeights = new double[grouped.Count];
+        var boxLefts = new double[grouped.Count];
+        var boxTops = new double[grouped.Count];
+
+        var currentColLeft = margin;
+        for (var c = 0; c < bestCols; c++)
+        {
+            var indices = bestColumnAssignments[c];
+            var colW = colWidths[c];
+
+            if (indices.Count > 0)
+            {
+                var heights = new double[indices.Count];
+                for (var k = 0; k < indices.Count; k++)
+                {
+                    var dims = CalculateAdaptiveBoxDimensions(grouped[indices[k]].Items.Count, defaultIconSize, colW, usableHeight);
+                    heights[k] = dims.Height;
+                }
+
+                var totalGap = gapY * (indices.Count - 1);
+                var maxTotalBoxHeight = Math.Max(indices.Count * 120.0, usableHeight - totalGap);
+                var sumH = heights.Sum();
+                if (sumH > maxTotalBoxHeight && sumH > 0.0)
+                {
+                    var minFloor = Math.Min(156.0, Math.Floor(maxTotalBoxHeight / indices.Count));
+                    var excess = sumH - maxTotalBoxHeight;
+                    var reducible = heights.Sum(h => Math.Max(0.0, h - minFloor));
+                    if (reducible > 0.5)
+                    {
+                        var shrinkRatio = Math.Clamp(excess / reducible, 0.0, 1.0);
+                        for (var k = 0; k < indices.Count; k++)
+                        {
+                            var above = Math.Max(0.0, heights[k] - minFloor);
+                            heights[k] = Math.Floor(heights[k] - above * shrinkRatio);
+                        }
+                    }
+                    else
+                    {
+                        var equalH = Math.Floor(maxTotalBoxHeight / indices.Count);
+                        for (var k = 0; k < indices.Count; k++)
+                            heights[k] = equalH;
+                    }
+                }
+
+                var currentTop = margin;
+                for (var k = 0; k < indices.Count; k++)
+                {
+                    var idx = indices[k];
+                    var h = Math.Max(120.0, heights[k]);
+                    var maxLeft = Math.Max(margin, safeWorkWidth - margin - colW);
+                    var maxTop = Math.Max(margin, safeWorkHeight - dockReserve - h);
+
+                    boxWidths[idx] = colW;
+                    boxHeights[idx] = h;
+                    boxLefts[idx] = Math.Clamp(currentColLeft, margin, maxLeft);
+                    boxTops[idx] = Math.Clamp(currentTop, margin, maxTop);
+
+                    currentTop += h + gapY;
+                }
+            }
+
+            currentColLeft += colW + gapX;
+        }
 
         var boxes = new List<BoxConfig>(grouped.Count);
         for (var i = 0; i < grouped.Count; i++)
         {
             var (category, title, items) = grouped[i];
-            var col = i % cols;
-            var row = i / cols;
-
-            var left = margin + col * (boxWidth + gapX);
-            var top = margin + row * (boxHeight + gapY);
-
-            var maxLeft = Math.Max(margin, safeWorkWidth - margin - boxWidth);
-            var maxTop = Math.Max(margin, safeWorkHeight - dockReserve - boxHeight);
-            left = Math.Clamp(left, margin, maxLeft);
-            top = Math.Clamp(top, margin, maxTop);
-
             var virtualItems = items.Select(entry => new VirtualBoxItemConfig
             {
                 Id = Guid.NewGuid().ToString("N"),
@@ -384,10 +514,10 @@ public static class DesktopOrganizerService
                 Title = title,
                 Mode = BoxMode.Virtual,
                 FolderPath = null,
-                Left = left,
-                Top = top,
-                Width = boxWidth,
-                Height = boxHeight,
+                Left = boxLefts[i],
+                Top = boxTops[i],
+                Width = boxWidths[i],
+                Height = boxHeights[i],
                 AutoFitHeight = false,
                 IsCollapsed = false,
                 IsLocked = false,
@@ -401,6 +531,60 @@ public static class DesktopOrganizerService
 
         return boxes;
     }
+
+    /// <summary>
+    /// Computes adaptive box width, height, and extra bottom padding based on the actual icon count
+    /// and icon size so small categories stay compact (single-row) and large categories (20+ items)
+    /// receive generous multi-row space without bottom-edge 2nd-line text clipping.
+    /// </summary>
+    public static AdaptiveBoxDimensions CalculateAdaptiveBoxDimensions(
+        int itemCount,
+        BoxIconSize iconSize,
+        double maxAllowedWidth,
+        double maxAllowedHeight)
+    {
+        var safeCount = Math.Max(1, itemCount);
+        var safeMaxW = Math.Max(220.0, double.IsFinite(maxAllowedWidth) ? maxAllowedWidth : 360.0);
+        var safeMaxH = Math.Max(148.0, double.IsFinite(maxAllowedHeight) ? maxAllowedHeight : 600.0);
+
+        var (tileOuterW, tileOuterH, chromeH, chromeV) = GetTileLayoutConstants(iconSize);
+
+        var maxIconsPerRow = Math.Max(2, (int)Math.Floor((safeMaxW - chromeH) / tileOuterW));
+        var preferredIconsPerRow = safeCount >= 16 ? 5 : 4;
+        var iconsPerRow = Math.Clamp(preferredIconsPerRow, 2, maxIconsPerRow);
+
+        var requiredRows = (int)Math.Ceiling((double)safeCount / iconsPerRow);
+        var maxVisibleRows = safeCount >= 20 ? 5 : (safeCount >= 13 ? 4 : (safeCount >= 5 ? 3 : 1));
+        var visibleRows = Math.Clamp(requiredRows, 1, maxVisibleRows);
+
+        // Add progressive bottom breathing room for multi-row / 20+ item boxes so 2-line icon labels never hug the bottom edge
+        var extraBottomPadding = safeCount >= 20
+            ? 14.0
+            : (safeCount >= 13 ? 10.0 : (visibleRows >= 2 ? 6.0 : 0.0));
+
+        var minW = Math.Min(240.0, safeMaxW);
+        var desiredWidth = Math.Round(chromeH + iconsPerRow * tileOuterW);
+        var finalWidth = Math.Clamp(desiredWidth, minW, safeMaxW);
+
+        var minH = Math.Min(156.0, safeMaxH);
+        var desiredHeight = Math.Round(chromeV + visibleRows * tileOuterH + extraBottomPadding);
+        var finalHeight = Math.Clamp(desiredHeight, minH, safeMaxH);
+
+        return new AdaptiveBoxDimensions(
+            Width: finalWidth,
+            Height: finalHeight,
+            ColumnsPerRow: iconsPerRow,
+            VisibleRows: visibleRows,
+            ExtraBottomPadding: extraBottomPadding);
+    }
+
+    private static (double TileOuterW, double TileOuterH, double ChromeH, double ChromeV) GetTileLayoutConstants(BoxIconSize iconSize) => iconSize switch
+    {
+        // Matches DesktopBoxWindow tile geometry: tileWidth + 4px margin, icon + 2-line label + padding + border
+        BoxIconSize.Small => (72.0, 92.0, 38.0, 62.0),
+        BoxIconSize.Large => (102.0, 120.0, 38.0, 62.0),
+        _ => (78.0, 104.0, 38.0, 62.0)
+    };
 
     public static DesktopCategory ClassifyEntry(bool isDirectory, string? extension) =>
         ClassifyEntry(isDirectory, extension, displayName: null, fullPath: null, metadata: null, classificationEngine: null);

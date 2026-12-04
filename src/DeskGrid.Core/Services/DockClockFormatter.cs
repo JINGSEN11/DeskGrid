@@ -17,6 +17,16 @@ public static class DockClockFormatter
         return now.ToString(showSeconds ? "h:mm:ss tt" : "h:mm tt", CultureInfo.InvariantCulture);
     }
 
+    public static string FormatVerticalTime(DateTime now, bool use24Hour, bool showSeconds)
+    {
+        if (use24Hour)
+            return FormatTime(now, use24Hour: true, showSeconds: showSeconds);
+
+        return showSeconds
+            ? now.ToString("h:mm:ss\ntt", CultureInfo.InvariantCulture)
+            : now.ToString("h:mm\ntt", CultureInfo.InvariantCulture);
+    }
+
     public static string FormatDate(DateTime now)
     {
         return now.ToString("M月d日 ddd", ZhCnCulture);

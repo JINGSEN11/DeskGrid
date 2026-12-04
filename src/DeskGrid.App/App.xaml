@@ -15,6 +15,12 @@
             <Style TargetType="ContextMenu" BasedOn="{StaticResource DgContextMenuStyle}"/>
             <Style TargetType="MenuItem" BasedOn="{StaticResource DgMenuItemStyle}"/>
 
+            <!-- Global unified Fluent CheckBox, Slider, and Frosted ComboBox (unified accent color token, zero red/blue split) -->
+            <Style TargetType="CheckBox" BasedOn="{StaticResource DgFluentCheckBoxStyle}"/>
+            <Style TargetType="Slider" BasedOn="{StaticResource DgFluentSliderStyle}"/>
+            <Style TargetType="ComboBox" BasedOn="{StaticResource DgFluentComboBoxStyle}"/>
+            <Style TargetType="ComboBoxItem" BasedOn="{StaticResource DgFluentComboBoxItemStyle}"/>
+
             <Style TargetType="Popup">
                 <Setter Property="TextElement.FontFamily" Value="{StaticResource DgUiFontFamily}"/>
                 <Setter Property="UseLayoutRounding" Value="True"/>

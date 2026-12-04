@@ -63,11 +63,11 @@
             </Setter>
         </Style>
 
-        <!-- Primary vibrant accent CTA button -->
+        <!-- Primary vibrant accent CTA button (unified with DgAccentFillBrush token) -->
         <Style x:Key="GuidePrimaryButtonStyle" TargetType="Button">
             <Setter Property="Height" Value="40"/>
-            <Setter Property="Background" Value="#0A84FF"/>
-            <Setter Property="Foreground" Value="#FFFFFF"/>
+            <Setter Property="Background" Value="{DynamicResource DgAccentFillBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource DgAccentForegroundOnFillBrush}"/>
             <Setter Property="FontSize" Value="13.5"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="BorderThickness" Value="0"/>
@@ -88,10 +88,10 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="#2294FF"/>
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource DgAccentHoverBrush}"/>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="#0070E0"/>
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource DgAccentPressedBrush}"/>
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter TargetName="Bd" Property="Opacity" Value="0.40"/>
@@ -159,8 +159,8 @@
                                     CornerRadius="12"
                                     SnapsToDevicePixels="True"/>
                             <Border x:Name="HoverGlow"
-                                    Background="#240A84FF"
-                                    BorderBrush="#660A84FF"
+                                    Background="{DynamicResource DgAccentSubtleBrush}"
+                                    BorderBrush="{DynamicResource DgAccentBorderBrush}"
                                     BorderThickness="{TemplateBinding BorderThickness}"
                                     CornerRadius="12"
                                     Opacity="0"
@@ -207,7 +207,7 @@
                                     CornerRadius="7"
                                     SnapsToDevicePixels="True"/>
                             <Border x:Name="HoverLayer"
-                                    Background="#1F0A84FF"
+                                    Background="{DynamicResource DgAccentSubtleBrush}"
                                     CornerRadius="7"
                                     Opacity="0"
                                     IsHitTestVisible="False"
@@ -254,10 +254,10 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="#1E0A84FF"/>
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource DgAccentSubtleBrush}"/>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="#300A84FF"/>
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource DgAccentBorderBrush}"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -293,7 +293,7 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="Bd" Property="BorderBrush" Value="#0A84FF"/>
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource DgAccentFillBrush}"/>
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter TargetName="Bd" Property="Opacity" Value="0.52"/>
@@ -345,7 +345,7 @@
                                 <Setter TargetName="PlaceholderText" Property="Visibility" Value="Visible"/>
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="Bd" Property="BorderBrush" Value="#0A84FF"/>
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource DgAccentFillBrush}"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -404,7 +404,7 @@
                         <TextBlock Text="&#xE734;"
                                    FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
                                    FontSize="17"
-                                   Foreground="#0A84FF"
+                                   Foreground="{DynamicResource DgAccentFillBrush}"
                                    HorizontalAlignment="Center"
                                    VerticalAlignment="Center"/>
                     </Border>

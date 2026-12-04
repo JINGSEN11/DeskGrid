@@ -235,7 +235,11 @@ public partial class App : Application
         SyncDesktopWatcherState();
 
         if (_settingsWindow is { IsClosed: false, IsLoaded: true })
+        {
             _settingsWindow.SyncFromConfig();
+            if (appliedCustomGuide)
+                _settingsWindow.WindowState = WindowState.Minimized;
+        }
     }
 
     private void OpenCategorizationGuideFromSettings()
@@ -294,7 +298,11 @@ public partial class App : Application
         SyncDesktopWatcherState();
 
         if (_settingsWindow is { IsClosed: false, IsLoaded: true })
+        {
             _settingsWindow.SyncFromConfig();
+            // Auto-minimize SettingsWindow so the newly generated Acrylic desktop boxes are immediately visible
+            _settingsWindow.WindowState = WindowState.Minimized;
+        }
     }
 
     private void RebuildAllBoxWindows()

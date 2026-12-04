@@ -815,4 +815,96 @@ public sealed class DockEnhancementTests
                 Directory.Delete(tempDir, recursive: true);
         }
     }
+
+    [TestFact]
+    public void DockConstrainedLayout_EnforcesVerticalFloatingMarginsAndKeepsToolsAndClockOnScreenAcrossAllFourEdges()
+    {
+        // 1. Crowded Left/Right vertical Dock on 1920x1080@100% (workAreaH = 1040) and 1920x1080@150% (workAreaH = 693)
+        foreach (var edge in new[] { DockEdge.Left, DockEdge.Right })
+        {
+            var dense1080 = DockLayoutMetrics.CalculateConstrained(
+                requestedDockScale: 1.0,
+                requestedMaxMagnificationScale: 1.50,
+                enableMagnification: true,
+                baseMagnificationRadius: 130.0,
+                dockEdge: edge,
+                workAreaDipWidth: 1920,
+                workAreaDipHeight: 1040,
+                pinnedCount: 10,
+                runningCount: 6,
+                showClock: true);
+
+            AssertEx.True(dense1080.WasConstrained, $"{edge} Dock with 16 icons must activate floating length constraint.");
+            AssertEx.True(dense1080.AxisSafetyMarginDip >= 36.0, "Vertical Dock must preserve generous top & bottom floating safety margins.");
+            AssertEx.True(dense1080.MaxAllowedPillLengthDip <= 1040 - 2 * dense1080.AxisSafetyMarginDip);
+            AssertEx.True(dense1080.EstimatedPillLengthDip <= dense1080.MaxAllowedPillLengthDip,
+                $"{edge} pill height ({dense1080.EstimatedPillLengthDip}) must stay within floating budget ({dense1080.MaxAllowedPillLengthDip}) so Clock stays visible.");
+            AssertEx.True(dense1080.EffectiveScale < 1.0, "Dense vertical Dock should adapt scale smoothly.");
+            AssertEx.True(dense1080.EffectiveMaxMagnificationScale <= 1.35, "Constrained vertical Dock should cap magnification smoothly.");
+
+            var denseHiDpi = DockLayoutMetrics.CalculateConstrained(
+                requestedDockScale: 1.0,
+                requestedMaxMagnificationScale: 1.42,
+                enableMagnification: true,
+                baseMagnificationRadius: 130.0,
+                dockEdge: edge,
+                workAreaDipWidth: 1280,
+                workAreaDipHeight: 693,
+                pinnedCount: 8,
+                runningCount: 6,
+                showClock: true);
+
+            AssertEx.True(denseHiDpi.WasConstrained);
+            AssertEx.True(denseHiDpi.AxisSafetyMarginDip >= 36.0);
+            AssertEx.True(denseHiDpi.EstimatedPillLengthDip <= denseHiDpi.MaxAllowedPillLengthDip,
+                $"HiDPI {edge} pill height ({denseHiDpi.EstimatedPillLengthDip}) must stay within floating budget ({denseHiDpi.MaxAllowedPillLengthDip}).");
+        }
+
+        // 2. Crowded Top/Bottom horizontal Dock on narrow 1280px screen keeps QuickTools & Clock on-screen
+        foreach (var edge in new[] { DockEdge.Top, DockEdge.Bottom })
+        {
+            var denseHorizontal = DockLayoutMetrics.CalculateConstrained(
+                requestedDockScale: 1.10,
+                requestedMaxMagnificationScale: 1.42,
+                enableMagnification: true,
+                baseMagnificationRadius: 130.0,
+                dockEdge: edge,
+                workAreaDipWidth: 1280,
+                workAreaDipHeight: 680,
+                pinnedCount: 12,
+                runningCount: 10,
+                showClock: true);
+
+            AssertEx.True(denseHorizontal.WasConstrained, $"{edge} Dock with 22 icons on 1280px must compact to keep Clock on-screen.");
+            AssertEx.True(denseHorizontal.EstimatedPillLengthDip <= denseHorizontal.MaxAllowedPillLengthDip,
+                $"{edge} pill width ({denseHorizontal.EstimatedPillLengthDip}) must stay within budget ({denseHorizontal.MaxAllowedPillLengthDip}).");
+        }
+
+        // 3. Moderate item count remains unconstrained at exact user DockScale across all 4 edges
+        foreach (var edge in new[] { DockEdge.Bottom, DockEdge.Top, DockEdge.Left, DockEdge.Right })
+        {
+            var moderate = DockLayoutMetrics.CalculateConstrained(
+                requestedDockScale: 1.0,
+                requestedMaxMagnificationScale: 1.42,
+                enableMagnification: true,
+                baseMagnificationRadius: 130.0,
+                dockEdge: edge,
+                workAreaDipWidth: 1920,
+                workAreaDipHeight: 1040,
+                pinnedCount: 4,
+                runningCount: 2,
+                showClock: true);
+
+            AssertEx.False(moderate.WasConstrained, $"Moderate 6-icon Dock on {edge} should stay at full user scale.");
+            AssertEx.Near(1.0, moderate.EffectiveScale);
+            AssertEx.Near(1.42, moderate.EffectiveMaxMagnificationScale);
+        }
+
+        // 4. Vertical clock formatting splits 12-hour AM/PM cleanly onto 2 lines to prevent narrow column clipping
+        var sampleTime = new DateTime(2026, 12, 4, 18, 45, 9);
+        AssertEx.Equal("18:45", DockClockFormatter.FormatVerticalTime(sampleTime, use24Hour: true, showSeconds: false));
+        AssertEx.Equal("18:45:09", DockClockFormatter.FormatVerticalTime(sampleTime, use24Hour: true, showSeconds: true));
+        AssertEx.Equal("6:45\nPM", DockClockFormatter.FormatVerticalTime(sampleTime, use24Hour: false, showSeconds: false));
+        AssertEx.Equal("6:45:09\nPM", DockClockFormatter.FormatVerticalTime(sampleTime, use24Hour: false, showSeconds: true));
+    }
 }
