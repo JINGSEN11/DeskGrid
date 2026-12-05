@@ -25,3 +25,8 @@ data/
 Thumbs.db
 Desktop.ini
 .DS_Store
+
+# Agent 工作流临时状态文件
+.agent/state.md
+
+.agent/logs/
