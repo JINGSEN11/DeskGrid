@@ -5,7 +5,7 @@
 **面向 Windows 11（兼顾 Windows 10）的开源轻量桌面整理助手与增强型 Fluent Dock 栏**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-v0.3.0-0A84FF)](https://github.com/JINGSEN11/DeskGrid/releases)
+[![Version](https://img.shields.io/badge/Version-v0.3.1-0A84FF)](https://github.com/JINGSEN11/DeskGrid/releases)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2011%20%7C%2010-0078D4?logo=windows)](https://www.microsoft.com/windows)
 [![.NET](https://img.shields.io/badge/.NET-10.0%20LTS-512BD4?logo=dotnet)](https://dotnet.microsoft.com/)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero%203rd--Party-success)](#技术特点)
@@ -52,15 +52,16 @@
 
 ## 版本更新日志
 
-### 未发布
-- **新增**：桌面分类整理引导（Categorization Guide）——扫描个人与公共桌面，按类别生成候选虚拟盒子，支持逐类自定义盒子名与「替换现有盒子」选项，确认后自动隐藏原生桌面图标且不动磁盘原文件。
-- **新增**：`ShortcutClassificationEngine` 四级优先级规则引擎与 `IShortcutMetadataResolver` 快捷方式元数据解析，游戏 / 开发 / 外设 / 办公网盘 / 常用软件五类垂直归类，支持 `WithAdditionalRules` 扩展自定义规则并返回命中阶段用于诊断。
-- **新增**：默认收件箱自动路由提示 Toast，以及首次运行的智能整理引导入口。
-- **优化**：分类引导弹窗按屏幕工作区自适应高度，行内名称输入框与分类预览支持鼠标滚轮滚动，深色/浅色主题下卡片、角标与图标配色统一。
-- **修复**：分类预览的条目分隔符改为可本地化资源，英文界面不再出现中文顿号。
-- **文档**：README 与 README_EN 补齐智能分类引导特性说明，新增 5 个规则引擎单元测试覆盖协议优先级、短词防误判与自定义规则扩展。
+### v0.3.1
+- **新增**：Dock 栏与虚拟桌面盒子支持 Windows 系统图标（`此电脑`、`回收站`、`控制面板`、`网络`、`用户文件夹`），完整支持 Shell 命名空间规范化解析（`shell:::{CLSID}`）、系统图标异步提取、桌面直接拖拽与系统图标右键快捷菜单。
+- **新增**：统一深浅色 Fluent 强调色板与全局控件样式表（`ThemePalette` + `FluentStyles.xaml`），统一主强调按钮、低饱和危险按钮与磨砂毛玻璃下拉框弹窗等全局视觉令牌。
+- **优化**：智能整理网格排版升级为自适应瀑布流（Adaptive Masonry）算法，按各分类条目数量动态分配列数与盒体尺寸，显著减少空白与纵向溢出。
+- **优化**：Dock 栏新增全方向自适应布局约束（`DockLayoutMetrics`），在固定/运行应用较多或高缩放比例时按停靠轴可用屏幕空间平滑收敛缩放与放大上限，杜绝四向停靠溢出屏幕。
 
 ### v0.3.0
+- **新增**：桌面分类整理引导（Categorization Guide）——扫描个人与公共桌面，按类别生成候选虚拟盒子，支持逐类自定义盒子名、交互式明细抽屉、路径悬停提示与「替换现有盒子」选项，确认后自动隐藏原生桌面图标且不动磁盘原文件。
+- **新增**：`ShortcutClassificationEngine` 四级优先级规则引擎与 `IShortcutMetadataResolver` 快捷方式元数据解析，游戏 / 开发 / 外设 / 办公网盘 / 常用软件五类垂直归类，支持 `WithAdditionalRules` 扩展自定义规则并返回命中阶段用于诊断。
+- **新增**：默认收件箱自动路由提示 Toast、首次运行智能整理引导入口，以及从设置页打开引导弹窗时的自适应暗化遮罩。
 - **新增**：Dock 栏四向停靠（屏幕底部 / 顶部 / 左侧 / 右侧）与像素级位置微调（`DockOffsetX` / `DockOffsetY`，范围 `-500 ~ 500 px` 连续平滑滑块 + 「重置居中 (归零)」快捷按钮 + 防出屏安全边界）。
   - 左侧/右侧自动切换竖排布局、极细半透明横线分割与底部紧凑居中时钟；波浪放大方向、全屏/贴桌面边缘呼出热区、电源面板与多窗口弹窗均按停靠边缘自适应向屏幕内侧展开。
 - **新增**：Dock 栏显示层级模式——「始终悬浮置顶（`AlwaysOnTop`）」vs「仅贴桌面（`DesktopOnly`，置于所有窗口下方且免疫 `Win+D`）」，支持实时免重启切换并联动四边热区鼠标触边临时置顶呼出（同步中英双语文案）。

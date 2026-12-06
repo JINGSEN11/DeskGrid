@@ -5,7 +5,7 @@
 **An open-source, lightweight Windows desktop organizer and enhanced Fluent Dock for Windows 11 (and Windows 10).**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-v0.3.0-0A84FF)](https://github.com/JINGSEN11/DeskGrid/releases)
+[![Version](https://img.shields.io/badge/Version-v0.3.1-0A84FF)](https://github.com/JINGSEN11/DeskGrid/releases)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2011%20%7C%2010-0078D4?logo=windows)](https://www.microsoft.com/windows)
 [![.NET](https://img.shields.io/badge/.NET-10.0%20LTS-512BD4?logo=dotnet)](https://dotnet.microsoft.com/)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero%203rd--Party-success)](#architecture--highlights)
@@ -23,7 +23,7 @@
 ## Key Features
 
 ### Desktop Boxes (Hybrid Management)
-- **Virtual Boxes**: Store references to apps, files, folders, or URLs **without moving your original files**. Removing an item never deletes the source file; duplicate paths are automatically deduplicated via path normalization.
+- **Virtual Boxes**: Store references to apps, files, folders, URLs, or Windows system shell icons (**This PC**, **Recycle Bin**, **Control Panel**, **Network**, **User Files**) **without moving your original files**. Removing an item never deletes the source file; duplicate paths are automatically deduplicated via path normalization.
 - **Folder Portal Boxes**: Bind directly to any local directory (e.g., `Desktop`, `Downloads`, or project folders) with real-time `FileSystemWatcher` sync, subfolder navigation, safe Recycle Bin deletion, and persistent drag-to-reorder (`CustomItemOrder`) without touching files on disk.
 - **Roll-Up / Hover-to-Expand**: Double-click the title bar or click the collapse button to roll up a box into its header; hover over it or drag files onto it to smoothly expand.
 - **Desktop-Native Feel**: Native Win11 DWM Acrylic/Mica backdrop, smooth live global opacity slider (plus per-box 4-level opacity overrides), automatic light/dark theme sync, position & size locking, grid & edge snapping, `Win+D` immunity, and double-click empty desktop to toggle all boxes.
@@ -43,7 +43,7 @@
 - **Dual Display Layer Modes**: Live-switch between **Always on Top** and **Desktop Only (Behind All Windows, `Win+D` immune)** without restarting, paired with temporary edge-hover topmost reveal.
 - **Clean 4-Zone Layout**: `[ Quick Tools ] | [ Pinned Apps & Folders ] | [ Running Windows ] | [ Minimal Clock ]`.
 - **Multi-Monitor Support**: Choose **Primary Display Only**, **All Displays**, or **Follow Mouse Display**, with native Win32 cached monitor geometry and per-monitor mixed-DPI / negative-coordinate accuracy.
-- **Overall Dock Scaling**: Smoothly scale the Dock from `0.70x` to `1.30x` with automatic inward headroom calculation.
+- **Overall Dock Scaling & Omnidirectional Constraints**: Smoothly scale the Dock from `0.70x` to `1.30x` with automatic inward headroom calculation and omnidirectional screen-bounds adaptive constraints so crowded Docks never overflow any screen edge.
 - **Easy Pinning & Drag Reorder**: Drop `.exe`, `.lnk`, or folders directly onto the Dock, add via context menu, or drag pinned items horizontally/vertically to reorder.
 - **Minimal Clock & Quick Power Menu**: Customize 24h/12h format, seconds, and date/weekday display; click the clock to open a frosted-glass quick power panel (Lock, Sleep, Restart/Shutdown with confirmation).
 - **Persistent Native Icon Hiding & Fast Startup**: Remember your hidden native desktop icon state across launches and `--autostart` boots (with automatic Explorer readiness retry polling), safely restore icons on **Safe Exit** without overwriting your preference, and defer non-critical icon extraction until after `ContentRendered` for instant first-frame display.
