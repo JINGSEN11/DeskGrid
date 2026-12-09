@@ -54,19 +54,26 @@ public partial class WindowListPopup : Window
         public nint ThumbnailHandle { get; set; }
     }
 
-    private readonly string _appName;
-    private readonly List<RunningWindowInfo> _windows;
+    private string _appName;
+    private List<RunningWindowInfo> _windows;
     private readonly List<ThumbnailCardEntry> _cardEntries = [];
-    private readonly bool _enableThumbnailPreview;
+    private bool _enableThumbnailPreview;
     private readonly ShellIconService? _shellIconService;
     private readonly Action<nint> _onActivate;
     private readonly Action<nint> _onClose;
-    private readonly Action<WindowListPopup>? _onRepositionRequested;
+    private Action<WindowListPopup>? _onRepositionRequested;
     private readonly DwmThumbnailService _thumbnailService = new();
-    private readonly CancellationTokenSource _iconLoadCts = new();
+    private CancellationTokenSource _iconLoadCts = new();
+    private int _targetGeneration;
     private bool _thumbnailsInitialized;
     private bool _thumbnailSyncScheduled;
     private bool _closing;
+
+    public event EventHandler? PointerEntered;
+    public event EventHandler? PointerLeft;
+
+    public bool IsPointerOverPopup => !_closing && IsVisible && IsMouseOver;
+    public int ActiveThumbnailCount => _thumbnailService.ActiveThumbnailCount;
 
     public WindowListPopup(
         string appName,
@@ -97,7 +104,68 @@ public partial class WindowListPopup : Window
         SizeChanged += OnPopupGeometryChanged;
         LocationChanged += OnPopupGeometryChanged;
         IsVisibleChanged += OnPopupIsVisibleChanged;
+        MouseEnter += (_, _) =>
+        {
+            if (!_closing)
+                PointerEntered?.Invoke(this, EventArgs.Empty);
+        };
+        MouseLeave += (_, _) =>
+        {
+            if (!_closing)
+                PointerLeft?.Invoke(this, EventArgs.Empty);
+        };
         Closing += OnPopupClosing;
+    }
+
+    /// <summary>
+    /// Smoothly switches this open preview popup to a different running application without
+    /// destroying and recreating the popup window. Unregisters all previous DWM thumbnail
+    /// handles immediately before attaching thumbnails for the new target.
+    /// </summary>
+    public void UpdateTarget(
+        string appName,
+        IReadOnlyList<RunningWindowInfo> windows,
+        bool enableThumbnailPreview,
+        double? maxContentDipWidth = null,
+        Action<WindowListPopup>? onRepositionRequested = null)
+    {
+        if (_closing)
+            return;
+
+        _targetGeneration++;
+        _thumbnailSyncScheduled = false;
+
+        // Always unregister every previous DWM thumbnail handle before rebuilding cards.
+        ReleaseAllThumbnails();
+
+        foreach (var entry in _cardEntries)
+        {
+            entry.CardScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+            entry.CardScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        }
+
+        var oldCts = _iconLoadCts;
+        _iconLoadCts = new CancellationTokenSource();
+        try { oldCts.Cancel(); } catch { }
+        try { oldCts.Dispose(); } catch { }
+
+        _appName = appName;
+        _windows = [.. windows];
+        _enableThumbnailPreview = enableThumbnailPreview;
+        _onRepositionRequested = onRepositionRequested;
+
+        ThumbnailScrollViewer.ScrollToHorizontalOffset(0);
+        CompactListScrollViewer.ScrollToVerticalOffset(0);
+
+        ConfigureModeLayout(maxContentDipWidth);
+        UpdateHeaderTitle();
+        PopulateWindowItems();
+
+        UpdateLayout();
+        _onRepositionRequested?.Invoke(this);
+
+        if (_enableThumbnailPreview && IsLoaded && IsVisible)
+            ScheduleThumbnailSync();
     }
 
     private void ConfigureModeLayout(double? maxContentDipWidth)
@@ -130,7 +198,9 @@ public partial class WindowListPopup : Window
 
     private void UpdateHeaderTitle()
     {
-        AppHeaderText.Text = $"{_appName}（{_windows.Count} 个窗口）";
+        AppHeaderText.Text = _windows.Count > 1
+            ? $"{_appName}（{_windows.Count} 个窗口）"
+            : _appName;
     }
 
     private void PopulateWindowItems()
@@ -493,6 +563,7 @@ public partial class WindowListPopup : Window
 
     private void AnimateCardScale(ThumbnailCardEntry entry, double targetScale)
     {
+        var generation = _targetGeneration;
         var anim = new DoubleAnimation(targetScale, TimeSpan.FromMilliseconds(105))
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
@@ -502,7 +573,7 @@ public partial class WindowListPopup : Window
         {
             anim.CurrentTimeInvalidated += (_, _) =>
             {
-                if (!_closing && IsVisible && entry.ThumbnailHandle != 0)
+                if (generation == _targetGeneration && !_closing && IsVisible && entry.ThumbnailHandle != 0)
                     SyncSingleThumbnail(entry);
             };
         }
@@ -531,6 +602,7 @@ public partial class WindowListPopup : Window
             return;
         }
 
+        var generation = _targetGeneration;
         var ct = _iconLoadCts.Token;
         _ = Task.Run(async () =>
         {
@@ -551,7 +623,7 @@ public partial class WindowListPopup : Window
 
             _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
             {
-                if (_closing || ct.IsCancellationRequested)
+                if (generation != _targetGeneration || _closing || ct.IsCancellationRequested)
                     return;
                 ApplyBitmapToIconHosts(loaded, smallIconHost, largeIconHost);
             });
@@ -668,11 +740,12 @@ public partial class WindowListPopup : Window
         if (_closing || !_enableThumbnailPreview || _thumbnailSyncScheduled)
             return;
 
+        var generation = _targetGeneration;
         _thumbnailSyncScheduled = true;
         Dispatcher.BeginInvoke(DispatcherPriority.Render, () =>
         {
             _thumbnailSyncScheduled = false;
-            if (!_closing && IsLoaded && IsVisible)
+            if (generation == _targetGeneration && !_closing && IsLoaded && IsVisible)
                 SyncAllThumbnails();
         });
     }
@@ -695,6 +768,12 @@ public partial class WindowListPopup : Window
 
     private void TryAttachThumbnail(ThumbnailCardEntry entry)
     {
+        if (entry.ThumbnailHandle != 0)
+        {
+            _thumbnailService.Unregister(entry.ThumbnailHandle);
+            entry.ThumbnailHandle = 0;
+        }
+
         var sourceHwnd = entry.WindowInfo.Handle;
         if (entry.WindowInfo.IsMinimized || DwmThumbnailService.IsWindowMinimized(sourceHwnd))
         {

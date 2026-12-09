@@ -10,5 +10,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\DeskGrid.Core\DeskGrid.Core.csproj" />
+    <InternalsVisibleTo Include="DeskGrid.Tests" />
   </ItemGroup>
 </Project>

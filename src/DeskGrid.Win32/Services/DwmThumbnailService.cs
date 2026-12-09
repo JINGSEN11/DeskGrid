@@ -5,15 +5,52 @@ using DeskGrid.Win32.Interop;
 
 namespace DeskGrid.Win32.Services;
 
+internal interface IDwmThumbnailNative
+{
+    bool IsWindow(nint hwnd);
+    bool IsIconic(nint hwnd);
+    int DwmRegisterThumbnail(nint hwndDestination, nint hwndSource, out nint phThumbnailId);
+    int DwmUnregisterThumbnail(nint hThumbnailId);
+    int DwmUpdateThumbnailProperties(nint hThumbnailId, ref NativeMethods.DWM_THUMBNAIL_PROPERTIES ptnProperties);
+    int DwmQueryThumbnailSourceSize(nint hThumbnail, out NativeMethods.SIZE pSize);
+}
+
+internal sealed class Win32DwmThumbnailNative : IDwmThumbnailNative
+{
+    public static readonly Win32DwmThumbnailNative Instance = new();
+
+    public bool IsWindow(nint hwnd) => NativeMethods.IsWindow(hwnd);
+    public bool IsIconic(nint hwnd) => NativeMethods.IsIconic(hwnd);
+    public int DwmRegisterThumbnail(nint hwndDestination, nint hwndSource, out nint phThumbnailId) =>
+        NativeMethods.DwmRegisterThumbnail(hwndDestination, hwndSource, out phThumbnailId);
+    public int DwmUnregisterThumbnail(nint hThumbnailId) =>
+        NativeMethods.DwmUnregisterThumbnail(hThumbnailId);
+    public int DwmUpdateThumbnailProperties(nint hThumbnailId, ref NativeMethods.DWM_THUMBNAIL_PROPERTIES ptnProperties) =>
+        NativeMethods.DwmUpdateThumbnailProperties(hThumbnailId, ref ptnProperties);
+    public int DwmQueryThumbnailSourceSize(nint hThumbnail, out NativeMethods.SIZE pSize) =>
+        NativeMethods.DwmQueryThumbnailSourceSize(hThumbnail, out pSize);
+}
+
 /// <summary>
 /// Manages native Win32 Desktop Window Manager (DWM) live window thumbnails composited onto a WPF host window.
 /// Preserves source aspect ratio with client-area-only rendering and guarantees safe handle cleanup.
 /// </summary>
 public sealed class DwmThumbnailService : IDisposable
 {
+    private readonly IDwmThumbnailNative _native;
     private readonly object _syncLock = new();
     private readonly Dictionary<nint, nint> _registeredThumbnails = [];
     private bool _disposed;
+
+    public DwmThumbnailService()
+        : this(Win32DwmThumbnailNative.Instance)
+    {
+    }
+
+    internal DwmThumbnailService(IDwmThumbnailNative native)
+    {
+        _native = native ?? throw new ArgumentNullException(nameof(native));
+    }
 
     public int ActiveThumbnailCount
     {
@@ -44,9 +81,9 @@ public sealed class DwmThumbnailService : IDisposable
         if (destinationHwnd == 0 ||
             sourceHwnd == 0 ||
             destinationHwnd == sourceHwnd ||
-            !NativeMethods.IsWindow(destinationHwnd) ||
-            !NativeMethods.IsWindow(sourceHwnd) ||
-            NativeMethods.IsIconic(sourceHwnd))
+            !_native.IsWindow(destinationHwnd) ||
+            !_native.IsWindow(sourceHwnd) ||
+            _native.IsIconic(sourceHwnd))
         {
             return false;
         }
@@ -60,7 +97,7 @@ public sealed class DwmThumbnailService : IDisposable
         nint registered = 0;
         try
         {
-            var hr = NativeMethods.DwmRegisterThumbnail(destinationHwnd, sourceHwnd, out registered);
+            var hr = _native.DwmRegisterThumbnail(destinationHwnd, sourceHwnd, out registered);
             if (hr != 0 || registered == 0)
                 return false;
 
@@ -71,9 +108,13 @@ public sealed class DwmThumbnailService : IDisposable
                 fSourceClientAreaOnly = 1,
                 fVisible = 0
             };
-            NativeMethods.DwmUpdateThumbnailProperties(registered, ref initProps);
+            if (_native.DwmUpdateThumbnailProperties(registered, ref initProps) != 0)
+            {
+                SafeUnregisterNative(registered);
+                return false;
+            }
 
-            if (NativeMethods.DwmQueryThumbnailSourceSize(registered, out var sourceSize) != 0 ||
+            if (_native.DwmQueryThumbnailSourceSize(registered, out var sourceSize) != 0 ||
                 sourceSize.cx <= 0 ||
                 sourceSize.cy <= 0)
             {
@@ -113,7 +154,7 @@ public sealed class DwmThumbnailService : IDisposable
 
         try
         {
-            if (NativeMethods.DwmQueryThumbnailSourceSize(thumbnailHandle, out var size) == 0 &&
+            if (_native.DwmQueryThumbnailSourceSize(thumbnailHandle, out var size) == 0 &&
                 size.cx > 0 &&
                 size.cy > 0)
             {
@@ -145,19 +186,19 @@ public sealed class DwmThumbnailService : IDisposable
             if (!visible ||
                 destinationRect.Width <= 0 ||
                 destinationRect.Height <= 0 ||
-                !NativeMethods.IsWindow(sourceHwnd) ||
-                NativeMethods.IsIconic(sourceHwnd))
+                !_native.IsWindow(sourceHwnd) ||
+                _native.IsIconic(sourceHwnd))
             {
                 var hideProps = new NativeMethods.DWM_THUMBNAIL_PROPERTIES
                 {
                     dwFlags = NativeMethods.DWM_TNP_VISIBLE,
                     fVisible = 0
                 };
-                NativeMethods.DwmUpdateThumbnailProperties(thumbnailHandle, ref hideProps);
+                _native.DwmUpdateThumbnailProperties(thumbnailHandle, ref hideProps);
                 return !visible;
             }
 
-            if (NativeMethods.DwmQueryThumbnailSourceSize(thumbnailHandle, out var srcSize) != 0 ||
+            if (_native.DwmQueryThumbnailSourceSize(thumbnailHandle, out var srcSize) != 0 ||
                 srcSize.cx <= 0 ||
                 srcSize.cy <= 0)
             {
@@ -166,7 +207,7 @@ public sealed class DwmThumbnailService : IDisposable
                     dwFlags = NativeMethods.DWM_TNP_VISIBLE,
                     fVisible = 0
                 };
-                NativeMethods.DwmUpdateThumbnailProperties(thumbnailHandle, ref hideProps);
+                _native.DwmUpdateThumbnailProperties(thumbnailHandle, ref hideProps);
                 return false;
             }
 
@@ -183,7 +224,7 @@ public sealed class DwmThumbnailService : IDisposable
                     dwFlags = NativeMethods.DWM_TNP_VISIBLE,
                     fVisible = 0
                 };
-                return NativeMethods.DwmUpdateThumbnailProperties(thumbnailHandle, ref hideProps) == 0;
+                return _native.DwmUpdateThumbnailProperties(thumbnailHandle, ref hideProps) == 0;
             }
 
             var flags =
@@ -217,7 +258,7 @@ public sealed class DwmThumbnailService : IDisposable
                 fSourceClientAreaOnly = 1
             };
 
-            return NativeMethods.DwmUpdateThumbnailProperties(thumbnailHandle, ref props) == 0;
+            return _native.DwmUpdateThumbnailProperties(thumbnailHandle, ref props) == 0;
         }
         catch
         {
@@ -353,14 +394,14 @@ public sealed class DwmThumbnailService : IDisposable
         return false;
     }
 
-    private static void SafeUnregisterNative(nint thumbnailHandle)
+    private void SafeUnregisterNative(nint thumbnailHandle)
     {
         if (thumbnailHandle == 0)
             return;
 
         try
         {
-            NativeMethods.DwmUnregisterThumbnail(thumbnailHandle);
+            _native.DwmUnregisterThumbnail(thumbnailHandle);
         }
         catch
         {

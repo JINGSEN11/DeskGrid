@@ -36,6 +36,8 @@ public partial class DockWindow : Window
     private readonly Action _onSafeExit;
 
     private readonly DispatcherTimer _clockTimer;
+    private readonly DispatcherTimer _hoverPreviewOpenTimer;
+    private readonly DispatcherTimer _hoverPreviewCloseTimer;
     private readonly DockEdgeRevealStateMachine _edgeRevealStateMachine = new();
     private readonly DockEdgeRevealStateMachine _desktopLayerRevealStateMachine = new();
     private readonly DockPositionGuard _positionGuard = new();
@@ -62,6 +64,11 @@ public partial class DockWindow : Window
     private string _lastClockTooltipText = string.Empty;
 
     private WindowListPopup? _activePopup;
+    private string? _activePopupSlotId;
+    private FrameworkElement? _activePopupAnchorTile;
+    private Border? _pendingHoverPreviewTile;
+    private string? _pendingHoverPreviewSlotId;
+    private string? _suppressedHoverSlotId;
     private ContextMenu? _activeContextMenu;
     private Point _dragStartPoint;
     private DockSlotItem? _dragCandidate;
@@ -88,11 +95,13 @@ public partial class DockWindow : Window
         (IsFullscreenHidden ||
          IsTemporarilyRevealed ||
          _appConfig.Dock.LayerMode == DockLayerMode.DesktopOnly);
+    private bool HasActiveWindowPreviewPopup => _activePopup is { IsLoaded: true, IsVisible: true };
+
     public bool HasActiveOverlay =>
         PowerMenuPopup.IsOpen ||
         _isPowerConfirmDialogOpen ||
         (_activeContextMenu is { IsOpen: true }) ||
-        (_activePopup is { IsLoaded: true, IsVisible: true }) ||
+        HasActiveWindowPreviewPopup ||
         _isDragging;
 
     public DockWindow(
@@ -154,6 +163,18 @@ public partial class DockWindow : Window
             Interval = TimeSpan.FromSeconds(1)
         };
         _clockTimer.Tick += (_, _) => UpdateClockDisplay(force: false);
+
+        _hoverPreviewOpenTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(DockPreviewHoverPolicy.HoverOpenDelayMs)
+        };
+        _hoverPreviewOpenTimer.Tick += OnHoverPreviewOpenTimerTick;
+
+        _hoverPreviewCloseTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(DockPreviewHoverPolicy.HoverCloseGraceDelayMs)
+        };
+        _hoverPreviewCloseTimer.Tick += OnHoverPreviewCloseTimerTick;
 
         SourceInitialized += (_, _) =>
         {
@@ -270,8 +291,7 @@ public partial class DockWindow : Window
         CancelFadeAnimation();
         ClosePowerMenuPopup(resetClockHighlight: true);
         CloseActiveContextMenu();
-        try { _activePopup?.Dismiss(); } catch { }
-        _activePopup = null;
+        DismissActiveWindowPopup();
     }
 
     public void SetTargetMonitor(DisplayMonitorInfo monitor, bool smoothTransition = false)
@@ -496,12 +516,7 @@ public partial class DockWindow : Window
         }
 
         ApplyEffectiveLayerMode();
-        if (_activePopup is not null)
-        {
-            try { _activePopup.Dismiss(); } catch { }
-            _activePopup = null;
-            UpdateGlobalMouseDismissSubscription();
-        }
+        DismissActiveWindowPopup();
 
         // Wait for WPF layout pass so edge/orientation switches reposition with accurate post-layout dimensions
         InvalidateMeasure();
@@ -793,6 +808,13 @@ public partial class DockWindow : Window
             : Visibility.Collapsed;
 
         UpdateQuickToolStates();
+        if (HasActiveWindowPreviewPopup && !string.IsNullOrEmpty(_activePopupSlotId))
+        {
+            var activeSlot = snapshot.PinnedSlots.FirstOrDefault(s => string.Equals(s.Id, _activePopupSlotId, StringComparison.Ordinal))
+                ?? snapshot.RunningOnlySlots.FirstOrDefault(s => string.Equals(s.Id, _activePopupSlotId, StringComparison.Ordinal));
+            if (activeSlot is null || activeSlot.RunningCount == 0)
+                DismissActiveWindowPopup();
+        }
         if (pinnedChanged || runningChanged || metricsChanged || prevDividerVis != RunningDivider.Visibility)
         {
             InvalidateMeasure();
@@ -1150,9 +1172,7 @@ public partial class DockWindow : Window
         RunningPanel.StopAndCleanup();
         PowerMenuPopup.IsOpen = false;
         CloseActiveContextMenu();
-        try { _activePopup?.Dismiss(); } catch { }
-        _activePopup = null;
-        UpdateGlobalMouseDismissSubscription();
+        DismissActiveWindowPopup();
         if (IsVisible)
             Hide();
     }
@@ -1183,10 +1203,10 @@ public partial class DockWindow : Window
             Background = slot.IsActive ? (Brush)FindResource("DgHoverBrush") : Brushes.Transparent,
             Cursor = Cursors.Hand,
             Tag = slot,
-            ToolTip = BuildSlotTooltip(slot),
             UseLayoutRounding = true,
             SnapsToDevicePixels = true
         };
+        ApplySlotTooltip(tile, slot);
 
         var grid = new Grid();
         grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -1220,11 +1240,13 @@ public partial class DockWindow : Window
         {
             if (tile.Tag is DockSlotItem current && !current.IsActive)
                 tile.Background = (Brush)FindResource("DgHoverBrush");
+            HandleSlotTileMouseEnter(tile);
         };
         tile.MouseLeave += (_, _) =>
         {
             if (tile.Tag is DockSlotItem current && !current.IsActive)
                 tile.Background = Brushes.Transparent;
+            HandleSlotTileMouseLeave(tile);
         };
 
         tile.MouseLeftButtonDown += (_, e) =>
@@ -1262,6 +1284,7 @@ public partial class DockWindow : Window
             _pendingRefreshAfterDrag = false;
             _reorderCommittedDuringDrag = false;
             _dragSourcePinnedIndex = candidate.IsPinned ? FindPinnedTileIndex(candidate.Id) : -1;
+            DismissActiveWindowPopup();
 
             if (_dragSourcePinnedIndex >= 0)
             {
@@ -1330,7 +1353,7 @@ public partial class DockWindow : Window
     private void UpdateDockSlotElement(Border tile, DockSlotItem prev, DockSlotItem next, DockLayoutMetrics metrics, bool forceIconReload)
     {
         tile.Tag = next;
-        tile.ToolTip = BuildSlotTooltip(next);
+        ApplySlotTooltip(tile, next);
         tile.Background = next.IsActive || tile.IsMouseOver
             ? (Brush)FindResource("DgHoverBrush")
             : Brushes.Transparent;
@@ -1491,18 +1514,187 @@ public partial class DockWindow : Window
             : (Brush)FindResource("DgTextSecondaryBrush");
     }
 
-    private static string BuildSlotTooltip(DockSlotItem slot)
+    private static void ApplySlotTooltip(Border tile, DockSlotItem slot)
     {
-        if (slot.RunningCount == 0)
-            return slot.DisplayName;
-        if (slot.RunningCount == 1)
-            return $"{slot.DisplayName}\n{slot.RunningWindows[0].Title}";
-        return $"{slot.DisplayName}（{slot.RunningCount} 个窗口）";
+        var tooltip = BuildSlotTooltip(slot);
+        tile.ToolTip = tooltip;
+        ToolTipService.SetIsEnabled(tile, tooltip is not null);
+    }
+
+    private static string? BuildSlotTooltip(DockSlotItem slot) =>
+        DockPreviewHoverPolicy.ShouldShowPlainTooltip(slot) ? slot.DisplayName : null;
+
+    private void CancelPendingHoverOpen()
+    {
+        _hoverPreviewOpenTimer.Stop();
+        _pendingHoverPreviewTile = null;
+        _pendingHoverPreviewSlotId = null;
+    }
+
+    private void RestartHoverCloseGraceTimer()
+    {
+        if (_isClosed || !HasActiveWindowPreviewPopup)
+            return;
+
+        _hoverPreviewCloseTimer.Stop();
+        _hoverPreviewCloseTimer.Interval = TimeSpan.FromMilliseconds(DockPreviewHoverPolicy.HoverCloseGraceDelayMs);
+        _hoverPreviewCloseTimer.Start();
+    }
+
+    private void DismissActiveWindowPopup(bool stopHoverTimers = true)
+    {
+        _hoverPreviewCloseTimer.Stop();
+        if (stopHoverTimers)
+            CancelPendingHoverOpen();
+
+        var popup = _activePopup;
+        _activePopup = null;
+        _activePopupSlotId = null;
+        _activePopupAnchorTile = null;
+
+        if (popup is not null)
+        {
+            popup.PointerEntered -= OnActivePopupPointerEntered;
+            popup.PointerLeft -= OnActivePopupPointerLeft;
+            try { popup.Dismiss(); } catch { }
+        }
+
+        UpdateGlobalMouseDismissSubscription();
+    }
+
+    private void HandleSlotTileMouseEnter(Border tile)
+    {
+        var slot = tile.Tag as DockSlotItem;
+        var isBlocked =
+            _isClosed ||
+            _isDragging ||
+            PowerMenuPopup.IsOpen ||
+            _isPowerConfirmDialogOpen ||
+            (_activeContextMenu is { IsOpen: true });
+
+        var activeSlotId = HasActiveWindowPreviewPopup ? _activePopupSlotId : null;
+        var decision = DockPreviewHoverPolicy.DecideHoverEnter(
+            slot,
+            activeSlotId,
+            _suppressedHoverSlotId,
+            isBlocked);
+
+        if (decision.CancelPendingOpen)
+            CancelPendingHoverOpen();
+
+        if (decision.CancelCloseTimer)
+            _hoverPreviewCloseTimer.Stop();
+
+        if (decision.Action is DockHoverEnterActionKind.ScheduleOpen or DockHoverEnterActionKind.ScheduleSwitch &&
+            slot is not null)
+        {
+            _pendingHoverPreviewTile = tile;
+            _pendingHoverPreviewSlotId = slot.Id;
+            _hoverPreviewOpenTimer.Interval = TimeSpan.FromMilliseconds(decision.DelayMs);
+            _hoverPreviewOpenTimer.Start();
+        }
+    }
+
+    private void HandleSlotTileMouseLeave(Border tile)
+    {
+        if (tile.Tag is DockSlotItem leftSlot &&
+            string.Equals(_suppressedHoverSlotId, leftSlot.Id, StringComparison.Ordinal))
+        {
+            _suppressedHoverSlotId = null;
+        }
+
+        if (ReferenceEquals(_pendingHoverPreviewTile, tile))
+            CancelPendingHoverOpen();
+
+        var isPointerOverPopup = _activePopup is { IsPointerOverPopup: true };
+        if (DockPreviewHoverPolicy.ShouldStartCloseGraceOnTileLeave(HasActiveWindowPreviewPopup, isPointerOverPopup))
+            RestartHoverCloseGraceTimer();
+    }
+
+    private void OnHoverPreviewOpenTimerTick(object? sender, EventArgs e)
+    {
+        _hoverPreviewOpenTimer.Stop();
+
+        var tile = _pendingHoverPreviewTile;
+        var expectedSlotId = _pendingHoverPreviewSlotId;
+        _pendingHoverPreviewTile = null;
+        _pendingHoverPreviewSlotId = null;
+
+        if (_isClosed ||
+            _isDragging ||
+            PowerMenuPopup.IsOpen ||
+            _isPowerConfirmDialogOpen ||
+            (_activeContextMenu is { IsOpen: true }) ||
+            tile is not { IsLoaded: true, IsVisible: true, IsMouseOver: true } ||
+            tile.Tag is not DockSlotItem currentSlot ||
+            !string.Equals(currentSlot.Id, expectedSlotId, StringComparison.Ordinal) ||
+            !DockPreviewHoverPolicy.CanShowHoverPreview(currentSlot))
+        {
+            if (HasActiveWindowPreviewPopup && _activePopup is not { IsPointerOverPopup: true })
+                RestartHoverCloseGraceTimer();
+            return;
+        }
+
+        ShowOrUpdateWindowPreviewPopup(currentSlot, tile, triggeredByClick: false);
+    }
+
+    private void OnHoverPreviewCloseTimerTick(object? sender, EventArgs e)
+    {
+        _hoverPreviewCloseTimer.Stop();
+
+        var isPointerOverPopup = _activePopup is { IsPointerOverPopup: true };
+        var isPointerOverActiveAnchor = _activePopupAnchorTile is { IsLoaded: true, IsVisible: true, IsMouseOver: true };
+        var hasPendingSwitch = _hoverPreviewOpenTimer.IsEnabled && _pendingHoverPreviewTile is { IsMouseOver: true };
+
+        if (DockPreviewHoverPolicy.ShouldDismissOnCloseGraceElapsed(
+                HasActiveWindowPreviewPopup,
+                isPointerOverPopup,
+                isPointerOverActiveAnchor,
+                hasPendingSwitch))
+        {
+            DismissActiveWindowPopup(stopHoverTimers: false);
+        }
+    }
+
+    private void OnActivePopupPointerEntered(object? sender, EventArgs e)
+    {
+        _hoverPreviewCloseTimer.Stop();
+        CancelPendingHoverOpen();
+    }
+
+    private void OnActivePopupPointerLeft(object? sender, EventArgs e)
+    {
+        var isPointerOverAnchor = _activePopupAnchorTile is { IsLoaded: true, IsVisible: true, IsMouseOver: true };
+        if (DockPreviewHoverPolicy.ShouldStartCloseGraceOnPopupLeave(HasActiveWindowPreviewPopup, isPointerOverAnchor))
+            RestartHoverCloseGraceTimer();
     }
 
     private void HandleSlotClick(DockSlotItem slot, FrameworkElement anchor)
     {
         PowerMenuPopup.IsOpen = false;
+        CancelPendingHoverOpen();
+        _hoverPreviewCloseTimer.Stop();
+
+        var activeSlotId = HasActiveWindowPreviewPopup ? _activePopupSlotId : null;
+        var previewAction = DockPreviewHoverPolicy.DecideClickPreviewAction(slot, activeSlotId);
+        switch (previewAction)
+        {
+            case DockSlotPreviewClickActionKind.CollapseActivePreview:
+                _suppressedHoverSlotId = slot.Id;
+                DismissActiveWindowPopup();
+                return;
+
+            case DockSlotPreviewClickActionKind.OpenOrSwitchPreviewImmediately:
+                _suppressedHoverSlotId = null;
+                ShowOrUpdateWindowPreviewPopup(slot, anchor, triggeredByClick: true);
+                return;
+        }
+
+        // Single-window or non-running slot: dismiss any active hover preview and run quick click action.
+        if (slot.IsRunning)
+            _suppressedHoverSlotId = slot.Id;
+        DismissActiveWindowPopup();
+
         var decision = DockManager.DecideClickAction(slot);
         switch (decision.Action)
         {
@@ -1521,20 +1713,21 @@ public partial class DockWindow : Window
             case DockClickActionKind.MinimizeWindow:
                 _windowTracker.MinimizeWindow(decision.WindowHandle);
                 break;
-
-            case DockClickActionKind.ShowWindowListPopup:
-                ShowMultiWindowPopup(slot, anchor);
-                break;
         }
     }
 
-    private void ShowMultiWindowPopup(DockSlotItem slot, FrameworkElement anchor)
+    private void ShowOrUpdateWindowPreviewPopup(DockSlotItem slot, FrameworkElement anchor, bool triggeredByClick)
     {
+        if (_isClosed || !DockPreviewHoverPolicy.CanShowHoverPreview(slot))
+            return;
+
         PowerMenuPopup.IsOpen = false;
-        PinnedPanel.SmoothResetScales();
-        RunningPanel.SmoothResetScales();
-        try { _activePopup?.Dismiss(); } catch { }
-        _activePopup = null;
+        _hoverPreviewCloseTimer.Stop();
+        if (triggeredByClick)
+        {
+            PinnedPanel.SmoothResetScales();
+            RunningPanel.SmoothResetScales();
+        }
 
         var monitor = _targetMonitor;
         if (monitor.Handle != 0 && DisplayMonitorService.TryGetMonitorInfoByHandle(monitor.Handle, out var liveMonitor))
@@ -1597,6 +1790,24 @@ public partial class DockWindow : Window
             }
         }
 
+        // Reuse the open preview popup in-place when switching between running apps so DWM thumbnails
+        // unregister/re-register cleanly without destroying and flickering the popup window.
+        if (HasActiveWindowPreviewPopup && _activePopup is { } existingPopup)
+        {
+            _activePopupSlotId = slot.Id;
+            _activePopupAnchorTile = anchor;
+            existingPopup.UpdateTarget(
+                slot.DisplayName,
+                slot.RunningWindows,
+                enableThumbnailPreview: _appConfig.Dock.EnableWindowThumbnailPreview,
+                maxContentDipWidth: maxContentDipWidth,
+                onRepositionRequested: RepositionPopup);
+            UpdateGlobalMouseDismissSubscription();
+            return;
+        }
+
+        DismissActiveWindowPopup(stopHoverTimers: false);
+
         var popup = new WindowListPopup(
             slot.DisplayName,
             slot.RunningWindows,
@@ -1608,10 +1819,21 @@ public partial class DockWindow : Window
             onRepositionRequested: RepositionPopup);
 
         _activePopup = popup;
+        _activePopupSlotId = slot.Id;
+        _activePopupAnchorTile = anchor;
+        popup.PointerEntered += OnActivePopupPointerEntered;
+        popup.PointerLeft += OnActivePopupPointerLeft;
         popup.Closed += (_, _) =>
         {
+            popup.PointerEntered -= OnActivePopupPointerEntered;
+            popup.PointerLeft -= OnActivePopupPointerLeft;
             if (ReferenceEquals(_activePopup, popup))
+            {
                 _activePopup = null;
+                _activePopupSlotId = null;
+                _activePopupAnchorTile = null;
+                _hoverPreviewCloseTimer.Stop();
+            }
             UpdateGlobalMouseDismissSubscription();
         };
         UpdateGlobalMouseDismissSubscription();
@@ -1668,6 +1890,7 @@ public partial class DockWindow : Window
     {
         PowerMenuPopup.IsOpen = false;
         CloseActiveContextMenu();
+        DismissActiveWindowPopup();
         PinnedPanel.SmoothResetScales();
         RunningPanel.SmoothResetScales();
 
@@ -1781,6 +2004,7 @@ public partial class DockWindow : Window
     private void ShowSlotContextMenu(DockSlotItem slot, FrameworkElement target)
     {
         PowerMenuPopup.IsOpen = false;
+        DismissActiveWindowPopup();
         PinnedPanel.SmoothResetScales();
         RunningPanel.SmoothResetScales();
         var menu = ThemePalette.CreateThemedContextMenu();
@@ -1966,14 +2190,19 @@ public partial class DockWindow : Window
         if (_activePopup is { IsLoaded: true, IsVisible: true } activeWindowPopup)
         {
             PhysicalRect? listPopupRect = activeWindowPopup.TryGetCardPhysicalRect(out var lr) ? lr : null;
+            PhysicalRect? anchorTileRect = _activePopupAnchorTile is not null &&
+                TryGetElementPhysicalBounds(_activePopupAnchorTile, out var ar)
+                ? ar
+                : null;
             if (PopupDismissEvaluator.ShouldDismissOnGlobalMouseDown(
                     isPopupOpen: true,
                     isSuppressedByModalDialog: false,
                     clickScreenX: e.ScreenX,
                     clickScreenY: e.ScreenY,
-                    popupBoundsPx: listPopupRect))
+                    popupBoundsPx: listPopupRect,
+                    triggerBoundsPx: anchorTileRect))
             {
-                activeWindowPopup.Dismiss();
+                DismissActiveWindowPopup();
             }
         }
 
@@ -2071,9 +2300,7 @@ public partial class DockWindow : Window
         e.Handled = true;
         PinnedPanel.SmoothResetScales();
         RunningPanel.SmoothResetScales();
-        try { _activePopup?.Dismiss(); } catch { }
-        _activePopup = null;
-        UpdateGlobalMouseDismissSubscription();
+        DismissActiveWindowPopup();
 
         if (_suppressNextClockToggleOpen)
         {
@@ -2196,9 +2423,7 @@ public partial class DockWindow : Window
         CloseActiveContextMenu();
         PinnedPanel.SmoothResetScales();
         RunningPanel.SmoothResetScales();
-        try { _activePopup?.Dismiss(); } catch { }
-        _activePopup = null;
-        UpdateGlobalMouseDismissSubscription();
+        DismissActiveWindowPopup();
 
         var menu = ThemePalette.CreateThemedContextMenu();
         ApplyContextMenuPlacementForEdge(menu, SettingsButton);
