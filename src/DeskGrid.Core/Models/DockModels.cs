@@ -7,6 +7,7 @@ public sealed class RunningWindowInfo
     public string Title { get; init; } = string.Empty;
     public string ProcessName { get; init; } = string.Empty;
     public string ExecutablePath { get; init; } = string.Empty;
+    public string? AppUserModelId { get; init; }
     public string AppKey { get; init; } = string.Empty;
     public bool IsMinimized { get; init; }
     public bool IsActive { get; init; }
@@ -18,6 +19,7 @@ public sealed class DockSlotItem
     public string AppKey { get; init; } = string.Empty;
     public string DisplayName { get; init; } = string.Empty;
     public string TargetPath { get; init; } = string.Empty;
+    public string? AppUserModelId { get; init; }
     public string? Arguments { get; init; }
     public BoxItemKind Kind { get; init; } = BoxItemKind.Application;
     public bool IsPinned { get; init; }

@@ -595,7 +595,7 @@ public partial class WindowListPopup : Window
             return;
 
         const int requestPx = 96;
-        if (_shellIconService.TryGetCachedIconForWindow(win.Handle, win.ExecutablePath, requestPx, out var cached) &&
+        if (_shellIconService.TryGetCachedIconForWindow(win.Handle, win.ExecutablePath, requestPx, out var cached, win.AppUserModelId) &&
             cached is not null)
         {
             ApplyBitmapToIconHosts(cached, smallIconHost, largeIconHost);
@@ -610,7 +610,7 @@ public partial class WindowListPopup : Window
             try
             {
                 loaded = await _shellIconService
-                    .GetIconForWindowAsync(win.Handle, win.ExecutablePath, requestPx, ct)
+                    .GetIconForWindowAsync(win.Handle, win.ExecutablePath, requestPx, win.AppUserModelId, ct)
                     .ConfigureAwait(false);
             }
             catch

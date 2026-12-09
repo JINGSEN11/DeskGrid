@@ -14,6 +14,7 @@ public sealed class WindowTrackerService : IWindowTracker
     private readonly uint _ownProcessId = (uint)Environment.ProcessId;
     private readonly List<nint> _hooks = [];
     private readonly ConcurrentDictionary<uint, string> _processPathCache = new();
+    private readonly ConcurrentDictionary<nint, (uint Pid, string Aumid)> _windowAumidCache = new();
     private readonly ConcurrentDictionary<nint, byte> _excludedHandles = new();
     private readonly object _lock = new();
     private NativeMethods.WinEventDelegate? _winEventDelegate;
@@ -174,6 +175,7 @@ public sealed class WindowTrackerService : IWindowTracker
                 var foreground = NativeMethods.GetForegroundWindow();
                 var windows = new List<RunningWindowInfo>();
                 var activePids = new HashSet<uint>();
+                var activeHwnds = new HashSet<nint>();
                 var excludedSnapshot = _excludedHandles.IsEmpty
                     ? null
                     : new HashSet<nint>(_excludedHandles.Keys);
@@ -184,6 +186,7 @@ public sealed class WindowTrackerService : IWindowTracker
                         return true;
 
                     activePids.Add(pid);
+                    activeHwnds.Add(hwnd);
                     var exePath = ResolveProcessExecutablePath(pid);
                     var procName = !string.IsNullOrEmpty(exePath)
                         ? Path.GetFileNameWithoutExtension(exePath)
@@ -191,11 +194,27 @@ public sealed class WindowTrackerService : IWindowTracker
 
                     var appKey = DockManager.NormalizeAppKey(
                         string.IsNullOrEmpty(exePath) ? title : exePath);
+                    string? appUserModelId = null;
 
-                    // Separate UWP apps hosted inside ApplicationFrameHost by their window title
-                    if (appKey.Equals("applicationframehost", StringComparison.OrdinalIgnoreCase))
+                    // Resolve real AUMID for UWP / modern apps hosted inside ApplicationFrameHost.exe
+                    // so different UWP apps never collide on ApplicationFrameHost.exe for Dock grouping or icons.
+                    if (UwpAppIdentity.IsApplicationFrameHostPath(exePath) ||
+                        UwpAppIdentity.IsApplicationFrameHostKey(appKey))
                     {
-                        appKey = "uwp:" + title.ToLowerInvariant();
+                        var resolvedAumid = UwpAppResolver.TryResolveWindowAumid(hwnd, pid);
+                        if (!string.IsNullOrEmpty(resolvedAumid))
+                        {
+                            appUserModelId = resolvedAumid;
+                            _windowAumidCache[hwnd] = (pid, resolvedAumid);
+                        }
+                        else if (_windowAumidCache.TryGetValue(hwnd, out var cached) && cached.Pid == pid)
+                        {
+                            appUserModelId = cached.Aumid;
+                        }
+
+                        appKey = !string.IsNullOrEmpty(appUserModelId)
+                            ? UwpAppIdentity.BuildAppKey(appUserModelId)
+                            : "uwp:" + title.ToLowerInvariant();
                         procName = title;
                     }
 
@@ -206,6 +225,7 @@ public sealed class WindowTrackerService : IWindowTracker
                         Title = title,
                         ProcessName = procName,
                         ExecutablePath = exePath,
+                        AppUserModelId = appUserModelId,
                         AppKey = appKey,
                         IsMinimized = NativeMethods.IsIconic(hwnd),
                         IsActive = hwnd == foreground
@@ -213,6 +233,13 @@ public sealed class WindowTrackerService : IWindowTracker
 
                     return true;
                 }, 0);
+
+                // Prune closed windows from AUMID cache so recycled HWNDs never inherit stale AUMIDs
+                foreach (var cachedHwnd in _windowAumidCache.Keys)
+                {
+                    if (!activeHwnds.Contains(cachedHwnd))
+                        _windowAumidCache.TryRemove(cachedHwnd, out _);
+                }
 
                 // Trim dead PIDs from cache
                 if (_processPathCache.Count > 128)
@@ -257,6 +284,7 @@ public sealed class WindowTrackerService : IWindowTracker
                 a.IsActive != b.IsActive ||
                 a.IsMinimized != b.IsMinimized ||
                 !string.Equals(a.AppKey, b.AppKey, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(a.AppUserModelId, b.AppUserModelId, StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(a.Title, b.Title, StringComparison.Ordinal))
             {
                 return false;

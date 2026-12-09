@@ -1366,7 +1366,8 @@ public partial class DockWindow : Window
                 (forceIconReload ||
                  prev.PrimaryWindowHandle != next.PrimaryWindowHandle ||
                  prev.IsRunning != next.IsRunning ||
-                 !string.Equals(prev.TargetPath, next.TargetPath, StringComparison.OrdinalIgnoreCase)))
+                 !string.Equals(prev.TargetPath, next.TargetPath, StringComparison.OrdinalIgnoreCase) ||
+                 !string.Equals(prev.AppUserModelId, next.AppUserModelId, StringComparison.OrdinalIgnoreCase)))
             {
                 BindSlotIconAsync(iconHost, next, metrics);
             }
@@ -1379,12 +1380,13 @@ public partial class DockWindow : Window
     private void BindSlotIconAsync(ContentControl iconHost, DockSlotItem slot, DockLayoutMetrics metrics)
     {
         var requestPx = GetHighDpiDockIconRequestPixels(metrics.IconSize);
-        var requestTag = $"{slot.Id}|{slot.PrimaryWindowHandle}|{slot.TargetPath}|{requestPx}";
+        var aumid = slot.AppUserModelId;
+        var requestTag = $"{slot.Id}|{slot.PrimaryWindowHandle}|{slot.TargetPath}|{aumid}|{requestPx}";
         iconHost.Tag = requestTag;
 
         // Fast O(1) LRU cache hit on UI thread (zero blocking, zero flicker)
         var cacheHit = slot.IsRunning
-            ? _shellService.TryGetCachedIconForWindow(slot.PrimaryWindowHandle, slot.TargetPath, requestPx, out var cachedBmp)
+            ? _shellService.TryGetCachedIconForWindow(slot.PrimaryWindowHandle, slot.TargetPath, requestPx, out var cachedBmp, aumid)
             : _shellService.TryGetCachedIconForPath(slot.TargetPath, requestPx, out cachedBmp);
 
         if (cacheHit && cachedBmp is not null)
@@ -1433,6 +1435,7 @@ public partial class DockWindow : Window
         var slotIsRunning = slot.IsRunning;
         var hwnd = slot.PrimaryWindowHandle;
         var targetPath = slot.TargetPath;
+        var aumid = slot.AppUserModelId;
 
         _ = Task.Run(async () =>
         {
@@ -1440,7 +1443,7 @@ public partial class DockWindow : Window
             try
             {
                 loaded = slotIsRunning
-                    ? await _shellService.GetIconForWindowAsync(hwnd, targetPath, requestPx, ct).ConfigureAwait(false)
+                    ? await _shellService.GetIconForWindowAsync(hwnd, targetPath, requestPx, aumid, ct).ConfigureAwait(false)
                     : await _shellService.GetIconForPathAsync(targetPath, requestPx, ct).ConfigureAwait(false);
             }
             catch
@@ -2011,7 +2014,11 @@ public partial class DockWindow : Window
 
         var targetPath = !string.IsNullOrWhiteSpace(slot.TargetPath)
             ? slot.TargetPath
-            : slot.RunningWindows.FirstOrDefault(w => !string.IsNullOrWhiteSpace(w.ExecutablePath))?.ExecutablePath ?? string.Empty;
+            : slot.RunningWindows
+                  .Select(w => UwpAppIdentity.TryNormalizeAumid(w.AppUserModelId, out var aumid)
+                      ? UwpAppIdentity.BuildAppsFolderPath(aumid)
+                      : (!UwpAppIdentity.IsApplicationFrameHostPath(w.ExecutablePath) ? w.ExecutablePath : null))
+                  .FirstOrDefault(p => !string.IsNullOrWhiteSpace(p)) ?? string.Empty;
 
         if (!string.IsNullOrWhiteSpace(targetPath))
         {

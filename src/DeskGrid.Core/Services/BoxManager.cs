@@ -207,6 +207,9 @@ public sealed class BoxManager : IDisposable
         if (SystemShellCatalog.TryNormalizeShellPath(targetPath, out var canonicalShellPath))
             return canonicalShellPath;
 
+        if (UwpAppIdentity.TryNormalizeAppsFolderPath(targetPath, out var canonicalAppsFolderPath))
+            return canonicalAppsFolderPath;
+
         var trimmed = targetPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         var fileName = Path.GetFileName(trimmed);
         return string.IsNullOrWhiteSpace(fileName) ? trimmed : fileName;
@@ -223,6 +226,9 @@ public sealed class BoxManager : IDisposable
 
         if (SystemShellCatalog.TryNormalizeShellPath(trimmed, out var canonicalShellPath))
             return canonicalShellPath;
+
+        if (UwpAppIdentity.TryNormalizeAppsFolderPath(trimmed, out var canonicalAppsFolderPath))
+            return canonicalAppsFolderPath;
 
         if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) &&
             (uri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase) ||
@@ -252,6 +258,9 @@ public sealed class BoxManager : IDisposable
 
         if (SystemShellCatalog.TryNormalizeShellPath(cleaned, out var canonicalShellPath))
             return canonicalShellPath.ToLowerInvariant();
+
+        if (UwpAppIdentity.TryNormalizeAppsFolderPath(cleaned, out var canonicalAppsFolderPath))
+            return canonicalAppsFolderPath.ToLowerInvariant();
 
         if (Uri.TryCreate(cleaned, UriKind.Absolute, out var uri) &&
             (uri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase) ||
@@ -448,6 +457,9 @@ public sealed class BoxManager : IDisposable
         if (SystemShellCatalog.IsShellClsidPath(targetPath))
             return BoxItemKind.Folder;
 
+        if (UwpAppIdentity.IsAppsFolderPath(targetPath))
+            return BoxItemKind.Application;
+
         if (Uri.TryCreate(targetPath, UriKind.Absolute, out var uri) &&
             (uri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase) ||
              uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase)))
@@ -629,7 +641,7 @@ public sealed class BoxManager : IDisposable
 
     private static bool TargetExists(string targetPath, BoxItemKind kind)
     {
-        if (SystemShellCatalog.IsShellClsidPath(targetPath))
+        if (SystemShellCatalog.IsShellClsidPath(targetPath) || UwpAppIdentity.IsAppsFolderPath(targetPath))
             return true;
 
         if (kind == BoxItemKind.Url)

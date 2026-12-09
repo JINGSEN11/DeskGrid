@@ -104,6 +104,13 @@ internal static partial class NativeMethods
     public const uint DWM_TNP_SOURCECLIENTAREAONLY = 0x00000010;
 
     public const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+    public const int ERROR_SUCCESS = 0;
+    public const int ERROR_INSUFFICIENT_BUFFER = 122;
+    public const ushort VT_BSTR = 8;
+    public const ushort VT_LPWSTR = 31;
+
+    public static readonly Guid IID_IPropertyStore = new("886d8eeb-8cf2-4446-8d02-cdba1dbdcf99");
+    public static readonly PROPERTYKEY PKEY_AppUserModel_ID = new(new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), 5);
 
     public const uint SHGFI_PIDL = 0x000000008;
     public const uint SHGFI_ICON = 0x000000100;
@@ -264,6 +271,24 @@ internal static partial class NativeMethods
         public int cy;
     }
 
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    public struct PROPERTYKEY(Guid fmtid, uint pid)
+    {
+        public Guid fmtid = fmtid;
+        public uint pid = pid;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct PROPVARIANT
+    {
+        public ushort vt;
+        public ushort wReserved1;
+        public ushort wReserved2;
+        public ushort wReserved3;
+        public nint data1;
+        public nint data2;
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     public struct BITMAP
     {
@@ -355,6 +380,18 @@ internal static partial class NativeMethods
     {
         [PreserveSig]
         int GetImage(SIZE size, SIIGBF flags, out nint phbm);
+    }
+
+    [ComImport]
+    [Guid("886d8eeb-8cf2-4446-8d02-cdba1dbdcf99")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IPropertyStore
+    {
+        [PreserveSig] int GetCount(out uint cProps);
+        [PreserveSig] int GetAt(uint iProp, out PROPERTYKEY pkey);
+        [PreserveSig] int GetValue(ref PROPERTYKEY key, out PROPVARIANT pv);
+        [PreserveSig] int SetValue(ref PROPERTYKEY key, ref PROPVARIANT propvar);
+        [PreserveSig] int Commit();
     }
 
     [ComImport]
@@ -466,6 +503,10 @@ internal static partial class NativeMethods
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, nint lParam);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool EnumChildWindows(nint hWndParent, EnumWindowsProc lpEnumFunc, nint lParam);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern nint FindWindow(string? lpClassName, string? lpWindowName);
@@ -677,6 +718,15 @@ internal static partial class NativeMethods
     [DllImport("ole32.dll")]
     public static extern void CoTaskMemFree(nint pv);
 
+    [DllImport("ole32.dll")]
+    public static extern int PropVariantClear(ref PROPVARIANT pvar);
+
+    [DllImport("shell32.dll")]
+    public static extern int SHGetPropertyStoreForWindow(
+        nint hwnd,
+        ref Guid riid,
+        [MarshalAs(UnmanagedType.Interface)] out IPropertyStore? ppv);
+
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     public static extern nint SHGetFileInfo(
         string pszPath,
@@ -749,6 +799,12 @@ internal static partial class NativeMethods
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool QueryFullProcessImageName(nint hProcess, uint dwFlags, StringBuilder lpExeName, ref uint lpdwSize);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    public static extern int GetApplicationUserModelId(
+        nint hProcess,
+        ref uint applicationUserModelIdLength,
+        [Out] char[]? applicationUserModelId);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

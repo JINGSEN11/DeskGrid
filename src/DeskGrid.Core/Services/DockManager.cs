@@ -30,6 +30,9 @@ public sealed class DockManager
         if (SystemShellCatalog.TryNormalizeShellPath(trimmed, out var shellPath))
             return SystemShellCatalog.BuildAppKey(shellPath);
 
+        if (UwpAppIdentity.TryExtractAumidFromAppsFolderPath(trimmed, out var aumid))
+            return UwpAppIdentity.BuildAppKey(aumid);
+
         if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) &&
             (uri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase) ||
              uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase)))
@@ -46,10 +49,31 @@ public sealed class DockManager
             : fileName.ToLowerInvariant();
     }
 
+    public static string ResolveRunningWindowAppKey(RunningWindowInfo window)
+    {
+        if (UwpAppIdentity.TryNormalizeAumid(window.AppUserModelId, out var aumid))
+            return UwpAppIdentity.BuildAppKey(aumid);
+
+        if (!string.IsNullOrWhiteSpace(window.AppKey) &&
+            !UwpAppIdentity.IsApplicationFrameHostKey(window.AppKey))
+        {
+            return window.AppKey;
+        }
+
+        if (UwpAppIdentity.IsApplicationFrameHostPath(window.ExecutablePath))
+        {
+            return !string.IsNullOrWhiteSpace(window.Title)
+                ? "uwp:" + window.Title.Trim().ToLowerInvariant()
+                : $"uwp-hwnd:{window.Handle}";
+        }
+
+        return NormalizeAppKey(string.IsNullOrWhiteSpace(window.ExecutablePath) ? window.Title : window.ExecutablePath);
+    }
+
     public DockSnapshot BuildSnapshot(IReadOnlyList<RunningWindowInfo> runningWindows)
     {
         var groupedRunning = runningWindows
-            .GroupBy(w => string.IsNullOrWhiteSpace(w.AppKey) ? NormalizeAppKey(w.ExecutablePath) : w.AppKey, StringComparer.OrdinalIgnoreCase)
+            .GroupBy(ResolveRunningWindowAppKey, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
 
         lock (_orderLock)
@@ -80,12 +104,17 @@ public sealed class DockManager
                     matchedKeys.Add(key);
                 }
 
+                var pinnedAumid = UwpAppIdentity.TryExtractAumidFromAppsFolderPath(pinned.TargetPath, out var parsedPinnedAumid)
+                    ? parsedPinnedAumid
+                    : windows.FirstOrDefault(w => !string.IsNullOrWhiteSpace(w.AppUserModelId))?.AppUserModelId;
+
                 pinnedSlots.Add(new DockSlotItem
                 {
                     Id = pinned.Id,
                     AppKey = key,
                     DisplayName = pinned.DisplayName,
                     TargetPath = pinned.TargetPath,
+                    AppUserModelId = pinnedAumid,
                     Arguments = pinned.Arguments,
                     Kind = pinned.Kind,
                     IsPinned = true,
@@ -120,16 +149,26 @@ public sealed class DockManager
                     continue;
 
                 var first = windows[0];
-                var displayName = !string.IsNullOrWhiteSpace(first.ProcessName)
+                var resolvedAumid = windows
+                    .Select(w => UwpAppIdentity.TryNormalizeAumid(w.AppUserModelId, out var a) ? a : null)
+                    .FirstOrDefault(a => !string.IsNullOrEmpty(a));
+                var displayName = !string.IsNullOrWhiteSpace(first.ProcessName) &&
+                                  !UwpAppIdentity.IsApplicationFrameHostKey(first.ProcessName)
                     ? first.ProcessName
                     : first.Title;
+                var targetPath = !string.IsNullOrEmpty(resolvedAumid)
+                    ? UwpAppIdentity.BuildAppsFolderPath(resolvedAumid)
+                    : (UwpAppIdentity.IsApplicationFrameHostPath(first.ExecutablePath)
+                        ? string.Empty
+                        : first.ExecutablePath);
 
                 runningOnlySlots.Add(new DockSlotItem
                 {
                     Id = "run:" + key,
                     AppKey = key,
                     DisplayName = displayName,
-                    TargetPath = first.ExecutablePath,
+                    TargetPath = targetPath,
+                    AppUserModelId = resolvedAumid,
                     Kind = BoxItemKind.Application,
                     IsPinned = false,
                     IsActive = windows.Any(w => w.IsActive),

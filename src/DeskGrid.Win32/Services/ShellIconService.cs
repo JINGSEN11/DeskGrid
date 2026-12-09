@@ -24,6 +24,7 @@ public sealed class ShellIconService : IFileOperationsService
     private readonly Dictionary<string, LinkedListNode<LruEntry>> _lruMap = new(StringComparer.OrdinalIgnoreCase);
     private readonly LinkedList<LruEntry> _lruList = new();
     private readonly ConcurrentDictionary<string, Task<BitmapSource?>> _inFlightLoads = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<nint, string> _hwndAumidCache = new();
 
     // Dedicated background STA worker queue so IShellItemImageFactory / SHGetFileInfo COM calls
     // NEVER execute on or block the WPF UI thread. Lazily started on first async request to keep startup lean.
@@ -133,7 +134,7 @@ public sealed class ShellIconService : IFileOperationsService
         return false;
     }
 
-    private void PutInLru(string cacheKey, BitmapSource icon)
+    internal void PutInLru(string cacheKey, BitmapSource icon)
     {
         if (icon.CanFreeze && !icon.IsFrozen)
             icon.Freeze();
@@ -160,25 +161,93 @@ public sealed class ShellIconService : IFileOperationsService
         }
     }
 
-    private static string BuildPathCacheKey(string path, int requestPx)
+    internal static string BuildAumidCacheKey(string aumid, int requestPx) =>
+        UwpAppIdentity.TryNormalizeAumid(aumid, out var normalized)
+            ? $"aumid:{normalized.ToLowerInvariant()}|{requestPx}"
+            : $"aumid:{aumid.Trim().ToLowerInvariant()}|{requestPx}";
+
+    internal static string BuildPathCacheKey(string path, int requestPx)
     {
+        if (UwpAppIdentity.TryExtractAumidFromAppsFolderPath(path, out var aumid))
+            return BuildAumidCacheKey(aumid, requestPx);
+
         var normalized = SystemShellCatalog.TryNormalizeShellPath(path, out var canonicalShellPath)
             ? canonicalShellPath
             : path;
         return $"path:{normalized}|{requestPx}";
     }
 
-    private static string BuildWindowCacheKey(nint hwnd, int requestPx) => $"hwnd:{hwnd}|{requestPx}";
+    internal static string BuildWindowCacheKey(nint hwnd, int requestPx) => $"hwnd:{hwnd}|{requestPx}";
+
+    internal static string ResolvePreferredWindowCacheKey(
+        nint hwnd,
+        string? fallbackExePath,
+        string? appUserModelId,
+        int requestPx)
+    {
+        if (TryExtractExplicitAumid(fallbackExePath, appUserModelId, out var aumid))
+            return BuildAumidCacheKey(aumid, requestPx);
+
+        if (!string.IsNullOrWhiteSpace(fallbackExePath) &&
+            !UwpAppIdentity.IsApplicationFrameHostPath(fallbackExePath))
+        {
+            return BuildPathCacheKey(fallbackExePath, requestPx);
+        }
+
+        return BuildWindowCacheKey(hwnd, requestPx);
+    }
+
+    private static bool TryExtractExplicitAumid(string? fallbackExePath, string? appUserModelId, out string aumid)
+    {
+        if (UwpAppIdentity.TryNormalizeAumid(appUserModelId, out aumid))
+            return true;
+
+        if (UwpAppIdentity.TryExtractAumidFromAppsFolderPath(fallbackExePath, out aumid))
+            return true;
+
+        aumid = string.Empty;
+        return false;
+    }
+
+    private void RememberHwndAumid(nint hwnd, string aumid)
+    {
+        if (hwnd == 0 || string.IsNullOrWhiteSpace(aumid))
+            return;
+
+        if (_hwndAumidCache.Count > 256)
+        {
+            foreach (var key in _hwndAumidCache.Keys)
+            {
+                if (!NativeMethods.IsWindow(key))
+                    _hwndAumidCache.TryRemove(key, out _);
+            }
+        }
+
+        _hwndAumidCache[hwnd] = aumid;
+    }
 
     public void InvalidateIconCacheForPath(string path)
     {
         if (string.IsNullOrWhiteSpace(path))
             return;
 
-        var normalizedPath = SystemShellCatalog.TryNormalizeShellPath(path, out var canonicalShellPath)
-            ? canonicalShellPath
-            : path.Trim();
-        var prefix = $"path:{normalizedPath}|";
+        string normalizedPath;
+        string prefix;
+        string? secondaryInFlightPrefix = null;
+        if (UwpAppIdentity.TryExtractAumidFromAppsFolderPath(path, out var aumid))
+        {
+            normalizedPath = UwpAppIdentity.BuildAppsFolderPath(aumid);
+            var lowerAumid = aumid.ToLowerInvariant();
+            prefix = $"aumid:{lowerAumid}|";
+            secondaryInFlightPrefix = $"win-aumid:{lowerAumid}|";
+        }
+        else
+        {
+            normalizedPath = SystemShellCatalog.TryNormalizeShellPath(path, out var canonicalShellPath)
+                ? canonicalShellPath
+                : path.Trim();
+            prefix = $"path:{normalizedPath}|";
+        }
 
         lock (_lruLock)
         {
@@ -198,8 +267,11 @@ public sealed class ShellIconService : IFileOperationsService
 
         foreach (var key in _inFlightLoads.Keys)
         {
-            if (key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            if (key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ||
+                (secondaryInFlightPrefix is not null && key.StartsWith(secondaryInFlightPrefix, StringComparison.OrdinalIgnoreCase)))
+            {
                 _inFlightLoads.TryRemove(key, out _);
+            }
         }
 
         var handlers = IconCacheInvalidated;
@@ -243,11 +315,45 @@ public sealed class ShellIconService : IFileOperationsService
 
     /// <summary>
     /// Fast non-blocking O(1) LRU cache check for running window icons on UI threads.
+    /// Isolates UWP apps hosted by ApplicationFrameHost.exe strictly by their AUMID.
     /// </summary>
-    public bool TryGetCachedIconForWindow(nint hwnd, string? fallbackExePath, int pixelSize, out BitmapSource? icon)
+    public bool TryGetCachedIconForWindow(
+        nint hwnd,
+        string? fallbackExePath,
+        int pixelSize,
+        out BitmapSource? icon,
+        string? appUserModelId = null)
     {
         icon = null;
         var requestPx = Math.Clamp(pixelSize, MinHighResIconPx, MaxHighResIconPx);
+
+        if (TryExtractExplicitAumid(fallbackExePath, appUserModelId, out var explicitAumid))
+        {
+            if (TryGetFromLru(BuildAumidCacheKey(explicitAumid, requestPx), out icon))
+                return true;
+
+            if (hwnd != 0 && TryGetFromLru(BuildWindowCacheKey(hwnd, requestPx), out icon))
+                return true;
+
+            return false;
+        }
+
+        if (UwpAppIdentity.IsApplicationFrameHostPath(fallbackExePath))
+        {
+            // Never share or read an icon cached under ApplicationFrameHost.exe.
+            if (hwnd != 0 &&
+                _hwndAumidCache.TryGetValue(hwnd, out var cachedAumid) &&
+                TryGetFromLru(BuildAumidCacheKey(cachedAumid, requestPx), out icon))
+            {
+                return true;
+            }
+
+            if (hwnd != 0 && TryGetFromLru(BuildWindowCacheKey(hwnd, requestPx), out icon))
+                return true;
+
+            return false;
+        }
+
         if (!string.IsNullOrWhiteSpace(fallbackExePath) &&
             TryGetFromLru(BuildPathCacheKey(fallbackExePath, requestPx), out icon))
         {
@@ -288,17 +394,45 @@ public sealed class ShellIconService : IFileOperationsService
         nint hwnd,
         string? fallbackExePath = null,
         int pixelSize = 128,
+        CancellationToken cancellationToken = default) =>
+        GetIconForWindowAsync(hwnd, fallbackExePath, pixelSize, appUserModelId: null, cancellationToken);
+
+    /// <summary>
+    /// Asynchronously loads a running window icon on the dedicated background STA worker thread,
+    /// resolving UWP / ApplicationFrameHost.exe apps by AUMID via shell:AppsFolder\&lt;AUMID&gt;.
+    /// </summary>
+    public Task<BitmapSource?> GetIconForWindowAsync(
+        nint hwnd,
+        string? fallbackExePath,
+        int pixelSize,
+        string? appUserModelId,
         CancellationToken cancellationToken = default)
     {
         var requestPx = Math.Clamp(pixelSize, MinHighResIconPx, MaxHighResIconPx);
-        if (TryGetCachedIconForWindow(hwnd, fallbackExePath, requestPx, out var cached))
+        if (TryGetCachedIconForWindow(hwnd, fallbackExePath, requestPx, out var cached, appUserModelId))
             return Task.FromResult<BitmapSource?>(cached);
 
-        var dedupeKey = !string.IsNullOrWhiteSpace(fallbackExePath)
-            ? $"win:{fallbackExePath}|{hwnd}|{requestPx}"
-            : BuildWindowCacheKey(hwnd, requestPx);
+        string dedupeKey;
+        if (TryExtractExplicitAumid(fallbackExePath, appUserModelId, out var explicitAumid))
+        {
+            dedupeKey = $"win-aumid:{explicitAumid.ToLowerInvariant()}|{requestPx}";
+        }
+        else if (UwpAppIdentity.IsApplicationFrameHostPath(fallbackExePath))
+        {
+            dedupeKey = $"win-uwp:{hwnd}|{requestPx}";
+        }
+        else if (!string.IsNullOrWhiteSpace(fallbackExePath))
+        {
+            dedupeKey = $"win:{fallbackExePath}|{hwnd}|{requestPx}";
+        }
+        else
+        {
+            dedupeKey = BuildWindowCacheKey(hwnd, requestPx);
+        }
 
-        var loadTask = _inFlightLoads.GetOrAdd(dedupeKey, _ => LoadWindowIconCoreAsync(dedupeKey, hwnd, fallbackExePath, requestPx));
+        var loadTask = _inFlightLoads.GetOrAdd(
+            dedupeKey,
+            _ => LoadWindowIconCoreAsync(dedupeKey, hwnd, fallbackExePath, appUserModelId, requestPx));
         return cancellationToken.CanBeCanceled
             ? loadTask.WaitAsync(cancellationToken)
             : loadTask;
@@ -320,42 +454,18 @@ public sealed class ShellIconService : IFileOperationsService
         }
     }
 
-    private async Task<BitmapSource?> LoadWindowIconCoreAsync(string dedupeKey, nint hwnd, string? fallbackExePath, int requestPx)
+    private async Task<BitmapSource?> LoadWindowIconCoreAsync(
+        string dedupeKey,
+        nint hwnd,
+        string? fallbackExePath,
+        string? appUserModelId,
+        int requestPx)
     {
         try
         {
-            var icon = await RunOnStaWorkerAsync(
-                () =>
-                {
-                    if (!string.IsNullOrWhiteSpace(fallbackExePath) && File.Exists(fallbackExePath))
-                    {
-                        var pathKey = BuildPathCacheKey(fallbackExePath, requestPx);
-                        if (TryGetFromLru(pathKey, out var cachedExe))
-                            return cachedExe;
-
-                        var fromExe = ExtractIconForPathCore(fallbackExePath, requestPx);
-                        if (fromExe is not null)
-                        {
-                            PutInLru(pathKey, fromExe);
-                            return fromExe;
-                        }
-                    }
-
-                    if (hwnd == 0)
-                        return null;
-
-                    var winKey = BuildWindowCacheKey(hwnd, requestPx);
-                    if (TryGetFromLru(winKey, out var cachedWin))
-                        return cachedWin;
-
-                    var fromWin = ExtractIconFromWindowHandle(hwnd);
-                    if (fromWin is not null)
-                        PutInLru(winKey, fromWin);
-                    return fromWin;
-                },
+            return await RunOnStaWorkerAsync(
+                () => ExtractIconForWindowCore(hwnd, fallbackExePath, appUserModelId, requestPx),
                 CancellationToken.None).ConfigureAwait(false);
-
-            return icon;
         }
         finally
         {
@@ -380,25 +490,89 @@ public sealed class ShellIconService : IFileOperationsService
         return icon;
     }
 
-    public BitmapSource? GetIconForWindow(nint hwnd, string? fallbackExePath = null, int pixelSize = 128)
+    public BitmapSource? GetIconForWindow(
+        nint hwnd,
+        string? fallbackExePath = null,
+        int pixelSize = 128,
+        string? appUserModelId = null)
     {
         var requestPx = Math.Clamp(pixelSize, MinHighResIconPx, MaxHighResIconPx);
-        if (TryGetCachedIconForWindow(hwnd, fallbackExePath, requestPx, out var cached))
+        if (TryGetCachedIconForWindow(hwnd, fallbackExePath, requestPx, out var cached, appUserModelId))
             return cached;
 
-        if (!string.IsNullOrWhiteSpace(fallbackExePath) && File.Exists(fallbackExePath))
+        return ExtractIconForWindowCore(hwnd, fallbackExePath, appUserModelId, requestPx);
+    }
+
+    private BitmapSource? ExtractIconForWindowCore(
+        nint hwnd,
+        string? fallbackExePath,
+        string? appUserModelId,
+        int requestPx)
+    {
+        var hasExplicitAumid = TryExtractExplicitAumid(fallbackExePath, appUserModelId, out var effectiveAumid);
+        var isHostProcess = UwpAppIdentity.IsApplicationFrameHostPath(fallbackExePath);
+
+        if (!hasExplicitAumid && hwnd != 0)
         {
-            var fromExe = GetIconForPath(fallbackExePath, requestPx);
+            if (isHostProcess)
+            {
+                var resolved = UwpAppResolver.TryResolveWindowAumid(hwnd);
+                if (!string.IsNullOrEmpty(resolved))
+                    effectiveAumid = resolved;
+            }
+            else if (string.IsNullOrWhiteSpace(fallbackExePath) &&
+                     UwpAppResolver.IsApplicationFrameHostWindow(hwnd, out var hostPid))
+            {
+                isHostProcess = true;
+                var resolved = UwpAppResolver.TryResolveWindowAumid(hwnd, hostPid);
+                if (!string.IsNullOrEmpty(resolved))
+                    effectiveAumid = resolved;
+            }
+        }
+
+        if (!string.IsNullOrEmpty(effectiveAumid))
+        {
+            RememberHwndAumid(hwnd, effectiveAumid);
+            var aumidKey = BuildAumidCacheKey(effectiveAumid, requestPx);
+            if (TryGetFromLru(aumidKey, out var cachedAumidIcon))
+                return cachedAumidIcon;
+
+            var fromAumid = TryGetAppsFolderIcon(UwpAppIdentity.BuildAppsFolderPath(effectiveAumid), requestPx);
+            if (fromAumid is not null)
+            {
+                PutInLru(aumidKey, fromAumid);
+                return fromAumid;
+            }
+        }
+
+        // Never extract or cache icons from ApplicationFrameHost.exe directly.
+        if (!isHostProcess &&
+            !string.IsNullOrWhiteSpace(fallbackExePath) &&
+            !UwpAppIdentity.IsAppsFolderPath(fallbackExePath) &&
+            File.Exists(fallbackExePath))
+        {
+            var pathKey = BuildPathCacheKey(fallbackExePath, requestPx);
+            if (TryGetFromLru(pathKey, out var cachedExe))
+                return cachedExe;
+
+            var fromExe = ExtractIconForPathCore(fallbackExePath, requestPx);
             if (fromExe is not null)
+            {
+                PutInLru(pathKey, fromExe);
                 return fromExe;
+            }
         }
 
         if (hwnd == 0)
             return null;
 
+        var winKey = BuildWindowCacheKey(hwnd, requestPx);
+        if (TryGetFromLru(winKey, out var cachedWin))
+            return cachedWin;
+
         var fromWin = ExtractIconFromWindowHandle(hwnd);
         if (fromWin is not null)
-            PutInLru(BuildWindowCacheKey(hwnd, requestPx), fromWin);
+            PutInLru(winKey, fromWin);
         return fromWin;
     }
 
@@ -408,6 +582,10 @@ public sealed class ShellIconService : IFileOperationsService
         if (SystemShellCatalog.TryNormalizeShellPath(path, out var canonicalShellPath))
         {
             icon = ShellNamespaceHelper.ExtractShellClsidIcon(canonicalShellPath, requestPx);
+        }
+        else if (UwpAppIdentity.TryNormalizeAppsFolderPath(path, out var canonicalAppsFolderPath))
+        {
+            icon = TryGetAppsFolderIcon(canonicalAppsFolderPath, requestPx);
         }
         else
         {
@@ -473,6 +651,83 @@ public sealed class ShellIconService : IFileOperationsService
             || ext.Equals(".ps1", StringComparison.OrdinalIgnoreCase)
             || ext.Equals(".vbs", StringComparison.OrdinalIgnoreCase)
             || ext.Equals(".appref-ms", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static BitmapSource? TryGetAppsFolderIcon(string canonicalAppsFolderPath, int pixelSize)
+    {
+        if (!UwpAppIdentity.TryNormalizeAppsFolderPath(canonicalAppsFolderPath, out var normalizedPath))
+            return null;
+
+        NativeMethods.IShellItemImageFactory? factory = null;
+        try
+        {
+            var hr = NativeMethods.SHCreateItemFromParsingName(
+                normalizedPath,
+                0,
+                ShellItemImageFactoryGuid,
+                out factory);
+            if (hr != 0 || factory is null)
+                return null;
+
+            var size = new NativeMethods.SIZE { cx = pixelSize, cy = pixelSize };
+
+            // Primary extraction: SIIGBF_ICONONLY + high-DPI sizing -> detached frozen Pbgra32 transparent icon.
+            var icon = TryGetBitmapFromImageFactory(
+                factory,
+                size,
+                NativeMethods.SIIGBF.SIIGBF_RESIZETOFIT | NativeMethods.SIIGBF.SIIGBF_BIGGERSIZEOK | NativeMethods.SIIGBF.SIIGBF_ICONONLY,
+                requireAlphaChannel: true,
+                rejectThumbnailFrame: true);
+
+            // Secondary fallback for legacy/plated UWP tile icons without alpha or exact-size icon assets.
+            icon ??= TryGetBitmapFromImageFactory(
+                factory,
+                size,
+                NativeMethods.SIIGBF.SIIGBF_RESIZETOFIT | NativeMethods.SIIGBF.SIIGBF_ICONONLY,
+                requireAlphaChannel: false,
+                rejectThumbnailFrame: false);
+
+            if (icon is not null && icon.CanFreeze && !icon.IsFrozen)
+                icon.Freeze();
+
+            return icon;
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[ShellIconService] Failed to extract AppsFolder icon for '{normalizedPath}': {ex.Message}");
+            return null;
+        }
+        finally
+        {
+            if (factory is not null)
+                Marshal.ReleaseComObject(factory);
+        }
+    }
+
+    private static BitmapSource? TryGetBitmapFromImageFactory(
+        NativeMethods.IShellItemImageFactory factory,
+        NativeMethods.SIZE size,
+        NativeMethods.SIIGBF flags,
+        bool requireAlphaChannel,
+        bool rejectThumbnailFrame)
+    {
+        nint hBitmap = 0;
+        try
+        {
+            var hr = factory.GetImage(size, flags, out hBitmap);
+            if (hr != 0 || hBitmap == 0)
+                return null;
+
+            return IconBitmapConverter.ConvertHBitmapToBitmapSource(
+                hBitmap,
+                requireAlphaChannel: requireAlphaChannel,
+                rejectThumbnailFrame: rejectThumbnailFrame);
+        }
+        finally
+        {
+            if (hBitmap != 0)
+                NativeMethods.DeleteObject(hBitmap);
+        }
     }
 
     private static BitmapSource? TryGetShellItemBitmap(string path, int pixelSize)
@@ -594,6 +849,18 @@ public sealed class ShellIconService : IFileOperationsService
         if (SystemShellCatalog.TryNormalizeShellPath(path, out var canonicalShellPath))
         {
             ShellNamespaceHelper.LaunchShellClsid(canonicalShellPath);
+            return;
+        }
+
+        if (UwpAppIdentity.TryNormalizeAppsFolderPath(path, out var canonicalAppsFolderPath))
+        {
+            var uwpPsi = new ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                UseShellExecute = false
+            };
+            uwpPsi.ArgumentList.Add(canonicalAppsFolderPath);
+            using var _ = Process.Start(uwpPsi);
             return;
         }
 
