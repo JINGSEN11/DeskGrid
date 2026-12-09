@@ -110,8 +110,17 @@ internal static partial class NativeMethods
     public const uint SHGFI_DISPLAYNAME = 0x000000200;
     public const uint SHGFI_LARGEICON = 0x000000000;
     public const uint SHGFI_USEFILEATTRIBUTES = 0x000000010;
+    public const uint SHGFI_SYSICONINDEX = 0x000004000;
     public const uint FILE_ATTRIBUTE_DIRECTORY = 0x00000010;
     public const uint FILE_ATTRIBUTE_NORMAL = 0x00000080;
+
+    public const int SHIL_LARGE = 0x0;
+    public const int SHIL_EXTRALARGE = 0x2;
+    public const int SHIL_JUMBO = 0x4;
+    public const uint ILD_TRANSPARENT = 0x00000001;
+
+    public const uint BI_RGB = 0;
+    public const uint DIB_RGB_COLORS = 0;
 
     public const uint SHERB_NOCONFIRMATION = 0x00000001;
     public const uint SHERB_NOPROGRESSUI = 0x00000002;
@@ -255,6 +264,34 @@ internal static partial class NativeMethods
         public int cy;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct BITMAP
+    {
+        public int bmType;
+        public int bmWidth;
+        public int bmHeight;
+        public int bmWidthBytes;
+        public ushort bmPlanes;
+        public ushort bmBitsPixel;
+        public nint bmBits;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct BITMAPINFOHEADER
+    {
+        public uint biSize;
+        public int biWidth;
+        public int biHeight;
+        public ushort biPlanes;
+        public ushort biBitCount;
+        public uint biCompression;
+        public uint biSizeImage;
+        public int biXPelsPerMeter;
+        public int biYPelsPerMeter;
+        public uint biClrUsed;
+        public uint biClrImportant;
+    }
+
     [StructLayout(LayoutKind.Sequential, Pack = 1)]
     public struct DWM_THUMBNAIL_PROPERTIES
     {
@@ -318,6 +355,21 @@ internal static partial class NativeMethods
     {
         [PreserveSig]
         int GetImage(SIZE size, SIIGBF flags, out nint phbm);
+    }
+
+    [ComImport]
+    [Guid("46EB5926-582E-4017-9FDF-E8998DAA0950")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IImageList
+    {
+        [PreserveSig] int Add(nint hbmImage, nint hbmMask, ref int pi);
+        [PreserveSig] int ReplaceIcon(int i, nint hicon, ref int pi);
+        [PreserveSig] int SetOverlayImage(int iImage, int iOverlay);
+        [PreserveSig] int Replace(int i, nint hbmImage, nint hbmMask);
+        [PreserveSig] int AddMasked(nint hbmImage, int crMask, ref int pi);
+        [PreserveSig] int Draw(nint pimldp);
+        [PreserveSig] int Remove(int i);
+        [PreserveSig] int GetIcon(int i, uint flags, out nint picon);
     }
 
     [ComImport]
@@ -551,6 +603,26 @@ internal static partial class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool DeleteObject(nint hObject);
 
+    [DllImport("gdi32.dll", EntryPoint = "GetObjectW")]
+    public static extern int GetObject(nint hObject, int cbBuffer, ref BITMAP lpvObject);
+
+    [DllImport("gdi32.dll")]
+    public static extern nint CreateCompatibleDC(nint hdc);
+
+    [DllImport("gdi32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool DeleteDC(nint hdc);
+
+    [DllImport("gdi32.dll")]
+    public static extern int GetDIBits(
+        nint hdc,
+        nint hbm,
+        uint start,
+        uint cLines,
+        byte[] lpvBits,
+        ref BITMAPINFOHEADER lpbmi,
+        uint usage);
+
     [DllImport("dwmapi.dll")]
     public static extern int DwmSetWindowAttribute(nint hwnd, int dwAttribute, ref int pvAttribute, int cbAttribute);
 
@@ -620,6 +692,12 @@ internal static partial class NativeMethods
         ref SHFILEINFO psfi,
         uint cbFileInfo,
         uint uFlags);
+
+    [DllImport("shell32.dll", EntryPoint = "#727")]
+    public static extern int SHGetImageList(
+        int iImageList,
+        ref Guid riid,
+        [MarshalAs(UnmanagedType.Interface)] out IImageList? ppv);
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "SHEmptyRecycleBinW")]
     public static extern int SHEmptyRecycleBin(

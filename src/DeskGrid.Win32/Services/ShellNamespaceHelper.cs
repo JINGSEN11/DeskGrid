@@ -1,8 +1,6 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using System.Windows;
-using System.Windows.Interop;
 using System.Windows.Media.Imaging;
 using DeskGrid.Core.Services;
 using DeskGrid.Win32.Interop;
@@ -53,6 +51,7 @@ public static class ShellNamespaceHelper
             if (requestedSize > HighResThresholdPx)
                 icon = TryExtractHighResIconFromPidl(pidl, requestedSize, canonicalShellPath);
 
+            icon ??= TryExtractImageListIconFromPidl(pidl, requestedSize, canonicalShellPath);
             icon ??= TryExtractShGetFileInfoIconFromPidl(pidl, canonicalShellPath);
 
             if (icon is not null && icon.CanFreeze && !icon.IsFrozen)
@@ -289,14 +288,10 @@ public static class ShellNamespaceHelper
                 return null;
             }
 
-            var source = Imaging.CreateBitmapSourceFromHBitmap(
+            return IconBitmapConverter.ConvertHBitmapToBitmapSource(
                 hBitmap,
-                nint.Zero,
-                Int32Rect.Empty,
-                BitmapSizeOptions.FromEmptyOptions());
-            if (source.CanFreeze && !source.IsFrozen)
-                source.Freeze();
-            return source;
+                requireAlphaChannel: true,
+                rejectThumbnailFrame: true);
         }
         catch (Exception ex)
         {
@@ -310,6 +305,29 @@ public static class ShellNamespaceHelper
 
             if (factory is not null)
                 Marshal.ReleaseComObject(factory);
+        }
+    }
+
+    private static BitmapSource? TryExtractImageListIconFromPidl(nint pidl, int pixelSize, string canonicalShellPath)
+    {
+        var shfi = new NativeMethods.SHFILEINFO();
+        try
+        {
+            var res = NativeMethods.SHGetFileInfo(
+                pidl,
+                0,
+                ref shfi,
+                (uint)Marshal.SizeOf<NativeMethods.SHFILEINFO>(),
+                NativeMethods.SHGFI_PIDL | NativeMethods.SHGFI_SYSICONINDEX);
+            if (res == 0)
+                return null;
+
+            return IconBitmapConverter.TryExtractFromSystemImageList(shfi.iIcon, pixelSize);
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[ShellNamespaceHelper] ImageList PIDL icon extraction failed for '{canonicalShellPath}': {ex}");
+            return null;
         }
     }
 
@@ -331,13 +349,7 @@ public static class ShellNamespaceHelper
                 return null;
             }
 
-            var bmp = Imaging.CreateBitmapSourceFromHIcon(
-                shfi.hIcon,
-                Int32Rect.Empty,
-                BitmapSizeOptions.FromEmptyOptions());
-            if (bmp.CanFreeze && !bmp.IsFrozen)
-                bmp.Freeze();
-            return bmp;
+            return IconBitmapConverter.ConvertHIconToBitmapSource(shfi.hIcon);
         }
         catch (Exception ex)
         {

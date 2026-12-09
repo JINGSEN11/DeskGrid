@@ -3,9 +3,6 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Windows;
-using System.Windows.Interop;
-using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using DeskGrid.Core.Abstractions;
 using DeskGrid.Core.Services;
@@ -415,6 +412,7 @@ public sealed class ShellIconService : IFileOperationsService
         else
         {
             icon = TryGetShellItemBitmap(path, requestPx)
+                ?? TryGetShellImageListIcon(path, requestPx)
                 ?? TryGetShGetFileInfoIcon(path);
         }
 
@@ -440,16 +438,8 @@ public sealed class ShellIconService : IFileOperationsService
         if (hIcon == 0)
             return null;
 
-        try
-        {
-            var bmp = Imaging.CreateBitmapSourceFromHIcon(hIcon, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
-            if (bmp.CanFreeze) bmp.Freeze();
-            return bmp;
-        }
-        catch
-        {
-            return null;
-        }
+        // Shared window/class icon handle is owned by the target window/class; do not call DestroyIcon.
+        return IconBitmapConverter.ConvertHIconToBitmapSource(hIcon);
     }
 
     private static nint QueryWindowIconNonBlocking(nint hwnd, nint iconType)
@@ -465,10 +455,37 @@ public sealed class ShellIconService : IFileOperationsService
         return ok != 0 ? (nint)result : 0;
     }
 
+    private static bool IsIconOnlyFileExtension(string path)
+    {
+        var ext = Path.GetExtension(path);
+        if (string.IsNullOrEmpty(ext))
+            return false;
+
+        return ext.Equals(".lnk", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".url", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".exe", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".ico", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".dll", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".bat", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".cmd", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".com", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".msi", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".ps1", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".vbs", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".appref-ms", StringComparison.OrdinalIgnoreCase);
+    }
+
     private static BitmapSource? TryGetShellItemBitmap(string path, int pixelSize)
     {
-        if (!File.Exists(path) && !Directory.Exists(path))
+        var isDirectory = Directory.Exists(path);
+        var isFile = !isDirectory && File.Exists(path);
+        if (!isDirectory && !isFile)
             return null;
+
+        // Directories (including custom-icon folders and system folders) and shortcuts/executables
+        // must request SIIGBF_ICONONLY so Windows returns a clean transparent icon rather than a
+        // thumbnail-cache folder preview with opaque/white-card artifacts.
+        var iconOnly = isDirectory || IsIconOnlyFileExtension(path);
 
         nint hBitmap = 0;
         try
@@ -481,17 +498,17 @@ public sealed class ShellIconService : IFileOperationsService
             {
                 var size = new NativeMethods.SIZE { cx = pixelSize, cy = pixelSize };
                 var flags = NativeMethods.SIIGBF.SIIGBF_RESIZETOFIT | NativeMethods.SIIGBF.SIIGBF_BIGGERSIZEOK;
+                if (iconOnly)
+                    flags |= NativeMethods.SIIGBF.SIIGBF_ICONONLY;
+
                 hr = factory.GetImage(size, flags, out hBitmap);
                 if (hr != 0 || hBitmap == 0)
                     return null;
 
-                var source = Imaging.CreateBitmapSourceFromHBitmap(
+                return IconBitmapConverter.ConvertHBitmapToBitmapSource(
                     hBitmap,
-                    nint.Zero,
-                    Int32Rect.Empty,
-                    BitmapSizeOptions.FromEmptyOptions());
-                if (source.CanFreeze) source.Freeze();
-                return source;
+                    requireAlphaChannel: iconOnly,
+                    rejectThumbnailFrame: iconOnly);
             }
             finally
             {
@@ -509,6 +526,34 @@ public sealed class ShellIconService : IFileOperationsService
         }
     }
 
+    private static BitmapSource? TryGetShellImageListIcon(string path, int pixelSize)
+    {
+        var shfi = new NativeMethods.SHFILEINFO();
+        var flags = NativeMethods.SHGFI_SYSICONINDEX;
+        uint attrs = 0;
+
+        if (!File.Exists(path) && !Directory.Exists(path))
+        {
+            flags |= NativeMethods.SHGFI_USEFILEATTRIBUTES;
+            attrs = string.IsNullOrEmpty(Path.GetExtension(path))
+                ? NativeMethods.FILE_ATTRIBUTE_DIRECTORY
+                : NativeMethods.FILE_ATTRIBUTE_NORMAL;
+        }
+
+        try
+        {
+            var res = NativeMethods.SHGetFileInfo(path, attrs, ref shfi, (uint)Marshal.SizeOf(shfi), flags);
+            if (res == 0)
+                return null;
+
+            return IconBitmapConverter.TryExtractFromSystemImageList(shfi.iIcon, pixelSize);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     private static BitmapSource? TryGetShGetFileInfoIcon(string path)
     {
         var shfi = new NativeMethods.SHFILEINFO();
@@ -518,7 +563,9 @@ public sealed class ShellIconService : IFileOperationsService
         if (!File.Exists(path) && !Directory.Exists(path))
         {
             flags |= NativeMethods.SHGFI_USEFILEATTRIBUTES;
-            attrs = NativeMethods.FILE_ATTRIBUTE_NORMAL;
+            attrs = string.IsNullOrEmpty(Path.GetExtension(path))
+                ? NativeMethods.FILE_ATTRIBUTE_DIRECTORY
+                : NativeMethods.FILE_ATTRIBUTE_NORMAL;
         }
 
         NativeMethods.SHGetFileInfo(path, attrs, ref shfi, (uint)Marshal.SizeOf(shfi), flags);
@@ -527,9 +574,7 @@ public sealed class ShellIconService : IFileOperationsService
 
         try
         {
-            var bmp = Imaging.CreateBitmapSourceFromHIcon(shfi.hIcon, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
-            if (bmp.CanFreeze) bmp.Freeze();
-            return bmp;
+            return IconBitmapConverter.ConvertHIconToBitmapSource(shfi.hIcon);
         }
         catch
         {
