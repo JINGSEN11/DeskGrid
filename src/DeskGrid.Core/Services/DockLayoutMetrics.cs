@@ -61,7 +61,7 @@ public readonly record struct DockLayoutMetrics(
     public const double MaxScale = 1.30;
     public const double DefaultScale = 1.00;
     public const double ReferenceIconSize = 40.0;
-    public const double MinAdaptiveScale = 0.48;
+    public const double MinAdaptiveScale = 0.40;
 
     public static double ClampScale(double dockScale)
     {
@@ -161,7 +161,8 @@ public readonly record struct DockLayoutMetrics(
         bool clockShowDate = true,
         bool clockShowSeconds = false,
         bool clockUse24Hour = true,
-        int quickToolCount = 4)
+        int quickToolCount = 4,
+        int systemIconCount = 2)
     {
         var baseScale = ClampScale(requestedDockScale);
         var safeRequestedMag = double.IsFinite(requestedMaxMagnificationScale)
@@ -174,6 +175,7 @@ public readonly record struct DockLayoutMetrics(
         var safePinned = Math.Max(0, pinnedCount);
         var safeRunning = Math.Max(0, runningCount);
         var safeTools = Math.Max(0, quickToolCount);
+        var safeSystemIcons = Math.Max(0, systemIconCount);
 
         var unconstrained = CalculateInternal(
             baseScale,
@@ -191,7 +193,8 @@ public readonly record struct DockLayoutMetrics(
             showClock,
             clockShowDate,
             clockShowSeconds,
-            clockUse24Hour);
+            clockUse24Hour,
+            safeSystemIcons);
 
         if (!double.IsFinite(axisWorkAreaDip) || axisWorkAreaDip <= 200.0)
         {
@@ -244,7 +247,8 @@ public readonly record struct DockLayoutMetrics(
             showClock,
             clockShowDate,
             clockShowSeconds,
-            clockUse24Hour);
+            clockUse24Hour,
+            safeSystemIcons);
 
         if (tightLength <= maxAllowedPillLength)
         {
@@ -271,7 +275,8 @@ public readonly record struct DockLayoutMetrics(
                 showClock,
                 clockShowDate,
                 clockShowSeconds,
-                clockUse24Hour);
+                clockUse24Hour,
+                safeSystemIcons);
 
             return new DockConstrainedLayoutResult(
                 Metrics: compactMetrics,
@@ -319,7 +324,8 @@ public readonly record struct DockLayoutMetrics(
                 showClock,
                 clockShowDate,
                 clockShowSeconds,
-                clockUse24Hour);
+                clockUse24Hour,
+                safeSystemIcons);
 
             if (fittedLength <= maxAllowedPillLength || fitScale <= MinAdaptiveScale + 0.001)
                 break;
@@ -350,7 +356,8 @@ public readonly record struct DockLayoutMetrics(
         bool showClock,
         bool clockShowDate = true,
         bool clockShowSeconds = false,
-        bool clockUse24Hour = true)
+        bool clockUse24Hour = true,
+        int systemIconCount = 0)
     {
         var pillBorder = 2.0;
         var pillPadding = 2.0 * m.PillPaddingHorizontal;
@@ -365,6 +372,11 @@ public readonly record struct DockLayoutMetrics(
         var pinnedLen = Math.Max(0, pinnedCount) * slotStep;
         var runningDividerLen = runningCount > 0 ? (1.0 + 2.0 * m.DividerHorizontalMargin) : 0.0;
         var runningLen = Math.Max(0, runningCount) * slotStep;
+
+        var systemIconsDividerLen = systemIconCount > 0 ? (1.0 + 2.0 * m.DividerHorizontalMargin) : 0.0;
+        var systemIconsLen = systemIconCount > 0
+            ? systemIconCount * m.ToolButtonSize + Math.Max(0, systemIconCount - 1) * m.ToolButtonSpacing
+            : 0.0;
 
         var clockDividerLen = showClock ? (1.0 + 2.0 * m.DividerHorizontalMargin) : 0.0;
         var clockLen = 0.0;
@@ -387,7 +399,7 @@ public readonly record struct DockLayoutMetrics(
             }
         }
 
-        return Math.Ceiling(pillBorder + pillPadding + toolsLen + toolsDividerLen + pinnedLen + runningDividerLen + runningLen + clockDividerLen + clockLen);
+        return Math.Ceiling(pillBorder + pillPadding + toolsLen + toolsDividerLen + pinnedLen + runningDividerLen + runningLen + systemIconsDividerLen + systemIconsLen + clockDividerLen + clockLen);
     }
 
     private static DockLayoutMetrics CalculateInternal(
@@ -416,8 +428,8 @@ public readonly record struct DockLayoutMetrics(
         var indicatorMultiWidth = Math.Round(12.0 * safeScale, 1);
         var indicatorSingleWidth = Math.Round(5.0 * safeScale, 1);
 
-        var toolButtonSize = Math.Round(Math.Max(24.0, 38.0 * safeScale));
-        var toolButtonFontSize = Math.Round(Math.Max(11.5, 16.0 * safeScale), 1);
+        var toolButtonSize = Math.Round(Math.Max(20.0, 38.0 * safeScale));
+        var toolButtonFontSize = Math.Round(Math.Max(10.5, 16.0 * safeScale), 1);
         var toolButtonSpacing = Math.Round(Math.Max(1.0, 3.0 * safeScale * safeSpacing), 1);
 
         var dividerHeight = Math.Round(Math.Max(18.0, 28.0 * safeScale));

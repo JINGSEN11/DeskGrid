@@ -46,6 +46,36 @@ public static class DwmBackdropService
         }
     }
 
+    /// <summary>
+    /// Configures a borderless Win11 floating popup window with native DWM Acrylic
+    /// (DWMSBT_TRANSIENTWINDOW = 3), Win11 rounded corners (DWMWCP_ROUND = 2),
+    /// and full-window client glass frame extension.
+    /// </summary>
+    public static void ApplyAcrylicPopupChrome(nint hwnd, bool isDarkMode)
+    {
+        if (hwnd == 0) return;
+
+        var exStyle = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE);
+        exStyle = (exStyle | NativeMethods.WS_EX_TOOLWINDOW) & ~NativeMethods.WS_EX_APPWINDOW;
+        NativeMethods.SetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE, exStyle);
+
+        var margins = new NativeMethods.MARGINS
+        {
+            cxLeftWidth = -1,
+            cxRightWidth = -1,
+            cyTopHeight = -1,
+            cyBottomHeight = -1
+        };
+        NativeMethods.DwmExtendFrameIntoClientArea(hwnd, ref margins);
+
+        ApplyWindowChrome(
+            hwnd,
+            BackdropPreference.Acrylic,
+            isDarkMode,
+            roundedCorners: true,
+            applySystemBackdrop: true);
+    }
+
     public static void ApplyWin10AcrylicFallback(nint hwnd, bool isDarkMode)
     {
         var accent = new NativeMethods.ACCENT_POLICY

@@ -11,7 +11,7 @@
     <AssemblyName>DeskGrid</AssemblyName>
     <RootNamespace>DeskGrid.App</RootNamespace>
     <Product>DeskGrid</Product>
-    <Version>0.3.2</Version>
+    <Version>0.3.3</Version>
     <Authors>JINGSEN11</Authors>
     <Description>Lightweight open-source Windows desktop organizer and Fluent Dock.</Description>
     <Copyright>Copyright (c) 2026 JINGSEN11</Copyright>

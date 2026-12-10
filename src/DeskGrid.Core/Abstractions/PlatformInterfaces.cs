@@ -26,6 +26,7 @@ public interface INativeDesktopIconService
 public interface ITaskbarService : IDisposable
 {
     bool IsHiddenByApp { get; }
+    bool IsTaskbarCurrentlyVisible();
     void SetTaskbarHidden(bool hidden);
     void RestoreTaskbar();
     void RestoreIfHidden();

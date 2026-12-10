@@ -1,0 +1,49 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- ====================================================================== -->
+    <!-- DeskGrid Minimalist Monochrome Vector Icon Geometries                  -->
+    <!-- Designed to match Segoe Fluent Icons (+, settings, grid) stroke weight -->
+    <!-- with zero background tile, zero gradient, and zero border.             -->
+    <!-- ====================================================================== -->
+
+    <!-- Windows 11 Start Menu (minimalist 4-pane grid, 16x16 coordinate space) -->
+    <Geometry x:Key="DgStartMenuIconGeometry">
+        M 1.5,1.5 L 7.2,1.5 L 7.2,7.2 L 1.5,7.2 Z
+        M 8.8,1.5 L 14.5,1.5 L 14.5,7.2 L 8.8,7.2 Z
+        M 1.5,8.8 L 7.2,8.8 L 7.2,14.5 L 1.5,14.5 Z
+        M 8.8,8.8 L 14.5,8.8 L 14.5,14.5 L 8.8,14.5 Z
+    </Geometry>
+
+    <!-- Desktop Icons Visible (minimalist open eye, 24x24 coordinate space) -->
+    <Geometry x:Key="DgIconDesktopIconsVisible">
+        M 2,12 C 4.8,6.8 8.2,4.5 12,4.5 C 15.8,4.5 19.2,6.8 22,12 C 19.2,17.2 15.8,19.5 12,19.5 C 8.2,19.5 4.8,17.2 2,12 Z
+        M 12,9 A 3,3 0 1,0 12,15 A 3,3 0 1,0 12,9 Z
+    </Geometry>
+
+    <!-- Desktop Icons Hidden (minimalist eye with diagonal slash, 24x24 coordinate space) -->
+    <Geometry x:Key="DgIconDesktopIconsHidden">
+        M 2,12 C 4.8,6.8 8.2,4.5 12,4.5 C 15.8,4.5 19.2,6.8 22,12 C 19.2,17.2 15.8,19.5 12,19.5 C 8.2,19.5 4.8,17.2 2,12 Z
+        M 12,9 A 3,3 0 1,0 12,15 A 3,3 0 1,0 12,9 Z
+        M 20,4 L 4,20
+    </Geometry>
+
+    <!-- Control Center (minimalist dual slider toggle lines, 18x18 coordinate space) -->
+    <!-- Top row (Y=5): rail + right circular knob + stub -->
+    <!-- Bottom row (Y=13): stub + left circular knob + rail -->
+    <Geometry x:Key="DgControlCenterIconGeometry">
+        M 1.5,5.0 L 10.0,5.0
+        M 10.0,5.0 A 2.5,2.5 0 1 1 15.0,5.0 A 2.5,2.5 0 1 1 10.0,5.0
+        M 15.0,5.0 L 16.5,5.0
+        M 1.5,13.0 L 3.0,13.0
+        M 3.0,13.0 A 2.5,2.5 0 1 1 8.0,13.0 A 2.5,2.5 0 1 1 3.0,13.0
+        M 8.0,13.0 L 16.5,13.0
+    </Geometry>
+
+    <!-- Dock Clock (minimalist circle + hands, 24x24 coordinate space) -->
+    <Geometry x:Key="DgIconDockClockGeometry">
+        M 12,3 A 9,9 0 1,0 12,21 A 9,9 0 1,0 12,3 Z
+        M 12,7.5 L 12,12 L 15.8,14.2
+    </Geometry>
+
+</ResourceDictionary>

@@ -5,7 +5,7 @@
 **面向 Windows 11（兼顾 Windows 10）的开源轻量桌面整理助手与增强型 Fluent Dock 栏**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-v0.3.1-0A84FF)](https://github.com/JINGSEN11/DeskGrid/releases)
+[![Version](https://img.shields.io/badge/Version-v0.3.3-0A84FF)](https://github.com/JINGSEN11/DeskGrid/releases)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2011%20%7C%2010-0078D4?logo=windows)](https://www.microsoft.com/windows)
 [![.NET](https://img.shields.io/badge/.NET-10.0%20LTS-512BD4?logo=dotnet)](https://dotnet.microsoft.com/)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero%203rd--Party-success)](#技术特点)
@@ -51,6 +51,16 @@
 - **Win11 25H2 隐藏加固与安全退出恢复**：支持彻底隐藏 Windows 原生任务栏（适配 Win11 25H2 Build 26200 消除底部残影），通过系统托盘或设置页左下角「**安全退出**」关闭时自动恢复系统原生任务栏与桌面图标（同时保留用户的隐藏偏好供下次启动恢复），异常崩溃重启亦会自动检测并恢复。
 
 ## 版本更新日志
+
+### v0.3.3
+- **新增**：DeskGrid 专属风格 **Win11 原生 DWM 亚克力 Bento 控制中心（`ControlCenterWindow`）**——采用 `DWMSBT_TRANSIENTWINDOW` 亚克力毛玻璃、`DWMWCP_ROUND` 原生圆角与 `1px #33FFFFFF` 微光内描边，集成顶部电池状态胶囊（无电池台式机自动隐藏）与设置快捷入口、2×2 Bento 磁贴、独立主副屏系统任务栏开关条，以及无圆形拖把极简圆角填充条（Pill Slider）。
+- **新增**：**专注模式（一键净面）**——一键联动隐藏/恢复原生桌面图标、系统任务栏与 DeskGrid 桌面盒子，开启前自动记录三项状态快照，退出时严格仅恢复开启前原本可见的元素。
+- **新增**：控制中心 **Dock 时钟显隐切换**、**蓝牙射频状态实时探测与左键快速开关（右键直达蓝牙设置）**、**CoreAudio 主音量控制与右侧音量合成器快捷入口（`ms-settings:apps-volume`）**，以及兼容 WMI 内屏与 DDC/CI 外接屏的**自适应亮度调节条**（不支持的显示器自动折叠隐藏）。
+- **优化**：重构 Dock 左右极简单色线性矢量图标布局（左侧：`[小眼睛(原生桌面图标)] [网格(桌面盒子)] [+] [⚙]`；右侧：`[Win11 开始菜单] [控制中心] | [时钟]`），消除按钮虚线焦点框，时钟支持等宽数字对齐（`Tabular`），同步升级 `WorkerW` 句柄遍历与 250ms 失焦互锁防抖及高 DPI 精准定位。
+
+### v0.3.2
+- **新增**：Dock 运行中应用改为鼠标悬停触发多窗口实时缩略图预览（含防抖、横向快速切换与关闭宽限期）。
+- **修复**：修复文件夹/快捷方式透明背景白边问题与 `ApplicationFrameHost` UWP 系统应用 AUMID 识别和图标提取问题。
 
 ### v0.3.1
 - **新增**：Dock 栏与虚拟桌面盒子支持 Windows 系统图标（`此电脑`、`回收站`、`控制面板`、`网络`、`用户文件夹`），完整支持 Shell 命名空间规范化解析（`shell:::{CLSID}`）、系统图标异步提取、桌面直接拖拽与系统图标右键快捷菜单。

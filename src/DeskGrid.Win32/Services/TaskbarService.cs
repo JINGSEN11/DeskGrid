@@ -43,6 +43,21 @@ public sealed class TaskbarService : ITaskbarService
 
     public bool IsHiddenByApp => _isHiddenByApp;
 
+    public bool IsTaskbarCurrentlyVisible()
+    {
+        lock (_lock)
+        {
+            if (_isHiddenByApp)
+                return false;
+        }
+
+        var windows = FindTaskbarWindows();
+        if (windows.Count == 0)
+            return false;
+
+        return windows.Any(NativeMethods.IsWindowVisible);
+    }
+
     public TaskbarService(string configDirectory)
     {
         _sentinelFilePath = Path.Combine(configDirectory, PrimarySentinelFileName);

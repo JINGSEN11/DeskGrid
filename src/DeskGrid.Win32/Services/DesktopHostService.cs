@@ -38,6 +38,7 @@ public sealed class DesktopHostService : IDisposable
 
     public static (nint DesktopHostParent, nint DefView, nint SysListView) FindDesktopShellWindows()
     {
+        // Step 1: Check standard Progman host first.
         var progman = NativeMethods.FindWindow("Progman", null);
         if (progman != 0)
         {
@@ -49,7 +50,20 @@ public sealed class DesktopHostService : IDisposable
             }
         }
 
-        nint foundWorker = 0;
+        // Step 2: Explicitly iterate all top-level WorkerW windows (Win11 / dynamic wallpaper compatibility).
+        nint workerW = 0;
+        while ((workerW = NativeMethods.FindWindowEx(0, workerW, "WorkerW", null)) != 0)
+        {
+            var defView = NativeMethods.FindWindowEx(workerW, 0, "SHELLDLL_DefView", null);
+            if (defView != 0)
+            {
+                var listView = NativeMethods.FindWindowEx(defView, 0, "SysListView32", null);
+                return (workerW, defView, listView);
+            }
+        }
+
+        // Step 3: Broad fallback across all top-level windows if hosted by another shell class.
+        nint foundHost = 0;
         nint foundDefView = 0;
         nint foundListView = 0;
 
@@ -58,7 +72,7 @@ public sealed class DesktopHostService : IDisposable
             var defView = NativeMethods.FindWindowEx(hwnd, 0, "SHELLDLL_DefView", null);
             if (defView != 0)
             {
-                foundWorker = hwnd;
+                foundHost = hwnd;
                 foundDefView = defView;
                 foundListView = NativeMethods.FindWindowEx(defView, 0, "SysListView32", null);
                 return false;
@@ -66,7 +80,7 @@ public sealed class DesktopHostService : IDisposable
             return true;
         }, 0);
 
-        return (foundWorker, foundDefView, foundListView);
+        return (foundHost, foundDefView, foundListView);
     }
 
     /// <summary>

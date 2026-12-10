@@ -41,7 +41,8 @@ public static class SystemShellMenuHelper
     public static MenuItem CreateEmptyRecycleBinMenuItem(
         ShellIconService shellService,
         Action? onDialogOpening = null,
-        Action? onDialogClosed = null)
+        Action? onDialogClosed = null,
+        Action? onEmptied = null)
     {
         ArgumentNullException.ThrowIfNull(shellService);
 
@@ -72,7 +73,12 @@ public static class SystemShellMenuHelper
 
             switch (result)
             {
+                case EmptyRecycleBinResult.Emptied:
+                    onEmptied?.Invoke();
+                    break;
+
                 case EmptyRecycleBinResult.AlreadyEmpty:
+                    onEmptied?.Invoke();
                     ShowProtectedDialog(
                         "回收站已经是空的。",
                         "DeskGrid",

@@ -399,7 +399,8 @@ public sealed class IconTransparencyTests
 
             GC.Collect();
             GC.WaitForPendingFinalizers();
-            var proc = Process.GetCurrentProcess().Handle;
+            using var currentProcess = Process.GetCurrentProcess();
+            var proc = currentProcess.Handle;
             var gdiBefore = GetGuiResources(proc, GR_GDIOBJECTS);
             var userBefore = GetGuiResources(proc, GR_USEROBJECTS);
 

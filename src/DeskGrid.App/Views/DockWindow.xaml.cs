@@ -34,6 +34,9 @@ public partial class DockWindow : Window
     private readonly Action _onOpenSettings;
     private readonly Action _onShowSystemTaskbar;
     private readonly Action _onSafeExit;
+    private readonly Action<FrameworkElement, FrameworkElement, DisplayMonitorInfo>? _onToggleControlCenter;
+    private readonly Action? _onHideControlCenter;
+    private readonly Func<Window, bool>? _isControlCenterOpenOnDock;
 
     private readonly DispatcherTimer _clockTimer;
     private readonly DispatcherTimer _hoverPreviewOpenTimer;
@@ -102,6 +105,7 @@ public partial class DockWindow : Window
         _isPowerConfirmDialogOpen ||
         (_activeContextMenu is { IsOpen: true }) ||
         HasActiveWindowPreviewPopup ||
+        (_isControlCenterOpenOnDock?.Invoke(this) == true) ||
         _isDragging;
 
     public DockWindow(
@@ -117,7 +121,10 @@ public partial class DockWindow : Window
         Action onShowSystemTaskbar,
         Action onSafeExit,
         DisplayMonitorInfo? targetMonitor = null,
-        DesktopHostService? desktopHost = null)
+        DesktopHostService? desktopHost = null,
+        Action<FrameworkElement, FrameworkElement, DisplayMonitorInfo>? onToggleControlCenter = null,
+        Action? onHideControlCenter = null,
+        Func<Window, bool>? isControlCenterOpenOnDock = null)
     {
         InitializeComponent();
 
@@ -133,6 +140,9 @@ public partial class DockWindow : Window
         _onOpenSettings = onOpenSettings;
         _onShowSystemTaskbar = onShowSystemTaskbar;
         _onSafeExit = onSafeExit;
+        _onToggleControlCenter = onToggleControlCenter;
+        _onHideControlCenter = onHideControlCenter;
+        _isControlCenterOpenOnDock = isControlCenterOpenOnDock;
         _targetMonitor = targetMonitor ?? DisplayMonitorService.GetPrimaryMonitor();
         Topmost = _appConfig.Dock.LayerMode != DockLayerMode.DesktopOnly;
         WindowStartupLocation = WindowStartupLocation.Manual;
@@ -292,6 +302,8 @@ public partial class DockWindow : Window
         ClosePowerMenuPopup(resetClockHighlight: true);
         CloseActiveContextMenu();
         DismissActiveWindowPopup();
+        if (_isControlCenterOpenOnDock?.Invoke(this) == true)
+            _onHideControlCenter?.Invoke();
     }
 
     public void SetTargetMonitor(DisplayMonitorInfo monitor, bool smoothTransition = false)
@@ -408,7 +420,9 @@ public partial class DockWindow : Window
             showClock: _appConfig.Dock.ShowDockClock,
             clockShowDate: _appConfig.Dock.ClockShowDate,
             clockShowSeconds: _appConfig.Dock.ClockShowSeconds,
-            clockUse24Hour: _appConfig.Dock.ClockUse24Hour);
+            clockUse24Hour: _appConfig.Dock.ClockUse24Hour,
+            quickToolCount: 4,
+            systemIconCount: 2);
 
         _effectiveMaxMagnificationScale = constrained.EffectiveMaxMagnificationScale;
         return constrained.Metrics;
@@ -552,8 +566,28 @@ public partial class DockWindow : Window
         ApplyToolButtonMetrics(NewBoxButton, m, isFirst: false, isVertical);
         ApplyToolButtonMetrics(SettingsButton, m, isFirst: false, isVertical);
 
+        var nativeIconsGlyphSize = Math.Round(Math.Max(13.0, m.ToolButtonFontSize * 1.12), 1);
+        ToggleNativeIconsViewbox.Width = nativeIconsGlyphSize;
+        ToggleNativeIconsViewbox.Height = nativeIconsGlyphSize;
+
+        SystemIconsPanel.Orientation = isVertical ? Orientation.Vertical : Orientation.Horizontal;
+        SystemIconsPanel.HorizontalAlignment = HorizontalAlignment.Center;
+        SystemIconsPanel.VerticalAlignment = VerticalAlignment.Center;
+
+        ApplyToolButtonMetrics(StartMenuButton, m, isFirst: true, isVertical);
+        ApplyToolButtonMetrics(ControlCenterButton, m, isFirst: false, isVertical);
+
+        var startGlyphSize = Math.Round(Math.Max(11.0, m.ToolButtonFontSize * 0.94), 1);
+        StartMenuIconPath.Width = startGlyphSize;
+        StartMenuIconPath.Height = startGlyphSize;
+
+        var ccGlyphSize = Math.Round(Math.Max(12.0, m.ToolButtonFontSize), 1);
+        ControlCenterIconPath.Width = ccGlyphSize;
+        ControlCenterIconPath.Height = ccGlyphSize;
+
         ApplyDividerMetrics(QuickToolsDivider, m, isVertical);
         ApplyDividerMetrics(RunningDivider, m, isVertical);
+        ApplyDividerMetrics(SystemIconsDivider, m, isVertical);
         ApplyDividerMetrics(ClockDivider, m, isVertical);
 
         if (isVertical)
@@ -751,7 +785,10 @@ public partial class DockWindow : Window
     public void UpdateQuickToolStates()
     {
         var nativeVisible = _nativeIcons.AreIconsVisible();
-        ToggleNativeIconsButton.Content = nativeVisible ? "\uE7B3" : "\uED1A";
+        var nativeGeometryKey = nativeVisible ? "DgIconDesktopIconsVisible" : "DgIconDesktopIconsHidden";
+        if (TryFindResource(nativeGeometryKey) is Geometry nativeGeometry)
+            ToggleNativeIconsPath.Data = nativeGeometry;
+
         ToggleNativeIconsButton.Foreground = nativeVisible
             ? (Brush)FindResource("DgTextPrimaryBrush")
             : (Brush)FindResource("DgAccentBrush");
@@ -1173,6 +1210,8 @@ public partial class DockWindow : Window
         PowerMenuPopup.IsOpen = false;
         CloseActiveContextMenu();
         DismissActiveWindowPopup();
+        if (_isControlCenterOpenOnDock?.Invoke(this) == true)
+            _onHideControlCenter?.Invoke();
         if (IsVisible)
             Hide();
     }
@@ -1675,6 +1714,7 @@ public partial class DockWindow : Window
     private void HandleSlotClick(DockSlotItem slot, FrameworkElement anchor)
     {
         PowerMenuPopup.IsOpen = false;
+        _onHideControlCenter?.Invoke();
         CancelPendingHoverOpen();
         _hoverPreviewCloseTimer.Stop();
 
@@ -2305,6 +2345,7 @@ public partial class DockWindow : Window
     private void OnClockClicked(object sender, MouseButtonEventArgs e)
     {
         e.Handled = true;
+        _onHideControlCenter?.Invoke();
         PinnedPanel.SmoothResetScales();
         RunningPanel.SmoothResetScales();
         DismissActiveWindowPopup();
@@ -2406,10 +2447,29 @@ public partial class DockWindow : Window
         }
     }
 
+    private void OnStartMenuClick(object sender, RoutedEventArgs e)
+    {
+        PowerMenuPopup.IsOpen = false;
+        CloseActiveContextMenu();
+        DismissActiveWindowPopup();
+        _onHideControlCenter?.Invoke();
+        SystemShellActionService.OpenStartMenu();
+    }
+
     private void OnToggleNativeIcons(object sender, RoutedEventArgs e)
     {
         _onToggleNativeIcons();
         UpdateQuickToolStates();
+    }
+
+    private void OnControlCenterClick(object sender, RoutedEventArgs e)
+    {
+        PowerMenuPopup.IsOpen = false;
+        CloseActiveContextMenu();
+        DismissActiveWindowPopup();
+        PinnedPanel.SmoothResetScales();
+        RunningPanel.SmoothResetScales();
+        _onToggleControlCenter?.Invoke(ControlCenterButton, DockPill, _targetMonitor);
     }
 
     private void OnToggleBoxes(object sender, RoutedEventArgs e)
@@ -2421,12 +2481,14 @@ public partial class DockWindow : Window
     private void OnNewBox(object sender, RoutedEventArgs e)
     {
         PowerMenuPopup.IsOpen = false;
+        _onHideControlCenter?.Invoke();
         _onCreateBox();
     }
 
     private void OnOpenSettings(object sender, RoutedEventArgs e)
     {
         PowerMenuPopup.IsOpen = false;
+        _onHideControlCenter?.Invoke();
         CloseActiveContextMenu();
         PinnedPanel.SmoothResetScales();
         RunningPanel.SmoothResetScales();

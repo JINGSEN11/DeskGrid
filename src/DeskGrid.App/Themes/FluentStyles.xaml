@@ -1,5 +1,6 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:controls="clr-namespace:DeskGrid.App.Controls">
 
     <Style x:Key="DgIconButtonStyle" TargetType="Button">
         <Setter Property="Width" Value="26"/>
@@ -9,6 +10,7 @@
         <Setter Property="BorderThickness" Value="0"/>
         <Setter Property="FontSize" Value="12"/>
         <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
         <Setter Property="UseLayoutRounding" Value="True"/>
         <Setter Property="SnapsToDevicePixels" Value="True"/>
         <Setter Property="Template">
@@ -49,6 +51,7 @@
         <Setter Property="BorderThickness" Value="0"/>
         <Setter Property="FontSize" Value="16"/>
         <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
         <Setter Property="UseLayoutRounding" Value="True"/>
         <Setter Property="SnapsToDevicePixels" Value="True"/>
         <Setter Property="Template">
@@ -852,6 +855,48 @@
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter Property="Opacity" Value="0.48"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Minimalist Thumb-Free Rounded Pill Slider (ControlCenter Volume & Brightness) -->
+    <Style TargetType="{x:Type controls:PillSlider}">
+        <Setter Property="Height" Value="34"/>
+        <Setter Property="CornerRadius" Value="10"/>
+        <Setter Property="TrackBrush" Value="#24FFFFFF"/>
+        <Setter Property="TrackBorderBrush" Value="#2EFFFFFF"/>
+        <Setter Property="FillBrush" Value="#D6FFFFFF"/>
+        <Setter Property="FillEdgeGlowBrush" Value="#40FFFFFF"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type controls:PillSlider}">
+                    <Grid SnapsToDevicePixels="True">
+                        <Border x:Name="PART_ClipHost"
+                                Background="{TemplateBinding TrackBrush}"
+                                CornerRadius="10"
+                                SnapsToDevicePixels="True">
+                            <Border x:Name="PART_FillBar"
+                                    HorizontalAlignment="Left"
+                                    VerticalAlignment="Stretch"
+                                    Width="0"
+                                    Background="{TemplateBinding FillBrush}"
+                                    SnapsToDevicePixels="True"/>
+                        </Border>
+                        <Border CornerRadius="10"
+                                BorderBrush="{TemplateBinding TrackBorderBrush}"
+                                BorderThickness="1"
+                                IsHitTestVisible="False"
+                                SnapsToDevicePixels="True"/>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="PART_ClipHost" Property="Opacity" Value="0.96"/>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value="0.45"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>

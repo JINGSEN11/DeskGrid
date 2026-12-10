@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Threading;
 using DeskGrid.App.Helpers;
 using DeskGrid.App.Services;
+using DeskGrid.App.ViewModels;
 using DeskGrid.App.Views;
 using DeskGrid.Core.Models;
 using DeskGrid.Core.Services;
@@ -30,11 +31,16 @@ public partial class App : Application
     private readonly FullscreenMonitorService _fullscreenMonitor = new();
     private readonly StartupRegistryService _startupService = new();
     private readonly DesktopWatcherService _desktopWatcher = new();
+    private readonly FocusModeService _focusModeService = new();
+    private readonly SystemAudioService _audioService = new();
+    private readonly SystemBrightnessService _brightnessService = new();
+    private readonly SystemBluetoothService _bluetoothService = new();
     private TaskbarService _taskbarService = null!;
     private TrayIconController? _trayController;
 
     private readonly Dictionary<string, DesktopBoxWindow> _boxWindows = new(StringComparer.Ordinal);
     private readonly List<DockWindow> _dockWindows = [];
+    private ControlCenterWindow? _controlCenterWindow;
     private SettingsWindow? _settingsWindow;
     private NotificationToastWindow? _activeToast;
 
@@ -428,18 +434,164 @@ public partial class App : Application
 
     private void ToggleAllBoxesVisibility()
     {
-        _config.Behavior.BoxesVisible = !_config.Behavior.BoxesVisible;
-        _configService.Save(_config);
+        SetAllBoxesVisible(!_config.Behavior.BoxesVisible, persist: true);
+    }
+
+    private void SetAllBoxesVisible(bool visible, bool persist)
+    {
+        _config.Behavior.BoxesVisible = visible;
+        if (persist)
+            _configService.Save(_config);
 
         foreach (var win in _boxWindows.Values)
         {
-            if (_config.Behavior.BoxesVisible)
+            if (visible)
                 win.Show();
             else
                 win.Hide();
         }
 
         UpdateAllDockQuickToolStates();
+        _controlCenterWindow?.SyncLiveState();
+    }
+
+    private void ToggleFocusMode()
+    {
+        if (!_focusModeService.IsFocusModeActive)
+        {
+            var desktopIconsVisible = _nativeIcons.AreIconsVisible();
+            var taskbarVisible = _taskbarService.IsTaskbarCurrentlyVisible();
+            var gridsVisible = _config.Behavior.BoxesVisible;
+
+            _focusModeService.EnterFocusMode(
+                areDesktopIconsVisible: desktopIconsVisible,
+                isTaskbarVisible: taskbarVisible,
+                areGridsVisible: gridsVisible);
+
+            CancelNativeIconRestoreLoop();
+            if (desktopIconsVisible)
+                _nativeIcons.SetIconsVisible(false);
+
+            if (taskbarVisible)
+                _taskbarService.SetTaskbarHidden(true);
+
+            if (gridsVisible)
+                SetAllBoxesVisible(false, persist: false);
+        }
+        else
+        {
+            var restorePlan = _focusModeService.ExitFocusMode();
+
+            if (restorePlan.RestoreDesktopIcons)
+                _nativeIcons.SetIconsVisible(true);
+
+            if (restorePlan.RestoreTaskbar)
+                _taskbarService.SetTaskbarHidden(false);
+
+            if (restorePlan.RestoreGrids)
+                SetAllBoxesVisible(true, persist: false);
+        }
+
+        UpdateAllDockQuickToolStates();
+        _controlCenterWindow?.SyncLiveState();
+
+        if (_config.ShowDock)
+        {
+            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () =>
+            {
+                if (_config.ShowDock)
+                {
+                    DisplayMonitorService.RefreshMonitors();
+                    RepositionAllDocks();
+                }
+            });
+        }
+    }
+
+    private void SetSystemTaskbarVisibleFromControlCenter(bool visible)
+    {
+        _config.Dock.AutoHideSystemTaskbar = !visible;
+        _configService.Save(_config);
+        _taskbarService.SetTaskbarHidden(!visible);
+
+        if (_config.ShowDock)
+        {
+            DisplayMonitorService.RefreshMonitors();
+            RepositionAllDocks();
+            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () =>
+            {
+                if (_config.ShowDock)
+                {
+                    DisplayMonitorService.RefreshMonitors();
+                    RepositionAllDocks();
+                }
+            });
+        }
+
+        if (_settingsWindow is { IsClosed: false, IsLoaded: true })
+            _settingsWindow.SyncFromConfig();
+        _controlCenterWindow?.SyncLiveState();
+    }
+
+    private void ToggleDockClockVisibility()
+    {
+        _config.Dock.ShowDockClock = !_config.Dock.ShowDockClock;
+        _configService.Save(_config);
+
+        foreach (var dock in _dockWindows)
+        {
+            if (!dock.IsClosed)
+                dock.ApplySettings();
+        }
+
+        if (_settingsWindow is { IsClosed: false, IsLoaded: true })
+            _settingsWindow.SyncFromConfig();
+        _controlCenterWindow?.SyncLiveState();
+    }
+
+    private void ToggleControlCenter(
+        FrameworkElement anchorButton,
+        FrameworkElement anchorDockPill,
+        DisplayMonitorInfo monitor)
+    {
+        _controlCenterWindow ??= new ControlCenterWindow(
+            new ControlCenterHostBridge(this),
+            _audioService,
+            _brightnessService,
+            _bluetoothService);
+
+        var monitors = DisplayMonitorService.GetCachedMonitors();
+        var allowUnmatchedWmiFallback = monitors.Count <= 1 || monitor.IsPrimary;
+
+        _controlCenterWindow.ToggleAnchored(
+            anchorButton,
+            anchorDockPill,
+            monitor,
+            _config.Dock.DockEdge,
+            allowUnmatchedWmiFallback);
+    }
+
+    private void HideControlCenter()
+    {
+        _controlCenterWindow?.HidePanel();
+    }
+
+    private bool IsControlCenterOpenOnDock(Window dockWindow) =>
+        _controlCenterWindow?.IsOpenOnDock(dockWindow) == true;
+
+    private sealed class ControlCenterHostBridge(App app) : IControlCenterHostBridge
+    {
+        public bool IsDarkTheme => ThemePalette.IsDarkMode(app._config.Appearance.Theme);
+        public bool IsFocusModeActive => app._focusModeService.IsFocusModeActive;
+        public bool IsDockClockVisible => app._config.Dock.ShowDockClock;
+        public bool IsTaskbarVisible => app._taskbarService.IsTaskbarCurrentlyVisible();
+
+        public void ToggleFocusMode() => app.ToggleFocusMode();
+        public void ToggleDockClockVisibility() => app.ToggleDockClockVisibility();
+        public void SetTaskbarVisible(bool visible) => app.SetSystemTaskbarVisibleFromControlCenter(visible);
+        public void OpenSettings() => app.ShowSettingsWindow();
+        public void RegisterExcludedHwnd(nint hwnd) => app._windowTracker.RegisterExcludedWindow(hwnd);
+        public void UnregisterExcludedHwnd(nint hwnd) => app._windowTracker.UnregisterExcludedWindow(hwnd);
     }
 
     private void OnDisplaySettingsChanged(object? sender, EventArgs e)
@@ -460,6 +612,7 @@ public partial class App : Application
         _config.HideNativeDesktopIcons = !nowVisible;
         _configService.Save(_config);
         UpdateAllDockQuickToolStates();
+        _controlCenterWindow?.SyncLiveState();
         if (_settingsWindow is { IsClosed: false, IsLoaded: true })
             _settingsWindow.SyncFromConfig();
     }
@@ -529,7 +682,10 @@ public partial class App : Application
             ShowSystemTaskbarAndDisableAutoHide,
             ShutdownSafely,
             monitor,
-            _desktopHost);
+            _desktopHost,
+            ToggleControlCenter,
+            HideControlCenter,
+            IsControlCenterOpenOnDock);
     }
 
     private void CloseAndClearAllDockWindows()
@@ -846,6 +1002,7 @@ public partial class App : Application
 
         if (_settingsWindow is { IsClosed: false, IsLoaded: true })
             _settingsWindow.SyncFromConfig();
+        _controlCenterWindow?.SyncLiveState();
     }
 
     private void OpenCreateBoxDialog()
@@ -1100,6 +1257,7 @@ public partial class App : Application
 
         ApplySystemSettings();
         SyncDesktopWatcherState();
+        _controlCenterWindow?.SyncLiveState();
     }
 
     private void ApplySystemSettings()
@@ -1170,11 +1328,13 @@ public partial class App : Application
     private void EmergencyRestoreSystemState()
     {
         CancelNativeIconRestoreLoop();
+        _focusModeService.Reset();
         _taskbarService.RestoreTaskbar();
         _nativeIcons.SetIconsVisible(true);
         _config.HideNativeDesktopIcons = false;
         _configService.Save(_config);
         UpdateAllDockQuickToolStates();
+        _controlCenterWindow?.SyncLiveState();
         if (_settingsWindow is { IsClosed: false, IsLoaded: true })
             _settingsWindow.SyncFromConfig();
         RepositionAllDocks();
@@ -1204,6 +1364,8 @@ public partial class App : Application
             _displaySettingsSubscribed = false;
         }
         CloseAndClearAllDockWindows();
+        try { _controlCenterWindow?.ClosePermanently(); } catch { }
+        _controlCenterWindow = null;
         try { _activeToast?.Close(); } catch { }
         _activeToast = null;
         _desktopWatcher.Dispose();
