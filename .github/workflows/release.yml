@@ -1,0 +1,107 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build, Test & Release (win-x64)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Extract release version
+        id: meta
+        shell: pwsh
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if ($env:REF_TYPE -eq "tag") {
+            $tag = $env:REF_NAME
+            $version = $tag -replace '^v', ''
+          } else {
+            [xml]$csproj = Get-Content -Path "src/DeskGrid.App/DeskGrid.App.csproj" -Encoding UTF8
+            $version = ($csproj.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1).Trim()
+            if ([string]::IsNullOrWhiteSpace($version)) {
+              $version = "0.0.0"
+            }
+            $tag = "v$version"
+          }
+
+          Write-Host "Release tag: $tag"
+          Write-Host "Semantic version: $version"
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8NoBOM -Append
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8NoBOM -Append
+
+      - name: Build solution and run unit tests
+        shell: pwsh
+        run: |
+          dotnet build DeskGrid.sln -c Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          dotnet run --project tests/DeskGrid.Tests/DeskGrid.Tests.csproj -c Release --no-build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Publish and package Windows portable zip
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          $tag = $env:RELEASE_TAG
+          $version = $env:RELEASE_VERSION
+          $publishDir = "./publish/DeskGrid-$tag"
+          $releaseDir = "./release"
+          $zipPath = "$releaseDir/DeskGrid-$tag-win-x64.zip"
+
+          if (Test-Path $publishDir) {
+            Remove-Item -Recurse -Force $publishDir
+          }
+          New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
+
+          $publishArgs = @(
+            'publish', 'src/DeskGrid.App/DeskGrid.App.csproj',
+            '-c', 'Release',
+            '-r', 'win-x64',
+            '--self-contained', 'true',
+            '-p:PublishSingleFile=true',
+            '-p:IncludeNativeLibrariesForSelfExtract=true',
+            '-p:EnableCompressionInSingleFile=true',
+            '-p:PublishReadyToRun=false',
+            '-p:DebugType=none',
+            '-p:DebugSymbols=false',
+            "-p:Version=$version",
+            '-o', $publishDir
+          )
+          & dotnet @publishArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          if (Test-Path "使用说明.txt") {
+            Copy-Item -Path "使用说明.txt" -Destination $publishDir -Force
+          }
+
+          Compress-Archive -Path $publishDir -DestinationPath $zipPath -Force
+
+          $zipInfo = Get-Item $zipPath
+          Write-Host ("Created archive: {0} ({1:N2} MB)" -f $zipInfo.FullName, ($zipInfo.Length / 1MB))
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ./release/DeskGrid-${{ steps.meta.outputs.tag }}-win-x64.zip
+          generate_release_notes: true
