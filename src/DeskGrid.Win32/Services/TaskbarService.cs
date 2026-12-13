@@ -33,15 +33,23 @@ public sealed class TaskbarService : ITaskbarService
         NativeMethods.SWP_FRAMECHANGED |
         NativeMethods.SWP_SHOWWINDOW;
 
+    private const uint PeekShowSwpFlags =
+        NativeMethods.SWP_NOMOVE |
+        NativeMethods.SWP_NOSIZE |
+        NativeMethods.SWP_NOACTIVATE |
+        NativeMethods.SWP_SHOWWINDOW;
+
     private readonly string _sentinelFilePath;
     private readonly string _legacySentinelFilePath;
     private readonly object _lock = new();
     private Timer? _enforceHiddenTimer;
     private int? _originalAppBarState;
     private bool _isHiddenByApp;
+    private bool _isTemporaryPeekActive;
     private bool _disposed;
 
     public bool IsHiddenByApp => _isHiddenByApp;
+    public bool IsTemporaryPeekActive => _isTemporaryPeekActive;
 
     public bool IsTaskbarCurrentlyVisible()
     {
@@ -78,6 +86,7 @@ public sealed class TaskbarService : ITaskbarService
                 TryDeleteAllSentinelsLocked();
                 _originalAppBarState = null;
                 _isHiddenByApp = false;
+                _isTemporaryPeekActive = false;
             }
         }
     }
@@ -119,7 +128,57 @@ public sealed class TaskbarService : ITaskbarService
 
             HideAllTaskbars();
             _isHiddenByApp = true;
+            _isTemporaryPeekActive = false;
             StartEnforceTimerLocked();
+        }
+    }
+
+    /// <summary>
+    /// Temporarily surfaces the primary Windows taskbar (Shell_TrayWnd) while the taskbar is hidden by DeskGrid
+    /// so the user can interact with both pinned and overflow system tray icons.
+    /// Deliberately does NOT modify taskbar_hidden.flag, ABS_AUTOHIDE, or broadcast work-area changes.
+    /// </summary>
+    public bool BeginTemporaryTrayPeek()
+    {
+        lock (_lock)
+        {
+            if (_disposed || !_isHiddenByApp)
+                return false;
+
+            if (_isTemporaryPeekActive)
+                return true;
+
+            _isTemporaryPeekActive = true;
+            StopEnforceTimerLocked();
+
+            var main = NativeMethods.FindWindow("Shell_TrayWnd", null);
+            if (main != 0)
+            {
+                NativeMethods.ShowWindow(main, NativeMethods.SW_SHOW);
+                NativeMethods.SetWindowPos(main, NativeMethods.HWND_TOPMOST, 0, 0, 0, 0, PeekShowSwpFlags);
+            }
+
+            return main != 0;
+        }
+    }
+
+    /// <summary>
+    /// Ends an active temporary tray Peek session and immediately re-hides the Windows taskbar
+    /// along with resuming the hidden enforcement timer.
+    /// </summary>
+    public void EndTemporaryTrayPeek()
+    {
+        lock (_lock)
+        {
+            if (!_isTemporaryPeekActive)
+                return;
+
+            _isTemporaryPeekActive = false;
+            if (_isHiddenByApp && !_disposed)
+            {
+                HideAllTaskbars();
+                StartEnforceTimerLocked();
+            }
         }
     }
 
@@ -159,6 +218,7 @@ public sealed class TaskbarService : ITaskbarService
         TryDeleteAllSentinelsLocked();
         _originalAppBarState = null;
         _isHiddenByApp = false;
+        _isTemporaryPeekActive = false;
     }
 
     private void StartEnforceTimerLocked()
@@ -176,7 +236,7 @@ public sealed class TaskbarService : ITaskbarService
     {
         lock (_lock)
         {
-            if (!_isHiddenByApp || _disposed)
+            if (!_isHiddenByApp || _isTemporaryPeekActive || _disposed)
                 return;
 
             // Win11 24H2/25H2 Explorer XAML taskbar can transiently re-show on notification badge/red-dot updates.

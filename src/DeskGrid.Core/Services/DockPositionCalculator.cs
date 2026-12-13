@@ -128,6 +128,88 @@ public static class WindowExclusionFilter
     }
 }
 
+public readonly record struct WindowTrackabilitySnapshot(
+    bool IsVisible,
+    bool IsIconic,
+    bool IsToolWindow,
+    bool IsAppWindow,
+    bool IsNoActivate,
+    bool HasStandardWindowChrome,
+    bool HasOwner,
+    bool IsOwnerVisible,
+    int DwmCloaked,
+    bool IsOnCurrentVirtualDesktop,
+    string Title,
+    string ClassName,
+    string? FallbackProcessName = null);
+
+/// <summary>
+/// Pure policy determining whether an external top-level window should appear in the Dock.
+/// Preserves minimized taskbar windows (including DWM-cloaked minimized UWP/modern apps on the
+/// current virtual desktop, hidden-owner minimized main windows, and untitled minimized app windows)
+/// while strictly excluding tray-hidden (SW_HIDE / !WS_VISIBLE), other-virtual-desktop,
+/// suspended background UWP, and tool/overlay windows.
+/// </summary>
+public static class WindowTrackabilityFilter
+{
+    public static bool IsTrackable(WindowTrackabilitySnapshot s)
+    {
+        // Strictly excludes windows hidden to system tray (SW_HIDE clears WS_VISIBLE).
+        if (!s.IsVisible)
+            return false;
+
+        if (s.IsToolWindow)
+            return false;
+
+        if (s.IsNoActivate && !s.IsAppWindow)
+            return false;
+
+        if (IsExcludedShellClass(s.ClassName))
+            return false;
+
+        if (s.HasOwner && !s.IsAppWindow)
+        {
+            // Owned dialogs of a visible parent window should not duplicate the parent on the Dock.
+            if (s.IsOwnerVisible)
+                return false;
+
+            // Unminimized hidden-owner windows are typically intentional taskbar-hidden widgets/overlays.
+            // Minimized hidden-owner windows (e.g. Delphi/WinForms/Qt main forms) must remain reachable.
+            if (!s.IsIconic || !s.HasStandardWindowChrome)
+                return false;
+        }
+
+        if (!s.IsOnCurrentVirtualDesktop)
+            return false;
+
+        if (s.DwmCloaked != 0 && !s.IsIconic)
+            return false;
+
+        if (!string.IsNullOrWhiteSpace(s.Title))
+            return true;
+
+        // Never track untitled UWP host frames (background/placeholder ApplicationFrameWindow).
+        if (string.Equals(s.ClassName, "ApplicationFrameWindow", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        return (s.IsIconic || s.IsAppWindow) &&
+               (s.IsAppWindow || s.HasStandardWindowChrome) &&
+               !string.IsNullOrWhiteSpace(s.FallbackProcessName);
+    }
+
+    private static bool IsExcludedShellClass(string? className)
+    {
+        if (string.IsNullOrEmpty(className))
+            return false;
+
+        return className.Equals("Progman", StringComparison.OrdinalIgnoreCase) ||
+               className.Equals("WorkerW", StringComparison.OrdinalIgnoreCase) ||
+               className.Equals("Shell_TrayWnd", StringComparison.OrdinalIgnoreCase) ||
+               className.Equals("Shell_SecondaryTrayWnd", StringComparison.OrdinalIgnoreCase) ||
+               className.Equals("Windows.UI.Core.CoreWindow", StringComparison.OrdinalIgnoreCase);
+    }
+}
+
 public static class DockPositionCalculator
 {
     /// <summary>

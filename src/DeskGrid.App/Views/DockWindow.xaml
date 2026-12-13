@@ -105,6 +105,7 @@
                         <Button x:Name="ToggleNativeIconsButton"
                                 Style="{StaticResource DgDockToolButtonStyle}"
                                 FocusVisualStyle="{x:Null}"
+                                Visibility="Collapsed"
                                 ToolTip="显示/隐藏系统原生桌面图标"
                                 Click="OnToggleNativeIcons">
                             <Viewbox x:Name="ToggleNativeIconsViewbox"
@@ -230,6 +231,19 @@
                                   StrokeEndLineCap="Round"
                                   StrokeLineJoin="Round"
                                   SnapsToDevicePixels="False"/>
+                        </Button>
+                        <Button x:Name="SystemTrayButton"
+                                Style="{StaticResource DgDockToolButtonStyle}"
+                                FocusVisualStyle="{x:Null}"
+                                ToolTip="系统托盘"
+                                Margin="3,0,0,0"
+                                Click="OnSystemTrayClick">
+                            <TextBlock x:Name="SystemTrayChevronGlyph"
+                                       Text="&#xE70E;"
+                                       FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                       FontSize="13"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center"/>
                         </Button>
                     </StackPanel>
 

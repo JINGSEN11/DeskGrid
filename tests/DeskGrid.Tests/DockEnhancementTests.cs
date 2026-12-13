@@ -210,6 +210,98 @@ public sealed class DockEnhancementTests
     }
 
     [TestFact]
+    public void WindowTrackabilityFilter_PreservesMinimizedTaskbarWindowsWhileExcludingTrayHiddenAndOtherDesktops()
+    {
+        // 1. Minimized UWP / ApplicationFrameWindow cloaked by Shell on CURRENT virtual desktop -> MUST be tracked
+        var minimizedUwp = new WindowTrackabilitySnapshot(
+            IsVisible: true,
+            IsIconic: true,
+            IsToolWindow: false,
+            IsAppWindow: false,
+            IsNoActivate: false,
+            HasStandardWindowChrome: true,
+            HasOwner: false,
+            IsOwnerVisible: false,
+            DwmCloaked: 2, // DWM_CLOAKED_SHELL
+            IsOnCurrentVirtualDesktop: true,
+            Title: "设置",
+            ClassName: "ApplicationFrameWindow");
+        AssertEx.True(WindowTrackabilityFilter.IsTrackable(minimizedUwp), "Minimized DWM-cloaked UWP window on current desktop must appear in Dock.");
+
+        // 2. Minimized window on ANOTHER virtual desktop -> excluded
+        var otherDesktopMinimized = minimizedUwp with { IsOnCurrentVirtualDesktop = false };
+        AssertEx.False(WindowTrackabilityFilter.IsTrackable(otherDesktopMinimized), "Minimized window on another virtual desktop must be excluded.");
+
+        // 3. Suspended/pre-launched non-minimized cloaked UWP window -> excluded
+        var suspendedUwp = minimizedUwp with { IsIconic = false };
+        AssertEx.False(WindowTrackabilityFilter.IsTrackable(suspendedUwp), "Non-minimized cloaked suspended UWP frame must stay excluded.");
+
+        // 4. Tray-minimized window (SW_HIDE clears WS_VISIBLE) -> excluded even if IsIconic is true
+        var trayHidden = new WindowTrackabilitySnapshot(
+            IsVisible: false,
+            IsIconic: true,
+            IsToolWindow: false,
+            IsAppWindow: true,
+            IsNoActivate: false,
+            HasStandardWindowChrome: true,
+            HasOwner: false,
+            IsOwnerVisible: false,
+            DwmCloaked: 0,
+            IsOnCurrentVirtualDesktop: true,
+            Title: "WeChat",
+            ClassName: "WeChatMainWndForPC");
+        AssertEx.False(WindowTrackabilityFilter.IsTrackable(trayHidden), "Tray-hidden (SW_HIDE) window must remain excluded.");
+
+        // 5. Minimized main window with invisible hidden owner (e.g. Delphi/WinForms/Qt) -> MUST be tracked
+        var hiddenOwnerMinimized = new WindowTrackabilitySnapshot(
+            IsVisible: true,
+            IsIconic: true,
+            IsToolWindow: false,
+            IsAppWindow: false,
+            IsNoActivate: false,
+            HasStandardWindowChrome: true,
+            HasOwner: true,
+            IsOwnerVisible: false,
+            DwmCloaked: 0,
+            IsOnCurrentVirtualDesktop: true,
+            Title: "Legacy Tool",
+            ClassName: "TMainForm");
+        AssertEx.True(WindowTrackabilityFilter.IsTrackable(hiddenOwnerMinimized), "Minimized standard window with hidden owner must remain reachable in Dock.");
+
+        // 6. Unminimized floating widget with hidden owner (no WS_EX_APPWINDOW) -> excluded
+        var hiddenOwnerWidget = hiddenOwnerMinimized with { IsIconic = false };
+        AssertEx.False(WindowTrackabilityFilter.IsTrackable(hiddenOwnerWidget), "Unminimized hidden-owner floating widget must stay excluded.");
+
+        // 7. Owned dialog whose parent window is visible -> excluded
+        var ownedDialog = hiddenOwnerMinimized with { IsOwnerVisible = true };
+        AssertEx.False(WindowTrackabilityFilter.IsTrackable(ownedDialog), "Owned dialog of a visible parent window must stay excluded.");
+
+        // 8. Untitled minimized standard Win32 window with process name fallback -> tracked; untitled UWP frame -> excluded
+        var untitledMinimizedApp = new WindowTrackabilitySnapshot(
+            IsVisible: true,
+            IsIconic: true,
+            IsToolWindow: false,
+            IsAppWindow: false,
+            IsNoActivate: false,
+            HasStandardWindowChrome: true,
+            HasOwner: false,
+            IsOwnerVisible: false,
+            DwmCloaked: 0,
+            IsOnCurrentVirtualDesktop: true,
+            Title: string.Empty,
+            ClassName: "Chrome_WidgetWin_1",
+            FallbackProcessName: "CustomApp");
+        AssertEx.True(WindowTrackabilityFilter.IsTrackable(untitledMinimizedApp), "Untitled minimized standard app with resolved process name must appear in Dock.");
+
+        var untitledUwp = untitledMinimizedApp with { ClassName = "ApplicationFrameWindow", FallbackProcessName = "ApplicationFrameHost" };
+        AssertEx.False(WindowTrackabilityFilter.IsTrackable(untitledUwp), "Untitled UWP ApplicationFrameWindow placeholder must stay excluded.");
+
+        // 9. Tool window and shell windows always excluded
+        AssertEx.False(WindowTrackabilityFilter.IsTrackable(untitledMinimizedApp with { IsToolWindow = true, Title = "Tool" }));
+        AssertEx.False(WindowTrackabilityFilter.IsTrackable(untitledMinimizedApp with { ClassName = "Shell_TrayWnd", Title = "Taskbar" }));
+    }
+
+    [TestFact]
     public void DockLayoutMetrics_ClampsScaleAndReservesUnclippedTopHeadroom()
     {
         AssertEx.Near(0.70, DockLayoutMetrics.ClampScale(0.10));

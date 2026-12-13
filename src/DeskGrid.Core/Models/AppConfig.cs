@@ -121,6 +121,8 @@ public sealed class DockConfig
     public bool AutoHideOnFullscreen { get; set; } = true;
     public bool RevealDockOnBottomEdge { get; set; } = true;
     public bool AutoHideSystemTaskbar { get; set; } = false;
+    public bool ShowDesktopIconsToggleButton { get; set; } = false;
+    public bool ShowSystemTrayButton { get; set; } = true;
     public bool ShowDockClock { get; set; } = true;
     public bool ClockUse24Hour { get; set; } = true;
     public bool ClockShowSeconds { get; set; } = false;

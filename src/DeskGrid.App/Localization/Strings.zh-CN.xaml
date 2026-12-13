@@ -27,6 +27,8 @@
     <sys:String x:Key="StrSettingsDockMultiMonitorFollowMouse">跟随鼠标所在屏幕</sys:String>
     <sys:String x:Key="StrSettingsDockScaleLabel">Dock 栏尺寸大小</sys:String>
     <sys:String x:Key="StrSettingsDockWindowThumbnailPreview">多窗口实时画面预览（关闭时自动回退为紧凑文字列表模式）</sys:String>
+    <sys:String x:Key="StrSettingsDockShowDesktopIconsToggleButton">在 Dock 栏显示桌面文件切换按钮</sys:String>
+    <sys:String x:Key="StrSettingsDockShowSystemTrayButton">在 Dock 栏右侧显示系统托盘入口（隐藏任务栏时可一键呼出托盘区）</sys:String>
     <sys:String x:Key="StrSettingsDockRevealOnBottomEdge">全屏隐藏或贴桌面时，鼠标滑到停靠屏幕边缘临时置顶呼出 Dock 栏</sys:String>
 
     <!-- 多窗口预览弹窗（简体中文） -->

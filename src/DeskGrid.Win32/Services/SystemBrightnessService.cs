@@ -9,7 +9,8 @@ public enum BrightnessBackendKind
 {
     None,
     DdcCi,
-    WmiInternal
+    WmiInternal,
+    DualChannel
 }
 
 public readonly record struct SystemBrightnessStatus(
@@ -19,12 +20,113 @@ public readonly record struct SystemBrightnessStatus(
     string? WmiInstanceName = null);
 
 /// <summary>
-/// Controls display brightness across both DDC/CI external monitors (dxva2.dll)
-/// and internal laptop displays (root\WMI WmiMonitorBrightness / WmiMonitorBrightnessMethods).
-/// Strictly exception-safe: unsupported monitors collapse cleanly with IsSupported = false.
+/// Controls display brightness across both internal laptop displays
+/// (root\WMI WmiMonitorBrightness / WmiMonitorBrightnessMethods)
+/// and external DDC/CI monitors (EnumDisplayMonitors + dxva2.dll).
+/// Strictly exception-safe: each screen is isolated with its own try-catch and
+/// physical monitor handles are always released in finally blocks.
 /// </summary>
 public sealed class SystemBrightnessService
 {
+    public SystemBrightnessStatus QueryAllDisplaysBrightness(nint preferredMonitorHandle = 0)
+    {
+        var hasWmi = false;
+        var wmiPercent = 0;
+        string? primaryWmiInstance = null;
+        var wmiInstances = new List<string>();
+
+        try
+        {
+            hasWmi = TryQueryAllWmiDisplays(out wmiPercent, out wmiInstances);
+            if (wmiInstances.Count > 0)
+                primaryWmiInstance = wmiInstances[0];
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[SystemBrightnessService] WMI query failed: {ex.Message}");
+        }
+
+        var hasDdcCi = false;
+        int? preferredPercent = null;
+        int? firstDdcPercent = null;
+
+        var monitors = EnumerateDisplayMonitors();
+        foreach (var (hMonitor, deviceName) in monitors)
+        {
+            try
+            {
+                var hardwareToken = TryGetMonitorHardwareToken(deviceName);
+                if (hasWmi && MatchesAnyWmiInstance(hardwareToken, wmiInstances))
+                {
+                    if (hMonitor == preferredMonitorHandle && !preferredPercent.HasValue)
+                        preferredPercent = wmiPercent;
+                    continue;
+                }
+
+                if (TryQueryDdcCiBrightness(hMonitor, out var ddcPercent))
+                {
+                    hasDdcCi = true;
+                    firstDdcPercent ??= ddcPercent;
+                    if (hMonitor == preferredMonitorHandle)
+                        preferredPercent = ddcPercent;
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[SystemBrightnessService] DDC/CI query failed for monitor {hMonitor}: {ex.Message}");
+            }
+        }
+
+        if (!hasWmi && !hasDdcCi)
+            return new SystemBrightnessStatus(false, 0, BrightnessBackendKind.None);
+
+        var resolvedPercent = preferredPercent
+            ?? (hasWmi ? wmiPercent : firstDdcPercent ?? 0);
+
+        var backend = (hasWmi, hasDdcCi) switch
+        {
+            (true, true) => BrightnessBackendKind.DualChannel,
+            (true, false) => BrightnessBackendKind.WmiInternal,
+            _ => BrightnessBackendKind.DdcCi
+        };
+
+        return new SystemBrightnessStatus(
+            IsSupported: true,
+            Percent: Math.Clamp(resolvedPercent, 0, 100),
+            Backend: backend,
+            WmiInstanceName: primaryWmiInstance);
+    }
+
+    public bool SetAllDisplaysBrightness(int percent)
+    {
+        var clamped = Math.Clamp(percent, 0, 100);
+        var wmiUpdated = false;
+        List<string> updatedWmiInstances = [];
+
+        // Channel 1: Internal laptop panel(s) via WMI (WmiMonitorBrightnessMethods.WmiSetBrightness)
+        try
+        {
+            wmiUpdated = TrySetAllWmiBrightness(clamped, out updatedWmiInstances);
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[SystemBrightnessService] WMI SetAllDisplaysBrightness failed: {ex.Message}");
+        }
+
+        // Channel 2: External displays via EnumDisplayMonitors + dxva2.dll (DDC/CI)
+        var ddcUpdated = false;
+        try
+        {
+            ddcUpdated = TrySetAllDdcCiBrightness(clamped, updatedWmiInstances);
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[SystemBrightnessService] DDC/CI SetAllDisplaysBrightness failed: {ex.Message}");
+        }
+
+        return wmiUpdated || ddcUpdated;
+    }
+
     public SystemBrightnessStatus QueryBrightness(nint hMonitor, string? monitorDeviceName = null, bool allowUnmatchedWmiFallback = true)
     {
         try
@@ -60,6 +162,9 @@ public sealed class SystemBrightnessService
         int percent,
         string? wmiInstanceName = null)
     {
+        if (preferredBackend == BrightnessBackendKind.DualChannel)
+            return SetAllDisplaysBrightness(percent);
+
         var clamped = Math.Clamp(percent, 0, 100);
         try
         {
@@ -74,16 +179,86 @@ public sealed class SystemBrightnessService
                     return true;
             }
 
-            if (hMonitor != 0 && TrySetDdcCiBrightness(hMonitor, clamped))
-                return true;
-
-            return TrySetWmiBrightness(clamped, wmiInstanceName);
+            return SetAllDisplaysBrightness(clamped);
         }
         catch (Exception ex)
         {
             Debug.WriteLine($"[SystemBrightnessService] SetBrightness failed: {ex.Message}");
             return false;
         }
+    }
+
+    private static List<(nint Handle, string? DeviceName)> EnumerateDisplayMonitors()
+    {
+        var result = new List<(nint Handle, string? DeviceName)>();
+        try
+        {
+            NativeMethods.EnumDisplayMonitors(
+                0,
+                0,
+                (nint hMonitor, nint _, ref NativeMethods.RECT _, nint _) =>
+                {
+                    if (hMonitor != 0)
+                    {
+                        string? deviceName = null;
+                        try
+                        {
+                            var mi = new NativeMethods.MONITORINFOEX
+                            {
+                                cbSize = Marshal.SizeOf<NativeMethods.MONITORINFOEX>()
+                            };
+                            if (NativeMethods.GetMonitorInfoEx(hMonitor, ref mi) &&
+                                !string.IsNullOrWhiteSpace(mi.szDevice))
+                            {
+                                deviceName = mi.szDevice;
+                            }
+                        }
+                        catch
+                        {
+                            // Keep handle even if MONITORINFOEX lookup fails
+                        }
+
+                        result.Add((hMonitor, deviceName));
+                    }
+
+                    return true;
+                },
+                0);
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[SystemBrightnessService] EnumDisplayMonitors failed: {ex.Message}");
+        }
+
+        return result;
+    }
+
+    private static bool TrySetAllDdcCiBrightness(int percent, IReadOnlyCollection<string> wmiUpdatedInstances)
+    {
+        var updatedAny = false;
+        var monitors = EnumerateDisplayMonitors();
+
+        foreach (var (hMonitor, deviceName) in monitors)
+        {
+            try
+            {
+                if (wmiUpdatedInstances.Count > 0)
+                {
+                    var hardwareToken = TryGetMonitorHardwareToken(deviceName);
+                    if (MatchesAnyWmiInstance(hardwareToken, wmiUpdatedInstances))
+                        continue;
+                }
+
+                if (TrySetDdcCiBrightness(hMonitor, percent))
+                    updatedAny = true;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[SystemBrightnessService] DDC/CI set failed for monitor {hMonitor}: {ex.Message}");
+            }
+        }
+
+        return updatedAny;
     }
 
     private static bool TryQueryDdcCiBrightness(nint hMonitor, out int percent)
@@ -110,12 +285,19 @@ public sealed class SystemBrightnessService
                 if (pm.hPhysicalMonitor == 0)
                     continue;
 
-                if (NativeMethods.GetMonitorBrightness(pm.hPhysicalMonitor, out var min, out var cur, out var max) &&
-                    max > min)
+                try
                 {
-                    var normalized = (double)(cur - min) / (max - min) * 100.0;
-                    percent = (int)Math.Clamp(Math.Round(normalized), 0, 100);
-                    return true;
+                    if (NativeMethods.GetMonitorBrightness(pm.hPhysicalMonitor, out var min, out var cur, out var max) &&
+                        max > min)
+                    {
+                        var normalized = (double)(cur - min) / (max - min) * 100.0;
+                        percent = (int)Math.Clamp(Math.Round(normalized), 0, 100);
+                        return true;
+                    }
+                }
+                catch
+                {
+                    // Continue probing remaining physical monitors
                 }
             }
         }
@@ -158,13 +340,20 @@ public sealed class SystemBrightnessService
                 if (pm.hPhysicalMonitor == 0)
                     continue;
 
-                if (NativeMethods.GetMonitorBrightness(pm.hPhysicalMonitor, out var min, out _, out var max) &&
-                    max > min)
+                try
                 {
-                    var target = min + (uint)Math.Round((max - min) * (percent / 100.0));
-                    target = Math.Clamp(target, min, max);
-                    if (NativeMethods.SetMonitorBrightness(pm.hPhysicalMonitor, target))
-                        updatedAny = true;
+                    if (NativeMethods.GetMonitorBrightness(pm.hPhysicalMonitor, out var min, out _, out var max) &&
+                        max > min)
+                    {
+                        var target = min + (uint)Math.Round((max - min) * (percent / 100.0));
+                        target = Math.Clamp(target, min, max);
+                        if (NativeMethods.SetMonitorBrightness(pm.hPhysicalMonitor, target))
+                            updatedAny = true;
+                    }
+                }
+                catch
+                {
+                    // Unsupported physical monitor must never block sibling monitors
                 }
             }
 
@@ -180,6 +369,93 @@ public sealed class SystemBrightnessService
             {
                 try { NativeMethods.DestroyPhysicalMonitors((uint)monitors.Length, monitors); } catch { }
             }
+        }
+    }
+
+    private static bool TryQueryAllWmiDisplays(out int firstPercent, out List<string> activeInstanceNames)
+    {
+        firstPercent = 0;
+        activeInstanceNames = [];
+
+        object? locator = null;
+        object? services = null;
+        object? instances = null;
+
+        try
+        {
+            var locatorType = Type.GetTypeFromProgID("WbemScripting.SWbemLocator");
+            if (locatorType is null)
+                return false;
+
+            locator = Activator.CreateInstance(locatorType);
+            if (locator is null)
+                return false;
+
+            services = locatorType.InvokeMember(
+                "ConnectServer",
+                BindingFlags.InvokeMethod,
+                null,
+                locator,
+                [".", @"root\WMI"]);
+            if (services is null)
+                return false;
+
+            instances = services.GetType().InvokeMember(
+                "InstancesOf",
+                BindingFlags.InvokeMethod,
+                null,
+                services,
+                ["WmiMonitorBrightness"]);
+            if (instances is not System.Collections.IEnumerable enumerable)
+                return false;
+
+            var foundAny = false;
+            foreach (var item in enumerable)
+            {
+                if (item is null)
+                    continue;
+
+                try
+                {
+                    var itemType = item.GetType();
+                    var activeObj = itemType.InvokeMember("Active", BindingFlags.GetProperty, null, item, null);
+                    if (activeObj is bool active && !active)
+                        continue;
+
+                    var curObj = itemType.InvokeMember("CurrentBrightness", BindingFlags.GetProperty, null, item, null);
+                    var instanceObj = itemType.InvokeMember("InstanceName", BindingFlags.GetProperty, null, item, null);
+                    var currentVal = Math.Clamp(Convert.ToInt32(curObj), 0, 100);
+
+                    if (!foundAny)
+                    {
+                        firstPercent = currentVal;
+                        foundAny = true;
+                    }
+
+                    if (instanceObj is string instName && !string.IsNullOrWhiteSpace(instName))
+                        activeInstanceNames.Add(instName);
+                }
+                catch
+                {
+                    // Skip broken WMI instance without blocking other instances
+                }
+                finally
+                {
+                    ReleaseComQuietly(item);
+                }
+            }
+
+            return foundAny;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            ReleaseComQuietly(instances);
+            ReleaseComQuietly(services);
+            ReleaseComQuietly(locator);
         }
     }
 
@@ -257,6 +533,10 @@ public sealed class SystemBrightnessService
                     fallbackPercent ??= currentVal;
                     fallbackInstance ??= instName;
                 }
+                catch
+                {
+                    // Skip unreadable WMI instance safely
+                }
                 finally
                 {
                     ReleaseComQuietly(item);
@@ -284,8 +564,18 @@ public sealed class SystemBrightnessService
         }
     }
 
-    private static bool TrySetWmiBrightness(int percent, string? targetInstanceName)
+    private static bool TrySetAllWmiBrightness(int percent, out List<string> updatedInstanceNames) =>
+        TrySetWmiBrightnessCore(percent, targetInstanceName: null, out updatedInstanceNames);
+
+    private static bool TrySetWmiBrightness(int percent, string? targetInstanceName) =>
+        TrySetWmiBrightnessCore(percent, targetInstanceName, out _);
+
+    private static bool TrySetWmiBrightnessCore(
+        int percent,
+        string? targetInstanceName,
+        out List<string> updatedInstanceNames)
     {
+        updatedInstanceNames = [];
         object? locator = null;
         object? services = null;
         object? instances = null;
@@ -318,7 +608,7 @@ public sealed class SystemBrightnessService
             if (instances is not System.Collections.IEnumerable enumerable)
                 return false;
 
-            var targetByte = (byte)Math.Clamp(percent, 0, 100);
+            var clamped = Math.Clamp(percent, 0, 100);
             var applied = false;
 
             foreach (var item in enumerable)
@@ -333,21 +623,23 @@ public sealed class SystemBrightnessService
                     if (activeObj is bool active && !active)
                         continue;
 
-                    if (!string.IsNullOrEmpty(targetInstanceName))
+                    var instName = itemType.InvokeMember("InstanceName", BindingFlags.GetProperty, null, item, null) as string;
+                    if (!string.IsNullOrEmpty(targetInstanceName) &&
+                        !string.Equals(instName, targetInstanceName, StringComparison.OrdinalIgnoreCase))
                     {
-                        var instObj = itemType.InvokeMember("InstanceName", BindingFlags.GetProperty, null, item, null) as string;
-                        if (!string.Equals(instObj, targetInstanceName, StringComparison.OrdinalIgnoreCase))
-                            continue;
+                        continue;
                     }
 
-                    // WmiSetBrightness(uint32 Timeout, uint8 Brightness)
-                    itemType.InvokeMember(
-                        "WmiSetBrightness",
-                        BindingFlags.InvokeMethod,
-                        null,
-                        item,
-                        [1u, targetByte]);
-                    applied = true;
+                    if (TryInvokeWmiSetBrightness(item, clamped))
+                    {
+                        applied = true;
+                        if (!string.IsNullOrWhiteSpace(instName))
+                            updatedInstanceNames.Add(instName);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"[SystemBrightnessService] WMI instance set failed: {ex.Message}");
                 }
                 finally
                 {
@@ -367,6 +659,106 @@ public sealed class SystemBrightnessService
             ReleaseComQuietly(services);
             ReleaseComQuietly(locator);
         }
+    }
+
+    private static bool TryInvokeWmiSetBrightness(object item, int clampedPercent)
+    {
+        var itemType = item.GetType();
+
+        // Primary path: explicit named WMI InParameters via ExecMethod_
+        // WmiSetBrightness(uint32 Timeout, uint8 Brightness)
+        object? methods = null;
+        object? method = null;
+        object? inParamsClass = null;
+        object? inParams = null;
+        object? props = null;
+        object? timeoutProp = null;
+        object? brightnessProp = null;
+        object? outParams = null;
+        try
+        {
+            methods = itemType.InvokeMember("Methods_", BindingFlags.GetProperty, null, item, null);
+            if (methods is not null)
+            {
+                method = methods.GetType().InvokeMember("Item", BindingFlags.InvokeMethod, null, methods, ["WmiSetBrightness"]);
+                if (method is not null)
+                {
+                    inParamsClass = method.GetType().InvokeMember("InParameters", BindingFlags.GetProperty, null, method, null);
+                    if (inParamsClass is not null)
+                    {
+                        inParams = inParamsClass.GetType().InvokeMember("SpawnInstance_", BindingFlags.InvokeMethod, null, inParamsClass, null);
+                        if (inParams is not null)
+                        {
+                            props = inParams.GetType().InvokeMember("Properties_", BindingFlags.GetProperty, null, inParams, null);
+                            if (props is not null)
+                            {
+                                var propsType = props.GetType();
+                                timeoutProp = propsType.InvokeMember("Item", BindingFlags.InvokeMethod, null, props, ["Timeout"]);
+                                brightnessProp = propsType.InvokeMember("Item", BindingFlags.InvokeMethod, null, props, ["Brightness"]);
+                                if (timeoutProp is not null && brightnessProp is not null)
+                                {
+                                    // Parameter order: Timeout (uint32), Brightness (uint8)
+                                    timeoutProp.GetType().InvokeMember("Value", BindingFlags.SetProperty, null, timeoutProp, [1]);
+                                    brightnessProp.GetType().InvokeMember("Value", BindingFlags.SetProperty, null, brightnessProp, [clampedPercent]);
+                                    outParams = itemType.InvokeMember("ExecMethod_", BindingFlags.InvokeMethod, null, item, ["WmiSetBrightness", inParams]);
+                                    return true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[SystemBrightnessService] WMI ExecMethod_ failed, falling back to direct InvokeMember: {ex.Message}");
+        }
+        finally
+        {
+            ReleaseComQuietly(outParams);
+            ReleaseComQuietly(brightnessProp);
+            ReleaseComQuietly(timeoutProp);
+            ReleaseComQuietly(props);
+            ReleaseComQuietly(inParams);
+            ReleaseComQuietly(inParamsClass);
+            ReleaseComQuietly(method);
+            ReleaseComQuietly(methods);
+        }
+
+        // Fallback path: direct IDispatch call with Automation-safe int (VT_I4) arguments
+        // Strict parameter order: (Timeout, Brightness)
+        try
+        {
+            itemType.InvokeMember(
+                "WmiSetBrightness",
+                BindingFlags.InvokeMethod,
+                null,
+                item,
+                [1, clampedPercent]);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[SystemBrightnessService] Direct WmiSetBrightness failed: {ex.Message}");
+            return false;
+        }
+    }
+
+    private static bool MatchesAnyWmiInstance(string? hardwareToken, IReadOnlyCollection<string> wmiInstanceNames)
+    {
+        if (string.IsNullOrEmpty(hardwareToken) || wmiInstanceNames.Count == 0)
+            return false;
+
+        foreach (var inst in wmiInstanceNames)
+        {
+            if (!string.IsNullOrEmpty(inst) &&
+                inst.Contains(hardwareToken, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static string? TryGetMonitorHardwareToken(string? monitorDeviceName)

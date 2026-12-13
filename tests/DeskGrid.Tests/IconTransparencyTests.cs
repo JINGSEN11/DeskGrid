@@ -269,6 +269,76 @@ public sealed class IconTransparencyTests
         {
             DestroyIcon(hIcon);
         }
+
+        // 5. 32bpp all-opaque HBITMAP (all A == 255 with solid black background) must be rejected
+        //    when requireAlphaChannel is true so folder extraction falls back to masked system ImageList.
+        var hbmAllOpaque = CreateDIBSection(0, ref bih32, 0, out var bitsOpaque, 0, 0);
+        AssertEx.True(hbmAllOpaque != 0);
+        try
+        {
+            var data = new byte[4 * 4 * 4];
+            for (var i = 0; i < data.Length; i += 4)
+            {
+                // Solid black background with A == 255 everywhere, except one colored center pixel
+                var isCenter = i == (5 * 4);
+                data[i] = (byte)(isCenter ? 200 : 0);
+                data[i + 1] = (byte)(isCenter ? 150 : 0);
+                data[i + 2] = (byte)(isCenter ? 40 : 0);
+                data[i + 3] = 255;
+            }
+            Marshal.Copy(data, 0, bitsOpaque, data.Length);
+
+            var rejectedOpaque = IconBitmapConverter.ConvertHBitmapToBitmapSource(hbmAllOpaque, requireAlphaChannel: true);
+            AssertEx.True(rejectedOpaque is null, "All-opaque 32bpp bitmap (no transparent pixels) must be rejected when requireAlphaChannel is true.");
+
+            var allowedOpaque = IconBitmapConverter.ConvertHBitmapToBitmapSource(hbmAllOpaque, requireAlphaChannel: false);
+            AssertEx.True(allowedOpaque is not null, "All-opaque 32bpp bitmap must still succeed when requireAlphaChannel is false.");
+        }
+        finally
+        {
+            DeleteObject(hbmAllOpaque);
+        }
+
+        // 6. 32bpp HICON where hbmColor has A == 255 everywhere (opaque black background)
+        //    and transparency is stored solely in 1-bit hbmMask (regression for WIC black-background bug)
+        var hColorOpaque = CreateDIBSection(0, ref bih16, 0, out var opaqueColorBits, 0, 0);
+        var pxOpaque = new byte[16 * 16 * 4];
+        for (var y = 0; y < 16; y++)
+        {
+            for (var x = 0; x < 16; x++)
+            {
+                var inside = x >= 4 && x < 12 && y >= 4 && y < 12;
+                var idx = (y * 16 + x) * 4;
+                pxOpaque[idx] = (byte)(inside ? 220 : 0);
+                pxOpaque[idx + 1] = (byte)(inside ? 180 : 0);
+                pxOpaque[idx + 2] = (byte)(inside ? 50 : 0);
+                pxOpaque[idx + 3] = 255; // Opaque alpha everywhere!
+            }
+        }
+        Marshal.Copy(pxOpaque, 0, opaqueColorBits, pxOpaque.Length);
+        var hMaskOpaque = CreateBitmap(16, 16, 1, 1, mask);
+        var opaqueIconInfo = new ICONINFO { fIcon = true, hbmColor = hColorOpaque, hbmMask = hMaskOpaque };
+        var hOpaqueMaskedIcon = CreateIconIndirect(ref opaqueIconInfo);
+        DeleteObject(hColorOpaque);
+        DeleteObject(hMaskOpaque);
+
+        try
+        {
+            var converted = IconBitmapConverter.ConvertHIconToBitmapSource(hOpaqueMaskedIcon);
+            AssertEx.True(converted is not null);
+            AssertEx.Equal(PixelFormats.Pbgra32, converted!.Format);
+            var outBuf = new byte[16 * 16 * 4];
+            converted.CopyPixels(outBuf, 16 * 4, 0);
+            AssertEx.Equal((byte)0, outBuf[0], "Masked corner blue must be scrubbed to 0.");
+            AssertEx.Equal((byte)0, outBuf[3], "Masked corner pixel must be transparent instead of opaque black.");
+            var centerIdx = (8 * 16 + 8) * 4;
+            AssertEx.Equal((byte)255, outBuf[centerIdx + 3], "Unmasked center pixel must stay opaque.");
+            AssertEx.Equal((byte)220, outBuf[centerIdx], "Unmasked center pixel color must be preserved.");
+        }
+        finally
+        {
+            DestroyIcon(hOpaqueMaskedIcon);
+        }
     }
 
     [TestFact]

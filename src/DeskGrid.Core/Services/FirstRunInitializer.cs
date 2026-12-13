@@ -55,6 +55,7 @@ public static class FirstRunInitializer
                 AutoHideOnFullscreen = true,
                 RevealDockOnBottomEdge = true,
                 AutoHideSystemTaskbar = false,
+                ShowDesktopIconsToggleButton = false,
                 ShowDockClock = true,
                 ClockUse24Hour = true,
                 ClockShowSeconds = false,

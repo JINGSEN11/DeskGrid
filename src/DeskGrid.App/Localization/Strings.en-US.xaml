@@ -27,6 +27,8 @@
     <sys:String x:Key="StrSettingsDockMultiMonitorFollowMouse">Follow Mouse Display</sys:String>
     <sys:String x:Key="StrSettingsDockScaleLabel">Dock Size Scale</sys:String>
     <sys:String x:Key="StrSettingsDockWindowThumbnailPreview">Live window thumbnail previews (falls back to compact text list when disabled)</sys:String>
+    <sys:String x:Key="StrSettingsDockShowDesktopIconsToggleButton">Show desktop files toggle button on Dock</sys:String>
+    <sys:String x:Key="StrSettingsDockShowSystemTrayButton">Show System Tray button on Dock (quick-peek native tray while taskbar is hidden)</sys:String>
     <sys:String x:Key="StrSettingsDockRevealOnBottomEdge">Temporarily reveal Dock on top at the docked screen edge while hidden in fullscreen or pinned to desktop</sys:String>
 
     <!-- Multi-Window Preview Popup (English) -->

@@ -19,8 +19,12 @@ namespace DeskGrid.App.Views;
 /// </summary>
 public partial class ControlCenterWindow : Window
 {
+    private const int BrightnessThrottleIntervalMs = 100;
+
     private readonly IControlCenterHostBridge _bridge;
     private readonly ControlCenterViewModel _viewModel;
+    private readonly DispatcherTimer _brightnessThrottleTimer;
+    private int? _throttledBrightnessTarget;
     private DateTime _lastDeactivatedUtc = DateTime.MinValue;
     private nint _registeredHwnd;
     private bool _isClosingPermanently;
@@ -34,11 +38,18 @@ public partial class ControlCenterWindow : Window
         IControlCenterHostBridge bridge,
         SystemAudioService audioService,
         SystemBrightnessService brightnessService,
-        SystemBluetoothService bluetoothService)
+        SystemBluetoothService bluetoothService,
+        SystemNetworkService? networkService = null)
     {
         _bridge = bridge ?? throw new ArgumentNullException(nameof(bridge));
-        _viewModel = new ControlCenterViewModel(bridge, audioService, brightnessService, bluetoothService);
+        _viewModel = new ControlCenterViewModel(bridge, audioService, brightnessService, bluetoothService, networkService);
         DataContext = _viewModel;
+
+        _brightnessThrottleTimer = new DispatcherTimer(DispatcherPriority.Normal)
+        {
+            Interval = TimeSpan.FromMilliseconds(BrightnessThrottleIntervalMs)
+        };
+        _brightnessThrottleTimer.Tick += OnBrightnessThrottleTimerTick;
 
         InitializeComponent();
         ApplyThemeResources();
@@ -68,8 +79,7 @@ public partial class ControlCenterWindow : Window
         FrameworkElement anchorButton,
         FrameworkElement anchorDockPill,
         DisplayMonitorInfo monitor,
-        DockEdge dockEdge,
-        bool isSingleMonitorOrInternalCandidate)
+        DockEdge dockEdge)
     {
         if (_isClosingPermanently)
             return;
@@ -89,15 +99,14 @@ public partial class ControlCenterWindow : Window
         if (action == ControlCenterToggleAction.IgnoreDebounced)
             return;
 
-        OpenAnchored(anchorButton, anchorDockPill, monitor, dockEdge, isSingleMonitorOrInternalCandidate);
+        OpenAnchored(anchorButton, anchorDockPill, monitor, dockEdge);
     }
 
     public void OpenAnchored(
         FrameworkElement anchorButton,
         FrameworkElement anchorDockPill,
         DisplayMonitorInfo monitor,
-        DockEdge dockEdge,
-        bool allowUnmatchedWmiFallback)
+        DockEdge dockEdge)
     {
         if (_isClosingPermanently)
             return;
@@ -126,13 +135,15 @@ public partial class ControlCenterWindow : Window
         Activate();
         Focus();
 
-        // Query monitor brightness & Bluetooth radio asynchronously so hardware COM never stalls the UI thread
-        _ = RefreshBrightnessAndRepositionAsync(monitor, allowUnmatchedWmiFallback);
+        // Query monitor brightness, Bluetooth radio, and network connectivity asynchronously so native calls never stall the UI thread
+        _ = RefreshBrightnessAndRepositionAsync(monitor);
         _ = _viewModel.RefreshBluetoothAsync();
+        _ = _viewModel.RefreshNetworkAsync();
     }
 
     public void HidePanel()
     {
+        FlushThrottledBrightness();
         if (IsVisible)
             Hide();
     }
@@ -147,18 +158,21 @@ public partial class ControlCenterWindow : Window
         {
             _viewModel.SyncHostFlags();
             ApplyDwmAcrylicChrome();
+            _ = _viewModel.RefreshNetworkAsync();
         }
     }
 
     public void ClosePermanently()
     {
         _isClosingPermanently = true;
+        FlushThrottledBrightness();
+        _brightnessThrottleTimer.Stop();
         try { Close(); } catch { }
     }
 
-    private async Task RefreshBrightnessAndRepositionAsync(DisplayMonitorInfo monitor, bool allowUnmatchedWmiFallback)
+    private async Task RefreshBrightnessAndRepositionAsync(DisplayMonitorInfo monitor)
     {
-        await _viewModel.RefreshBrightnessAsync(monitor, allowUnmatchedWmiFallback);
+        await _viewModel.RefreshBrightnessAsync(monitor);
         if (_isClosingPermanently || !IsVisible)
             return;
 
@@ -201,6 +215,7 @@ public partial class ControlCenterWindow : Window
         if (_isClosingPermanently)
             return;
 
+        FlushThrottledBrightness();
         _lastDeactivatedUtc = DateTime.UtcNow;
         if (IsVisible)
             Hide();
@@ -214,6 +229,8 @@ public partial class ControlCenterWindow : Window
 
     private void OnWindowClosed(object? sender, EventArgs e)
     {
+        FlushThrottledBrightness();
+        _brightnessThrottleTimer.Stop();
         if (_registeredHwnd != 0)
         {
             _bridge.UnregisterExcludedHwnd(_registeredHwnd);
@@ -463,7 +480,29 @@ public partial class ControlCenterWindow : Window
 
     private void OnBrightnessUserValueChanged(object? sender, double newValue)
     {
-        _viewModel.ApplyUserBrightness((int)Math.Round(newValue));
+        var target = Math.Clamp((int)Math.Round(newValue), 0, 100);
+        _viewModel.PreviewUserBrightness(target);
+        _throttledBrightnessTarget = target;
+
+        if (!_brightnessThrottleTimer.IsEnabled)
+            _brightnessThrottleTimer.Start();
+    }
+
+    private void OnBrightnessThrottleTimerTick(object? sender, EventArgs e)
+    {
+        _brightnessThrottleTimer.Stop();
+        FlushThrottledBrightness();
+    }
+
+    private void FlushThrottledBrightness()
+    {
+        _brightnessThrottleTimer.Stop();
+        if (!_throttledBrightnessTarget.HasValue)
+            return;
+
+        var target = _throttledBrightnessTarget.Value;
+        _throttledBrightnessTarget = null;
+        _viewModel.ApplyUserBrightness(target);
     }
 
     private void OnVolumeUserValueChanged(object? sender, double newValue)

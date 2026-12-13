@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using DeskGrid.Core.Abstractions;
 using DeskGrid.Core.Models;
@@ -55,6 +56,7 @@ public sealed class WindowTrackerService : IWindowTracker
         RegisterHook(NativeMethods.EVENT_SYSTEM_MINIMIZESTART, NativeMethods.EVENT_SYSTEM_MINIMIZEEND);
         RegisterHook(NativeMethods.EVENT_OBJECT_CREATE, NativeMethods.EVENT_OBJECT_HIDE);
         RegisterHook(NativeMethods.EVENT_OBJECT_NAMECHANGE, NativeMethods.EVENT_OBJECT_NAMECHANGE);
+        RegisterHook(NativeMethods.EVENT_OBJECT_CLOAKED, NativeMethods.EVENT_OBJECT_UNCLOAKED);
 
         // Kick off initial enumeration on a background thread instead of blocking UI startup
         _debounceTimer.Change(0, Timeout.Infinite);
@@ -180,14 +182,16 @@ public sealed class WindowTrackerService : IWindowTracker
                     ? null
                     : new HashSet<nint>(_excludedHandles.Keys);
 
+                using var virtualDesktopQuery = new LazyVirtualDesktopQuery();
+
                 NativeMethods.EnumWindows((hwnd, _) =>
                 {
-                    if (!IsTrackableAppWindow(hwnd, excludedSnapshot, out var pid, out var title))
+                    if (!IsTrackableAppWindow(hwnd, excludedSnapshot, virtualDesktopQuery, out var pid, out var title, out var preResolvedExePath))
                         return true;
 
                     activePids.Add(pid);
                     activeHwnds.Add(hwnd);
-                    var exePath = ResolveProcessExecutablePath(pid);
+                    var exePath = preResolvedExePath ?? ResolveProcessExecutablePath(pid);
                     var procName = !string.IsNullOrEmpty(exePath)
                         ? Path.GetFileNameWithoutExtension(exePath)
                         : title;
@@ -297,11 +301,14 @@ public sealed class WindowTrackerService : IWindowTracker
     private bool IsTrackableAppWindow(
         nint hwnd,
         IReadOnlySet<nint>? excludedHandles,
+        LazyVirtualDesktopQuery virtualDesktopQuery,
         out uint pid,
-        out string title)
+        out string title,
+        out string? preResolvedExePath)
     {
         pid = 0;
         title = string.Empty;
+        preResolvedExePath = null;
 
         if (hwnd == 0 || (excludedHandles is not null && excludedHandles.Contains(hwnd)))
             return false;
@@ -333,31 +340,118 @@ public sealed class WindowTrackerService : IWindowTracker
             return false;
 
         var exStyle = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE);
-        if ((exStyle & NativeMethods.WS_EX_TOOLWINDOW) != 0)
+        var isToolWindow = (exStyle & NativeMethods.WS_EX_TOOLWINDOW) != 0;
+        if (isToolWindow)
             return false;
 
-        if (owner != 0 && (exStyle & NativeMethods.WS_EX_APPWINDOW) == 0)
+        var isAppWindow = (exStyle & NativeMethods.WS_EX_APPWINDOW) != 0;
+        var isNoActivate = (exStyle & NativeMethods.WS_EX_NOACTIVATE) != 0;
+        if (isNoActivate && !isAppWindow)
             return false;
 
-        // Ignore cloaked windows (other virtual desktops / suspended UWP frames)
-        if (NativeMethods.DwmGetWindowAttribute(hwnd, NativeMethods.DWMWA_CLOAKED, out var cloaked, sizeof(int)) == 0 && cloaked != 0)
-            return false;
+        var isIconic = NativeMethods.IsIconic(hwnd);
+        var isOwnerVisible = owner != 0 && NativeMethods.IsWindowVisible(owner);
+        var style = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GWL_STYLE);
+        var hasStandardChrome =
+            (style & (NativeMethods.WS_CAPTION | NativeMethods.WS_SYSMENU | NativeMethods.WS_MINIMIZEBOX)) != 0;
 
-        title = NativeMethods.GetWindowTitle(hwnd);
-        if (string.IsNullOrWhiteSpace(title))
-            return false;
+        var cloaked = 0;
+        if (NativeMethods.DwmGetWindowAttribute(hwnd, NativeMethods.DWMWA_CLOAKED, out var rawCloaked, sizeof(int)) == 0)
+            cloaked = rawCloaked;
+
+        // Only query IVirtualDesktopManager when a minimized window is DWM-cloaked so we keep
+        // minimized UWP/modern windows on the current desktop while excluding other virtual desktops.
+        var isOnCurrentVirtualDesktop = true;
+        if (cloaked != 0 && isIconic)
+            isOnCurrentVirtualDesktop = virtualDesktopQuery.IsWindowOnCurrentDesktop(hwnd);
 
         var cls = NativeMethods.GetWindowClassName(hwnd);
-        if (cls.Equals("Progman", StringComparison.OrdinalIgnoreCase) ||
-            cls.Equals("WorkerW", StringComparison.OrdinalIgnoreCase) ||
-            cls.Equals("Shell_TrayWnd", StringComparison.OrdinalIgnoreCase) ||
-            cls.Equals("Shell_SecondaryTrayWnd", StringComparison.OrdinalIgnoreCase) ||
-            cls.Equals("Windows.UI.Core.CoreWindow", StringComparison.OrdinalIgnoreCase))
+        title = NativeMethods.GetWindowTitle(hwnd);
+
+        string? fallbackProcessName = null;
+        if (string.IsNullOrWhiteSpace(title) && (isIconic || isAppWindow))
         {
-            return false;
+            preResolvedExePath = ResolveProcessExecutablePath(pid);
+            if (!string.IsNullOrWhiteSpace(preResolvedExePath))
+                fallbackProcessName = Path.GetFileNameWithoutExtension(preResolvedExePath);
         }
 
+        var snapshot = new WindowTrackabilitySnapshot(
+            IsVisible: true,
+            IsIconic: isIconic,
+            IsToolWindow: isToolWindow,
+            IsAppWindow: isAppWindow,
+            IsNoActivate: isNoActivate,
+            HasStandardWindowChrome: hasStandardChrome,
+            HasOwner: owner != 0,
+            IsOwnerVisible: isOwnerVisible,
+            DwmCloaked: cloaked,
+            IsOnCurrentVirtualDesktop: isOnCurrentVirtualDesktop,
+            Title: title,
+            ClassName: cls,
+            FallbackProcessName: fallbackProcessName);
+
+        if (!WindowTrackabilityFilter.IsTrackable(snapshot))
+            return false;
+
+        if (string.IsNullOrWhiteSpace(title) && !string.IsNullOrWhiteSpace(fallbackProcessName))
+            title = fallbackProcessName;
+
         return true;
+    }
+
+    private sealed class LazyVirtualDesktopQuery : IDisposable
+    {
+        private bool _initialized;
+        private NativeMethods.IVirtualDesktopManager? _manager;
+
+        public bool IsWindowOnCurrentDesktop(nint hwnd)
+        {
+            if (!_initialized)
+            {
+                _initialized = true;
+                try
+                {
+                    var type = Type.GetTypeFromCLSID(NativeMethods.CLSID_VirtualDesktopManager);
+                    if (type is not null)
+                        _manager = Activator.CreateInstance(type) as NativeMethods.IVirtualDesktopManager;
+                }
+                catch
+                {
+                    _manager = null;
+                }
+            }
+
+            if (_manager is null)
+                return true;
+
+            try
+            {
+                var hr = _manager.IsWindowOnCurrentVirtualDesktop(hwnd, out var onCurrent);
+                return hr == 0 ? onCurrent : true;
+            }
+            catch
+            {
+                return true;
+            }
+        }
+
+        public void Dispose()
+        {
+            if (_manager is not null)
+            {
+                try
+                {
+                    if (Marshal.IsComObject(_manager))
+                        Marshal.ReleaseComObject(_manager);
+                }
+                catch
+                {
+                    // Ignore COM teardown errors
+                }
+                _manager = null;
+            }
+        }
     }
 
     private string ResolveProcessExecutablePath(uint pid)

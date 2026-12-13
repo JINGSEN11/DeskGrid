@@ -11,6 +11,11 @@ internal static partial class NativeMethods
     public const int GCL_HICON = -14;
     public const int GCL_HICONSM = -34;
 
+    public const int WS_CAPTION = 0x00C00000;
+    public const int WS_SYSMENU = 0x00080000;
+    public const int WS_MINIMIZEBOX = 0x00020000;
+    public const uint WS_POPUP = 0x80000000;
+
     public const int WS_EX_TOOLWINDOW = 0x00000080;
     public const int WS_EX_APPWINDOW = 0x00040000;
     public const int WS_EX_NOACTIVATE = 0x08000000;
@@ -53,6 +58,9 @@ internal static partial class NativeMethods
     public const uint WM_RBUTTONDOWN = 0x0204;
     public const uint WM_RBUTTONUP = 0x0205;
     public const uint WM_USER = 0x0400;
+    public const uint BM_CLICK = 0x00F5;
+    public const uint GUI_INMENUMODE = 0x00000004;
+    public const uint GUI_POPUPMENUMODE = 0x00000010;
 
     public const uint SPI_SETWORKAREA = 0x002F;
     public const uint SMTO_NORMAL = 0x0000;
@@ -83,9 +91,14 @@ internal static partial class NativeMethods
     public const uint EVENT_OBJECT_SHOW = 0x8002;
     public const uint EVENT_OBJECT_HIDE = 0x8003;
     public const uint EVENT_OBJECT_NAMECHANGE = 0x800C;
+    public const uint EVENT_OBJECT_CLOAKED = 0x8017;
+    public const uint EVENT_OBJECT_UNCLOAKED = 0x8018;
     public const uint WINEVENT_OUTOFCONTEXT = 0x0000;
     public const uint WINEVENT_SKIPOWNPROCESS = 0x0002;
 
+    public const byte VK_ESCAPE = 0x1B;
+    public const byte VK_SPACE = 0x20;
+    public const byte VK_B = 0x42;
     public const byte VK_LWIN = 0x5B;
     public const byte VK_D = 0x44;
     public const uint KEYEVENTF_KEYUP = 0x0002;
@@ -115,6 +128,10 @@ internal static partial class NativeMethods
 
     public static readonly Guid IID_IPropertyStore = new("886d8eeb-8cf2-4446-8d02-cdba1dbdcf99");
     public static readonly PROPERTYKEY PKEY_AppUserModel_ID = new(new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), 5);
+    public static readonly Guid CLSID_VirtualDesktopManager = new("AA509086-5CA9-4C25-8F95-589D3C07B48A");
+    public static readonly Guid FOLDERID_Desktop = new("B4BFCC3A-DB2C-424C-B029-7FE99A87C641");
+    public static readonly Guid FOLDERID_Documents = new("FDD39AD0-238F-46AF-ADB4-6C85480369C7");
+    public static readonly Guid FOLDERID_Downloads = new("374DE290-123F-4565-9164-39C4925E467B");
 
     public const uint SHGFI_PIDL = 0x000000008;
     public const uint SHGFI_ICON = 0x000000100;
@@ -185,6 +202,20 @@ internal static partial class NativeMethods
         public int Bottom;
         public int Width => Right - Left;
         public int Height => Bottom - Top;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct GUITHREADINFO
+    {
+        public int cbSize;
+        public uint flags;
+        public nint hwndActive;
+        public nint hwndFocus;
+        public nint hwndCapture;
+        public nint hwndMenuOwner;
+        public nint hwndMoveSize;
+        public nint hwndCaret;
+        public RECT rcCaret;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -321,6 +352,25 @@ internal static partial class NativeMethods
         public uint biClrImportant;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct BITMAPINFO_1BPP
+    {
+        public BITMAPINFOHEADER bmiHeader;
+        public uint bmiColor0;
+        public uint bmiColor1;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct ICONINFO
+    {
+        [MarshalAs(UnmanagedType.Bool)]
+        public bool fIcon;
+        public int xHotspot;
+        public int yHotspot;
+        public nint hbmMask;
+        public nint hbmColor;
+    }
+
     [StructLayout(LayoutKind.Sequential, Pack = 1)]
     public struct DWM_THUMBNAIL_PROPERTIES
     {
@@ -411,6 +461,19 @@ internal static partial class NativeMethods
         [PreserveSig] int Draw(nint pimldp);
         [PreserveSig] int Remove(int i);
         [PreserveSig] int GetIcon(int i, uint flags, out nint picon);
+    }
+
+    [ComImport]
+    [Guid("A5CD92FF-29BE-454C-8D04-D82879FB3F1B")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IVirtualDesktopManager
+    {
+        [PreserveSig]
+        int IsWindowOnCurrentVirtualDesktop(nint topLevelWindow, [MarshalAs(UnmanagedType.Bool)] out bool onCurrentDesktop);
+        [PreserveSig]
+        int GetWindowDesktopId(nint topLevelWindow, out Guid desktopId);
+        [PreserveSig]
+        int MoveWindowToDesktop(nint topLevelWindow, ref Guid desktopId);
     }
 
     [ComImport]
@@ -619,11 +682,19 @@ internal static partial class NativeMethods
     public static extern bool GetCursorPos(out POINT lpPoint);
 
     [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetGUIThreadInfo(uint idThread, ref GUITHREADINFO lpgui);
+
+    [DllImport("user32.dll")]
     public static extern int SetWindowCompositionAttribute(nint hwnd, ref WINDOWCOMPOSITIONATTRIBDATA data);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool DestroyIcon(nint hIcon);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetIconInfo(nint hIcon, out ICONINFO piconinfo);
 
     [DllImport("user32.dll")]
     public static extern nint LoadIcon(nint hInstance, nint lpIconName);
@@ -668,6 +739,16 @@ internal static partial class NativeMethods
         ref BITMAPINFOHEADER lpbmi,
         uint usage);
 
+    [DllImport("gdi32.dll")]
+    public static extern int GetDIBits(
+        nint hdc,
+        nint hbm,
+        uint start,
+        uint cLines,
+        byte[] lpvBits,
+        ref BITMAPINFO_1BPP lpbmi,
+        uint usage);
+
     [DllImport("dwmapi.dll")]
     public static extern int DwmSetWindowAttribute(nint hwnd, int dwAttribute, ref int pvAttribute, int cbAttribute);
 
@@ -685,6 +766,13 @@ internal static partial class NativeMethods
 
     [LibraryImport("dwmapi.dll")]
     public static partial int DwmQueryThumbnailSourceSize(nint hThumbnail, out SIZE pSize);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    public static extern int SHGetKnownFolderPath(
+        ref Guid rfid,
+        uint dwFlags,
+        nint hToken,
+        out nint ppszPath);
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     public static extern int SHCreateItemFromParsingName(

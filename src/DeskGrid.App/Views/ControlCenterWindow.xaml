@@ -395,10 +395,11 @@
                     </Grid>
                 </Button>
 
-                <!-- Tile 3: Network -->
+                <!-- Tile 3: Network (Highlights when Wi-Fi / active network is connected, matching Bluetooth tile) -->
                 <Button x:Name="NetworkTile"
                         Grid.Row="2" Grid.Column="0"
-                        Style="{StaticResource CcBentoTileStyle}"
+                        Style="{StaticResource CcBentoToggleTileStyle}"
+                        Tag="{Binding IsNetworkConnected}"
                         ToolTip="打开系统可用网络面板"
                         Click="OnNetworkClick">
                     <Grid>
@@ -412,7 +413,7 @@
                                 Margin="0,0,0,7"
                                 HorizontalAlignment="Left"
                                 Background="{DynamicResource CcBadgeBgBrush}">
-                            <TextBlock Text="&#xE701;"
+                            <TextBlock Text="{Binding NetworkGlyph}"
                                        FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
                                        FontSize="13"
                                        HorizontalAlignment="Center"
@@ -425,11 +426,11 @@
                                        TextTrimming="None"
                                        TextWrapping="NoWrap"
                                        Margin="0,0,0,2"/>
-                            <TextBlock Text="可用网络"
+                            <TextBlock Text="{Binding NetworkSubtitle}"
                                        FontSize="11"
-                                       TextTrimming="None"
+                                       TextTrimming="CharacterEllipsis"
                                        TextWrapping="NoWrap"
-                                       Foreground="{DynamicResource CcSecondaryTextBrush}"/>
+                                       Opacity="0.78"/>
                         </StackPanel>
                     </Grid>
                 </Button>
@@ -546,7 +547,7 @@
                                          TrackBrush="{DynamicResource CcSliderTrackBrush}"
                                          TrackBorderBrush="{DynamicResource CcSliderBorderBrush}"
                                          FillBrush="{DynamicResource CcSliderFillBrush}"
-                                         ToolTip="调节当前显示器亮度"
+                                         ToolTip="同步调节内置与外接显示器亮度"
                                          UserValueChanged="OnBrightnessUserValueChanged"/>
 
                     <!-- Left Sun Glyph Overlay (click-through) -->

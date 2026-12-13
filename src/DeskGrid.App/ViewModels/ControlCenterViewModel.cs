@@ -29,19 +29,15 @@ public sealed class ControlCenterViewModel : INotifyPropertyChanged
     private readonly SystemAudioService _audioService;
     private readonly SystemBrightnessService _brightnessService;
     private readonly SystemBluetoothService _bluetoothService;
+    private readonly SystemNetworkService _networkService;
 
     private readonly object _brightnessWriteLock = new();
     private int? _pendingBrightnessTarget;
     private bool _brightnessWriterRunning;
     private int _brightnessQueryGeneration;
     private int _bluetoothQueryGeneration;
+    private int _networkQueryGeneration;
     private bool _isBluetoothToggleInFlight;
-
-    private nint _currentMonitorHandle;
-    private string? _currentMonitorDeviceName;
-    private bool _allowUnmatchedWmiFallback = true;
-    private BrightnessBackendKind _brightnessBackend = BrightnessBackendKind.None;
-    private string? _brightnessWmiInstanceName;
 
     private bool _hasBattery;
     private int _batteryPercent;
@@ -61,18 +57,25 @@ public sealed class ControlCenterViewModel : INotifyPropertyChanged
     private bool _isBluetoothOn;
     private bool _canToggleBluetooth;
 
+    private bool _isNetworkConnected;
+    private bool _isWifiConnected;
+    private NetworkConnectionKind _networkKind;
+    private string? _networkName;
+
     public event PropertyChangedEventHandler? PropertyChanged;
 
     public ControlCenterViewModel(
         IControlCenterHostBridge bridge,
         SystemAudioService audioService,
         SystemBrightnessService brightnessService,
-        SystemBluetoothService bluetoothService)
+        SystemBluetoothService bluetoothService,
+        SystemNetworkService? networkService = null)
     {
         _bridge = bridge ?? throw new ArgumentNullException(nameof(bridge));
         _audioService = audioService ?? throw new ArgumentNullException(nameof(audioService));
         _brightnessService = brightnessService ?? throw new ArgumentNullException(nameof(brightnessService));
         _bluetoothService = bluetoothService ?? throw new ArgumentNullException(nameof(bluetoothService));
+        _networkService = networkService ?? new SystemNetworkService();
     }
 
     public bool HasBattery
@@ -256,6 +259,79 @@ public sealed class ControlCenterViewModel : INotifyPropertyChanged
         ? "不可用"
         : (IsBluetoothOn ? "已开启" : "已关闭");
 
+    public bool IsNetworkConnected
+    {
+        get => _isNetworkConnected;
+        private set
+        {
+            if (SetField(ref _isNetworkConnected, value))
+            {
+                OnPropertyChanged(nameof(NetworkSubtitle));
+                OnPropertyChanged(nameof(NetworkGlyph));
+            }
+        }
+    }
+
+    public bool IsWifiConnected
+    {
+        get => _isWifiConnected;
+        private set
+        {
+            if (SetField(ref _isWifiConnected, value))
+            {
+                OnPropertyChanged(nameof(NetworkSubtitle));
+                OnPropertyChanged(nameof(NetworkGlyph));
+            }
+        }
+    }
+
+    public NetworkConnectionKind NetworkKind
+    {
+        get => _networkKind;
+        private set
+        {
+            if (SetField(ref _networkKind, value))
+            {
+                OnPropertyChanged(nameof(NetworkSubtitle));
+                OnPropertyChanged(nameof(NetworkGlyph));
+            }
+        }
+    }
+
+    public string? NetworkName
+    {
+        get => _networkName;
+        private set
+        {
+            if (SetField(ref _networkName, value))
+                OnPropertyChanged(nameof(NetworkSubtitle));
+        }
+    }
+
+    public string NetworkGlyph => NetworkKind switch
+    {
+        NetworkConnectionKind.Ethernet => "\uE839",
+        NetworkConnectionKind.Other => "\uE774",
+        _ => "\uE701"
+    };
+
+    public string NetworkSubtitle
+    {
+        get
+        {
+            if (!IsNetworkConnected)
+                return "未连接";
+
+            if (IsWifiConnected)
+                return !string.IsNullOrWhiteSpace(NetworkName) ? NetworkName! : "已连接";
+
+            if (NetworkKind == NetworkConnectionKind.Ethernet)
+                return "以太网";
+
+            return "已连接";
+        }
+    }
+
     public void RefreshInstantStates()
     {
         IsFocusModeActive = _bridge.IsFocusModeActive;
@@ -273,18 +349,15 @@ public sealed class ControlCenterViewModel : INotifyPropertyChanged
         IsMuted = audio.IsMuted;
     }
 
-    public async Task RefreshBrightnessAsync(DisplayMonitorInfo monitor, bool allowUnmatchedWmiFallback)
+    public async Task RefreshBrightnessAsync(DisplayMonitorInfo monitor)
     {
         var generation = Interlocked.Increment(ref _brightnessQueryGeneration);
-        _currentMonitorHandle = monitor.Handle;
-        _currentMonitorDeviceName = monitor.DeviceName;
-        _allowUnmatchedWmiFallback = allowUnmatchedWmiFallback;
 
         SystemBrightnessStatus status;
         try
         {
             status = await Task.Run(() =>
-                _brightnessService.QueryBrightness(monitor.Handle, monitor.DeviceName, allowUnmatchedWmiFallback));
+                _brightnessService.QueryAllDisplaysBrightness(monitor.Handle));
         }
         catch
         {
@@ -294,8 +367,6 @@ public sealed class ControlCenterViewModel : INotifyPropertyChanged
         if (generation != Volatile.Read(ref _brightnessQueryGeneration))
             return;
 
-        _brightnessBackend = status.Backend;
-        _brightnessWmiInstanceName = status.WmiInstanceName;
         IsBrightnessSupported = status.IsSupported;
         if (status.IsSupported)
             BrightnessPercent = status.Percent;
@@ -378,6 +449,33 @@ public sealed class ControlCenterViewModel : INotifyPropertyChanged
         CanToggleBluetooth = status.IsAvailable && status.CanToggle;
     }
 
+    public async Task RefreshNetworkAsync()
+    {
+        var generation = Interlocked.Increment(ref _networkQueryGeneration);
+        SystemNetworkStatus status;
+        try
+        {
+            status = await Task.Run(_networkService.QueryNetworkStatus);
+        }
+        catch
+        {
+            status = new SystemNetworkStatus(false, false, NetworkConnectionKind.Disconnected, null);
+        }
+
+        if (generation != Volatile.Read(ref _networkQueryGeneration))
+            return;
+
+        ApplyNetworkStatus(status);
+    }
+
+    internal void ApplyNetworkStatus(SystemNetworkStatus status)
+    {
+        IsNetworkConnected = status.IsConnected;
+        IsWifiConnected = status.IsConnected && status.IsWifiConnected;
+        NetworkKind = status.IsConnected ? status.Kind : NetworkConnectionKind.Disconnected;
+        NetworkName = status.IsConnected ? status.NetworkName : null;
+    }
+
     public void OpenSettings() => _bridge.OpenSettings();
 
     public void OpenNetworkFlyout() => SystemShellActionService.OpenAvailableNetworks();
@@ -413,6 +511,14 @@ public sealed class ControlCenterViewModel : INotifyPropertyChanged
         }
     }
 
+    public void PreviewUserBrightness(int percent)
+    {
+        if (!IsBrightnessSupported)
+            return;
+
+        BrightnessPercent = Math.Clamp(percent, 0, 100);
+    }
+
     public void ApplyUserBrightness(int percent)
     {
         if (!IsBrightnessSupported)
@@ -420,10 +526,6 @@ public sealed class ControlCenterViewModel : INotifyPropertyChanged
 
         var clamped = Math.Clamp(percent, 0, 100);
         BrightnessPercent = clamped;
-
-        var hMonitor = _currentMonitorHandle;
-        var backend = _brightnessBackend;
-        var wmiInstance = _brightnessWmiInstanceName;
 
         bool shouldStartWorker = false;
         lock (_brightnessWriteLock)
@@ -439,7 +541,7 @@ public sealed class ControlCenterViewModel : INotifyPropertyChanged
         if (!shouldStartWorker)
             return;
 
-        _ = Task.Run(() => DrainBrightnessWrites(hMonitor, backend, wmiInstance));
+        _ = Task.Run(DrainBrightnessWrites);
     }
 
     public void SyncHostFlags()
@@ -449,7 +551,7 @@ public sealed class ControlCenterViewModel : INotifyPropertyChanged
         IsTaskbarVisible = _bridge.IsTaskbarVisible;
     }
 
-    private void DrainBrightnessWrites(nint hMonitor, BrightnessBackendKind backend, string? wmiInstance)
+    private void DrainBrightnessWrites()
     {
         while (true)
         {
@@ -468,7 +570,7 @@ public sealed class ControlCenterViewModel : INotifyPropertyChanged
 
             try
             {
-                _brightnessService.SetBrightness(hMonitor, backend, nextValue, wmiInstance);
+                _brightnessService.SetAllDisplaysBrightness(nextValue);
             }
             catch
             {

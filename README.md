@@ -5,7 +5,7 @@
 **面向 Windows 11（兼顾 Windows 10）的开源轻量桌面整理助手与增强型 Fluent Dock 栏**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-v0.3.3-0A84FF)](https://github.com/JINGSEN11/DeskGrid/releases)
+[![Version](https://img.shields.io/badge/Version-v0.3.5-0A84FF)](https://github.com/JINGSEN11/DeskGrid/releases)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2011%20%7C%2010-0078D4?logo=windows)](https://www.microsoft.com/windows)
 [![.NET](https://img.shields.io/badge/.NET-10.0%20LTS-512BD4?logo=dotnet)](https://dotnet.microsoft.com/)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero%203rd--Party-success)](#技术特点)
@@ -51,6 +51,14 @@
 - **Win11 25H2 隐藏加固与安全退出恢复**：支持彻底隐藏 Windows 原生任务栏（适配 Win11 25H2 Build 26200 消除底部残影），通过系统托盘或设置页左下角「**安全退出**」关闭时自动恢复系统原生任务栏与桌面图标（同时保留用户的隐藏偏好供下次启动恢复），异常崩溃重启亦会自动检测并恢复。
 
 ## 版本更新日志
+
+### v0.3.5
+- **新增**：Dock 栏右侧新增 **系统托盘（System Tray）入口**（`^` 图标，可在设置页 Dock 栏开关显隐），原生兼容 Windows 11 22H2+ XAML Islands 托盘；隐藏系统任务栏时点击可临时显现主屏任务栏 Peek 并同步展开溢出图标面板，底部 Dock 自动平滑淡出并穿透点击避让，失焦或点击外部区域即刻自动回收与复位，且绝不改动 `taskbar_hidden.flag` 与 `ABS_AUTOHIDE` 状态。
+- **修复**：控制中心网络/Wi-Fi 磁贴接入原生 `WlanApi` 与网卡检测（`SystemNetworkService`），已联网时与蓝牙磁贴一致高亮显示并展示连接状态/SSID。
+- **修复**：强化文件夹与图标透明背景提取（`IconBitmapConverter` 通过 `GetIconInfo` 直接处理 1-bit `hbmMask` 掩码，并在需要透明通道时拒绝全不透明 32bpp 实底位图以安全回退），消除部分文件夹拖出后图标出现黑底/实色底的问题。
+- **修复**：改进隐藏系统任务栏后的最小化窗口追踪逻辑（`WindowTrackabilityFilter` + `IVirtualDesktopManager`），保留当前虚拟桌面中被 DWM 标记 Cloaked 的最小化 UWP/现代应用、隐藏 Owner 最小化主窗体与无标题最小化窗口，同时继续准确过滤最小化到托盘（`SW_HIDE`）与其他虚拟桌面窗口。
+- **修复**：修复新建桌面盒子绑定文件夹时误报“请选择一个有效的本地文件夹”的问题，完善路径规范化（清理不可见 Unicode 控制字符、全角引号、`file:///` URI、环境变量、裸盘符与 `.lnk` 目录快捷方式）、已知系统下载目录解析及确认前绑定源刷新。
+- **优化**：完善双通道（内置 WMI + 外接 DDC/CI）显示器亮度同步控制与默认配置。
 
 ### v0.3.3
 - **新增**：DeskGrid 专属风格 **Win11 原生 DWM 亚克力 Bento 控制中心（`ControlCenterWindow`）**——采用 `DWMSBT_TRANSIENTWINDOW` 亚克力毛玻璃、`DWMWCP_ROUND` 原生圆角与 `1px #33FFFFFF` 微光内描边，集成顶部电池状态胶囊（无电池台式机自动隐藏）与设置快捷入口、2×2 Bento 磁贴、独立主副屏系统任务栏开关条，以及无圆形拖把极简圆角填充条（Pill Slider）。

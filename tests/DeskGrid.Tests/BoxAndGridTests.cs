@@ -259,6 +259,15 @@ public sealed class BoxAndGridTests
         AssertEx.Equal(@"C:\Users\Demo\My Projects", BoxCreationValidator.NormalizeFolderPath("  \"C:\\Users\\Demo\\My Projects\"  "));
         AssertEx.Equal(@"C:\Users\Demo\My Projects", BoxCreationValidator.NormalizeFolderPath("  'C:\\Users\\Demo\\My Projects'  "));
 
+        // Regression: invisible Unicode bidi/BOM marks (Explorer Properties copy), smart quotes, drive root, file:/// URI, trailing slashes, UNC
+        AssertEx.Equal(@"C:\Users\Demo\Documents", BoxCreationValidator.NormalizeFolderPath("\u202A\uFEFFC:\\Users\\Demo\\Documents\u202C"));
+        AssertEx.Equal(@"C:\Users\Demo\My Projects", BoxCreationValidator.NormalizeFolderPath("  \u201CC:\\Users\\Demo\\My Projects\u201D  "));
+        AssertEx.Equal(@"D:\", BoxCreationValidator.NormalizeFolderPath("  D:  "));
+        AssertEx.Equal(@"D:\", BoxCreationValidator.NormalizeFolderPath(@"D:///"));
+        AssertEx.Equal(@"C:\Users\Demo\My Projects", BoxCreationValidator.NormalizeFolderPath("file:///C:/Users/Demo/My%20Projects"));
+        AssertEx.Equal(@"C:\Users\Demo\Projects", BoxCreationValidator.NormalizeFolderPath("C:/Users/Demo/Projects///"));
+        AssertEx.Equal(@"\\Server\Share", BoxCreationValidator.NormalizeFolderPath(@"\\Server\Share\"));
+
         AssertEx.Equal("Projects", BoxCreationValidator.ExtractSuggestedBoxTitle(@"C:\Users\Demo\Projects\"));
         AssertEx.Equal("Projects", BoxCreationValidator.ExtractSuggestedBoxTitle("  \"C:/Users/Demo/Projects///\"  "));
         AssertEx.Equal("D:", BoxCreationValidator.ExtractSuggestedBoxTitle(@"D:\"));
@@ -304,6 +313,27 @@ public sealed class BoxAndGridTests
             AssertEx.Equal("项目目录", validPortal.NormalizedTitle);
             AssertEx.Equal(tempDir, validPortal.NormalizedFolderPath);
             AssertEx.Equal(BoxCreationValidationError.None, validPortal.Error);
+
+            // Invisible bidi/BOM characters + smart quotes around real directory still validate cleanly
+            var validWithBidi = BoxCreationValidator.Validate("项目目录", BoxMode.FolderPortal, $"\u202A\u201C{tempDir}\u201D\u202C");
+            AssertEx.True(validWithBidi.IsValid);
+            AssertEx.Equal(tempDir, validWithBidi.NormalizedFolderPath);
+
+            // Environment variable path (%TEMP%) expands and validates
+            var envResult = BoxCreationValidator.Validate("临时目录", BoxMode.FolderPortal, "%TEMP%");
+            AssertEx.True(envResult.IsValid);
+            AssertEx.False(string.IsNullOrWhiteSpace(envResult.NormalizedFolderPath));
+
+            // Folder .lnk shortcut resolves cleanly via callback
+            var fakeLnk = Path.Combine(tempDir, "ShortcutToDir.lnk");
+            var lnkResult = BoxCreationValidator.Validate(
+                "快捷方式目录",
+                BoxMode.FolderPortal,
+                fakeLnk,
+                directoryExists: p => string.Equals(p, tempDir, StringComparison.OrdinalIgnoreCase),
+                resolveShortcutTarget: p => string.Equals(p, fakeLnk, StringComparison.OrdinalIgnoreCase) ? tempDir : null);
+            AssertEx.True(lnkResult.IsValid);
+            AssertEx.Equal(tempDir, lnkResult.NormalizedFolderPath);
         }
         finally
         {

@@ -35,6 +35,9 @@ public partial class App : Application
     private readonly SystemAudioService _audioService = new();
     private readonly SystemBrightnessService _brightnessService = new();
     private readonly SystemBluetoothService _bluetoothService = new();
+    private readonly SystemNetworkService _networkService = new();
+    private readonly SystemTrayService _systemTrayService = new();
+    private readonly SystemTrayPeekStateMachine _trayPeekStateMachine = new();
     private TaskbarService _taskbarService = null!;
     private TrayIconController? _trayController;
 
@@ -46,6 +49,9 @@ public partial class App : Application
 
     private DispatcherTimer? _followMouseTimer;
     private DispatcherTimer? _edgeRevealTimer;
+    private DispatcherTimer? _trayPeekMonitorTimer;
+    private FrameworkElement? _activeTrayTriggerButton;
+    private bool _trayPeekGlobalClickSubscribed;
     private CancellationTokenSource? _nativeIconRestoreCts;
     private string? _pendingFollowMonitorDevice;
     private long _pendingFollowSinceMs;
@@ -510,6 +516,7 @@ public partial class App : Application
 
     private void SetSystemTaskbarVisibleFromControlCenter(bool visible)
     {
+        EndSystemTrayPeekSession(closeNativeOverflow: false);
         _config.Dock.AutoHideSystemTaskbar = !visible;
         _configService.Save(_config);
         _taskbarService.SetTaskbarHidden(!visible);
@@ -558,17 +565,14 @@ public partial class App : Application
             new ControlCenterHostBridge(this),
             _audioService,
             _brightnessService,
-            _bluetoothService);
-
-        var monitors = DisplayMonitorService.GetCachedMonitors();
-        var allowUnmatchedWmiFallback = monitors.Count <= 1 || monitor.IsPrimary;
+            _bluetoothService,
+            _networkService);
 
         _controlCenterWindow.ToggleAnchored(
             anchorButton,
             anchorDockPill,
             monitor,
-            _config.Dock.DockEdge,
-            allowUnmatchedWmiFallback);
+            _config.Dock.DockEdge);
     }
 
     private void HideControlCenter()
@@ -578,6 +582,152 @@ public partial class App : Application
 
     private bool IsControlCenterOpenOnDock(Window dockWindow) =>
         _controlCenterWindow?.IsOpenOnDock(dockWindow) == true;
+
+    private void ToggleSystemTrayFromDock(FrameworkElement triggerButton)
+    {
+        var action = _trayPeekStateMachine.DecideToggle(
+            isTaskbarHiddenByApp: _taskbarService.IsHiddenByApp,
+            isNativeOverflowVisible: _systemTrayService.IsOverflowWindowVisible(),
+            nowUtc: DateTime.UtcNow);
+
+        switch (action)
+        {
+            case SystemTrayPeekAction.BeginTaskbarPeekAndOverflow:
+                _activeTrayTriggerButton = triggerButton;
+                SetBottomDocksTrayPeekDodging(true);
+                if (!_taskbarService.BeginTemporaryTrayPeek())
+                {
+                    _trayPeekStateMachine.ForceReset(DateTime.UtcNow);
+                    SetBottomDocksTrayPeekDodging(false);
+                    _activeTrayTriggerButton = null;
+                    break;
+                }
+                StartTrayPeekMonitor();
+                _ = _systemTrayService.TryOpenOverflowAsync(initialDelayMs: 70);
+                break;
+
+            case SystemTrayPeekAction.EndTaskbarPeek:
+                EndSystemTrayPeekSession(closeNativeOverflow: true);
+                break;
+
+            case SystemTrayPeekAction.OpenOverflowOnly:
+                _activeTrayTriggerButton = triggerButton;
+                StartTrayPeekMonitor();
+                _ = _systemTrayService.TryOpenOverflowAsync(initialDelayMs: 0);
+                break;
+
+            case SystemTrayPeekAction.CloseOverflowOnly:
+                EndSystemTrayPeekSession(closeNativeOverflow: true);
+                break;
+
+            case SystemTrayPeekAction.IgnoreDebounced:
+            case SystemTrayPeekAction.None:
+            default:
+                break;
+        }
+    }
+
+    private void StartTrayPeekMonitor()
+    {
+        if (_trayPeekMonitorTimer is null)
+        {
+            _trayPeekMonitorTimer = new DispatcherTimer(DispatcherPriority.Background)
+            {
+                Interval = TimeSpan.FromMilliseconds(120)
+            };
+            _trayPeekMonitorTimer.Tick += (_, _) => OnTrayPeekMonitorTick();
+        }
+
+        if (!_trayPeekMonitorTimer.IsEnabled)
+            _trayPeekMonitorTimer.Start();
+
+        if (!_trayPeekGlobalClickSubscribed)
+        {
+            _desktopHost.GlobalMouseButtonDown += OnTrayPeekGlobalMouseButtonDown;
+            _trayPeekGlobalClickSubscribed = true;
+        }
+    }
+
+    private void StopTrayPeekMonitor()
+    {
+        _trayPeekMonitorTimer?.Stop();
+        if (_trayPeekGlobalClickSubscribed)
+        {
+            _desktopHost.GlobalMouseButtonDown -= OnTrayPeekGlobalMouseButtonDown;
+            _trayPeekGlobalClickSubscribed = false;
+        }
+    }
+
+    private void OnTrayPeekMonitorTick()
+    {
+        if (!_trayPeekStateMachine.IsActive)
+        {
+            StopTrayPeekMonitor();
+            return;
+        }
+
+        var observation = _systemTrayService.ObservePeekState();
+        if (_trayPeekStateMachine.EvaluateTick(observation, DateTime.UtcNow))
+            EndSystemTrayPeekSession(closeNativeOverflow: false);
+    }
+
+    private void OnTrayPeekGlobalMouseButtonDown(object? sender, GlobalMouseButtonEventArgs e)
+    {
+        if (!_trayPeekStateMachine.IsActive)
+            return;
+
+        var isInsideTray = _systemTrayService.IsPointInsideTrayOrPopup(e.ScreenX, e.ScreenY);
+        var isOnTrigger = IsPointInsideFrameworkElement(_activeTrayTriggerButton, e.ScreenX, e.ScreenY);
+        if (_trayPeekStateMachine.NotifyExternalClick(DateTime.UtcNow, isInsideTray, isOnTrigger))
+            EndSystemTrayPeekSession(closeNativeOverflow: false);
+    }
+
+    private void EndSystemTrayPeekSession(bool closeNativeOverflow)
+    {
+        StopTrayPeekMonitor();
+        if (_trayPeekStateMachine.IsActive)
+            _trayPeekStateMachine.ForceReset(DateTime.UtcNow);
+
+        if (closeNativeOverflow)
+            _ = _systemTrayService.TryCloseOverflowAsync();
+
+        _taskbarService?.EndTemporaryTrayPeek();
+        SetBottomDocksTrayPeekDodging(false);
+        _activeTrayTriggerButton = null;
+    }
+
+    private void SetBottomDocksTrayPeekDodging(bool peekingTaskbar)
+    {
+        foreach (var dock in _dockWindows)
+        {
+            if (!dock.IsClosed)
+                dock.SetTrayPeekDodging(peekingTaskbar);
+        }
+    }
+
+    private static bool IsPointInsideFrameworkElement(FrameworkElement? element, int screenX, int screenY)
+    {
+        if (element is null || !element.IsLoaded || !element.IsVisible ||
+            element.ActualWidth <= 0 || element.ActualHeight <= 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            var topLeft = element.PointToScreen(new Point(0, 0));
+            var bottomRight = element.PointToScreen(new Point(element.ActualWidth, element.ActualHeight));
+            var minX = Math.Min(topLeft.X, bottomRight.X);
+            var maxX = Math.Max(topLeft.X, bottomRight.X);
+            var minY = Math.Min(topLeft.Y, bottomRight.Y);
+            var maxY = Math.Max(topLeft.Y, bottomRight.Y);
+            return screenX >= minX && screenX <= maxX && screenY >= minY && screenY <= maxY;
+        }
+        catch
+        {
+            return false;
+        }
+    }
 
     private sealed class ControlCenterHostBridge(App app) : IControlCenterHostBridge
     {
@@ -685,11 +835,13 @@ public partial class App : Application
             _desktopHost,
             ToggleControlCenter,
             HideControlCenter,
-            IsControlCenterOpenOnDock);
+            IsControlCenterOpenOnDock,
+            ToggleSystemTrayFromDock);
     }
 
     private void CloseAndClearAllDockWindows()
     {
+        EndSystemTrayPeekSession(closeNativeOverflow: false);
         _followMouseTimer?.Stop();
         _edgeRevealTimer?.Stop();
         _pendingFollowMonitorDevice = null;
@@ -982,6 +1134,7 @@ public partial class App : Application
 
     private void ShowSystemTaskbarAndDisableAutoHide()
     {
+        EndSystemTrayPeekSession(closeNativeOverflow: false);
         _config.Dock.AutoHideSystemTaskbar = false;
         _configService.Save(_config);
         _taskbarService.RestoreTaskbar();
@@ -1274,6 +1427,9 @@ public partial class App : Application
         }
 
         var wantTaskbarHidden = _config.ShowDock && _config.Dock.AutoHideSystemTaskbar;
+        if (!wantTaskbarHidden && _trayPeekStateMachine.IsPeekingTaskbar)
+            EndSystemTrayPeekSession(closeNativeOverflow: false);
+
         var taskbarChanged = wantTaskbarHidden != _taskbarService.IsHiddenByApp;
         _taskbarService.SetTaskbarHidden(wantTaskbarHidden);
 
@@ -1327,6 +1483,7 @@ public partial class App : Application
 
     private void EmergencyRestoreSystemState()
     {
+        EndSystemTrayPeekSession(closeNativeOverflow: false);
         CancelNativeIconRestoreLoop();
         _focusModeService.Reset();
         _taskbarService.RestoreTaskbar();
@@ -1344,6 +1501,7 @@ public partial class App : Application
     {
         // Safety red line: always restore native taskbar and desktop icons on exit,
         // WITHOUT overwriting _config.HideNativeDesktopIcons so user preference persists next launch.
+        try { StopTrayPeekMonitor(); } catch { }
         try { CancelNativeIconRestoreLoop(); } catch { }
         try { _taskbarService?.RestoreIfHidden(); } catch { }
         try { _nativeIcons?.SetIconsVisible(true); } catch { }

@@ -26,8 +26,11 @@ public interface INativeDesktopIconService
 public interface ITaskbarService : IDisposable
 {
     bool IsHiddenByApp { get; }
+    bool IsTemporaryPeekActive { get; }
     bool IsTaskbarCurrentlyVisible();
     void SetTaskbarHidden(bool hidden);
+    bool BeginTemporaryTrayPeek();
+    void EndTemporaryTrayPeek();
     void RestoreTaskbar();
     void RestoreIfHidden();
     void RecoverFromCrashIfNeeded();

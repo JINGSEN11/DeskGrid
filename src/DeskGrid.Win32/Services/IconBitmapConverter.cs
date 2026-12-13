@@ -84,6 +84,7 @@ public static class IconBitmapConverter
         }
 
         var hasNonZeroAlpha = false;
+        var hasTransparentAlpha = false;
         var hasNonZeroRgb = false;
         var isStraightAlpha = false;
 
@@ -103,6 +104,9 @@ public static class IconBitmapConverter
                         isStraightAlpha = true;
                 }
 
+                if (a < 255)
+                    hasTransparentAlpha = true;
+
                 if (b != 0 || g != 0 || r != 0)
                     hasNonZeroRgb = true;
             }
@@ -121,6 +125,12 @@ public static class IconBitmapConverter
 
         if (bmp.bmBitsPixel == 32 && hasNonZeroAlpha)
         {
+            // When transparent icon alpha is required (folders/shortcuts/icons), reject 32bpp bitmaps
+            // that are 100% opaque (all A == 255, e.g. flattened black/solid background) so callers
+            // fall back cleanly to the masked system image list.
+            if (requireAlphaChannel && !hasTransparentAlpha)
+                return null;
+
             if (rejectThumbnailFrame && HasExplorerSmallIconFrame(pixels, width, height))
                 return null;
 
@@ -152,14 +162,24 @@ public static class IconBitmapConverter
 
     /// <summary>
     /// Converts a Win32 HICON into a detached, frozen Pbgra32 BitmapSource preserving full alpha
-    /// and 1-bit AND mask transparency. Does not take ownership of <paramref name="hIcon"/>;
-    /// caller must still call DestroyIcon if it owns the handle.
+    /// and 1-bit AND mask transparency (including 32bpp opaque-alpha HICONs whose background transparency
+    /// is encoded solely in hbmMask, which WIC CreateBitmapSourceFromHIcon renders with a black background).
+    /// Does not take ownership of <paramref name="hIcon"/>; caller must still call DestroyIcon if it owns the handle.
     /// </summary>
     public static BitmapSource? ConvertHIconToBitmapSource(nint hIcon)
     {
         if (hIcon == 0)
             return null;
 
+        var direct = TryConvertHIconViaGetIconInfo(hIcon);
+        if (direct is not null)
+            return direct;
+
+        return ConvertHIconViaWic(hIcon);
+    }
+
+    private static BitmapSource? ConvertHIconViaWic(nint hIcon)
+    {
         try
         {
             var raw = Imaging.CreateBitmapSourceFromHIcon(
@@ -171,6 +191,284 @@ public static class IconBitmapConverter
         catch
         {
             return null;
+        }
+    }
+
+    private static BitmapSource? TryConvertHIconViaGetIconInfo(nint hIcon)
+    {
+        if (!NativeMethods.GetIconInfo(hIcon, out var iconInfo))
+            return null;
+
+        try
+        {
+            // Monochrome icons (hbmColor == 0) store AND+XOR stacked in hbmMask; let WIC handle them.
+            if (iconInfo.hbmColor == 0)
+                return null;
+
+            var colorBmp = new NativeMethods.BITMAP();
+            if (NativeMethods.GetObject(iconInfo.hbmColor, Marshal.SizeOf<NativeMethods.BITMAP>(), ref colorBmp) == 0)
+                return null;
+
+            var width = colorBmp.bmWidth;
+            var height = Math.Abs(colorBmp.bmHeight);
+            if (width <= 0 || height <= 0)
+                return null;
+
+            int stride;
+            int totalBytes;
+            try
+            {
+                stride = checked(width * 4);
+                totalBytes = checked(stride * height);
+            }
+            catch (OverflowException)
+            {
+                return null;
+            }
+
+            var pixels = new byte[totalBytes];
+            var hdc = NativeMethods.CreateCompatibleDC(0);
+            if (hdc == 0)
+                return null;
+
+            byte[]? maskBytes = null;
+            var maskStride = 0;
+            var hasMaskTransparent = false;
+            var hasMaskOpaque = false;
+
+            try
+            {
+                var bmiColor = new NativeMethods.BITMAPINFOHEADER
+                {
+                    biSize = (uint)Marshal.SizeOf<NativeMethods.BITMAPINFOHEADER>(),
+                    biWidth = width,
+                    biHeight = -height, // Top-down scanlines
+                    biPlanes = 1,
+                    biBitCount = 32,
+                    biCompression = NativeMethods.BI_RGB
+                };
+
+                if (NativeMethods.GetDIBits(
+                        hdc,
+                        iconInfo.hbmColor,
+                        0,
+                        (uint)height,
+                        pixels,
+                        ref bmiColor,
+                        NativeMethods.DIB_RGB_COLORS) == 0)
+                {
+                    return null;
+                }
+
+                if (iconInfo.hbmMask != 0)
+                {
+                    TryReadIconAndMask(
+                        hdc,
+                        iconInfo.hbmMask,
+                        width,
+                        height,
+                        out maskBytes,
+                        out maskStride,
+                        out hasMaskTransparent,
+                        out hasMaskOpaque);
+                }
+            }
+            finally
+            {
+                NativeMethods.DeleteDC(hdc);
+            }
+
+            var hasNonZeroAlpha = false;
+            var hasTransparentAlpha = false;
+            var isStraightAlpha = false;
+
+            if (colorBmp.bmBitsPixel == 32)
+            {
+                for (var i = 0; i < pixels.Length; i += 4)
+                {
+                    var b = pixels[i];
+                    var g = pixels[i + 1];
+                    var r = pixels[i + 2];
+                    var a = pixels[i + 3];
+
+                    if (a != 0)
+                    {
+                        hasNonZeroAlpha = true;
+                        if (b > a || g > a || r > a)
+                            isStraightAlpha = true;
+                    }
+
+                    if (a < 255)
+                        hasTransparentAlpha = true;
+                }
+            }
+
+            if (colorBmp.bmBitsPixel == 32 && hasNonZeroAlpha && hasTransparentAlpha)
+            {
+                SanitizeAndPremultiply(pixels, isStraightAlpha);
+            }
+            else if (maskBytes is not null)
+            {
+                // Apply 1-bit AND mask when:
+                // - color bitmap has no alpha channel (<=24bpp or 32bpp with all A == 0), OR
+                // - color bitmap is 32bpp with all A == 255 while hbmMask encodes transparent background bits.
+                var useMask = colorBmp.bmBitsPixel != 32 ||
+                              !hasNonZeroAlpha ||
+                              (hasMaskTransparent && hasMaskOpaque);
+
+                if (useMask)
+                {
+                    ApplyAndMaskToPixels(pixels, width, height, maskBytes, maskStride);
+                }
+                else
+                {
+                    for (var i = 3; i < pixels.Length; i += 4)
+                        pixels[i] = 255;
+                }
+            }
+            else if (colorBmp.bmBitsPixel == 32 && hasNonZeroAlpha)
+            {
+                SanitizeAndPremultiply(pixels, isStraightAlpha);
+            }
+            else
+            {
+                return null;
+            }
+
+            var source = BitmapSource.Create(
+                width,
+                height,
+                96.0,
+                96.0,
+                PixelFormats.Pbgra32,
+                null,
+                pixels,
+                stride);
+            if (source.CanFreeze && !source.IsFrozen)
+                source.Freeze();
+            return source;
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            if (iconInfo.hbmColor != 0)
+                NativeMethods.DeleteObject(iconInfo.hbmColor);
+            if (iconInfo.hbmMask != 0)
+                NativeMethods.DeleteObject(iconInfo.hbmMask);
+        }
+    }
+
+    private static bool TryReadIconAndMask(
+        nint hdc,
+        nint hbmMask,
+        int expectedWidth,
+        int expectedHeight,
+        out byte[]? maskBytes,
+        out int maskStride,
+        out bool hasTransparentBits,
+        out bool hasOpaqueBits)
+    {
+        maskBytes = null;
+        maskStride = 0;
+        hasTransparentBits = false;
+        hasOpaqueBits = false;
+
+        var maskBmp = new NativeMethods.BITMAP();
+        if (NativeMethods.GetObject(hbmMask, Marshal.SizeOf<NativeMethods.BITMAP>(), ref maskBmp) == 0)
+            return false;
+
+        if (maskBmp.bmWidth != expectedWidth || Math.Abs(maskBmp.bmHeight) < expectedHeight)
+            return false;
+
+        int stride;
+        int totalMaskBytes;
+        try
+        {
+            stride = checked(((expectedWidth + 31) / 32) * 4);
+            totalMaskBytes = checked(stride * expectedHeight);
+        }
+        catch (OverflowException)
+        {
+            return false;
+        }
+
+        var buffer = new byte[totalMaskBytes];
+        var bmiMask = new NativeMethods.BITMAPINFO_1BPP
+        {
+            bmiHeader = new NativeMethods.BITMAPINFOHEADER
+            {
+                biSize = (uint)Marshal.SizeOf<NativeMethods.BITMAPINFOHEADER>(),
+                biWidth = expectedWidth,
+                biHeight = -expectedHeight, // Top-down scanlines
+                biPlanes = 1,
+                biBitCount = 1,
+                biCompression = NativeMethods.BI_RGB
+            }
+        };
+
+        var lines = NativeMethods.GetDIBits(
+            hdc,
+            hbmMask,
+            0,
+            (uint)expectedHeight,
+            buffer,
+            ref bmiMask,
+            NativeMethods.DIB_RGB_COLORS);
+
+        if (lines == 0)
+            return false;
+
+        for (var y = 0; y < expectedHeight; y++)
+        {
+            var rowStart = y * stride;
+            for (var x = 0; x < expectedWidth; x++)
+            {
+                var bitSet = (buffer[rowStart + (x >> 3)] & (0x80 >> (x & 7))) != 0;
+                if (bitSet)
+                    hasTransparentBits = true;
+                else
+                    hasOpaqueBits = true;
+            }
+
+            if (hasTransparentBits && hasOpaqueBits)
+                break;
+        }
+
+        maskBytes = buffer;
+        maskStride = stride;
+        return true;
+    }
+
+    private static void ApplyAndMaskToPixels(
+        byte[] pixels,
+        int width,
+        int height,
+        byte[] maskBytes,
+        int maskStride)
+    {
+        for (var y = 0; y < height; y++)
+        {
+            var pixelRow = y * width * 4;
+            var maskRow = y * maskStride;
+            for (var x = 0; x < width; x++)
+            {
+                var isTransparent = (maskBytes[maskRow + (x >> 3)] & (0x80 >> (x & 7))) != 0;
+                var idx = pixelRow + x * 4;
+                if (isTransparent)
+                {
+                    pixels[idx] = 0;
+                    pixels[idx + 1] = 0;
+                    pixels[idx + 2] = 0;
+                    pixels[idx + 3] = 0;
+                }
+                else
+                {
+                    pixels[idx + 3] = 255;
+                }
+            }
         }
     }
 
@@ -345,7 +643,7 @@ public static class IconBitmapConverter
         var c2 = AlphaAt(0, height - 1);
         var c3 = AlphaAt(width - 1, height - 1);
 
-        if (c0 is 0 or > 40 || c1 is 0 or > 40 || c2 is 0 or > 40 || c3 is 0 or > 40)
+        if (c0 is 0 or > 128 || c1 is 0 or > 128 || c2 is 0 or > 128 || c3 is 0 or > 128)
             return false;
 
         var insetX = Math.Max(6, width / 8);

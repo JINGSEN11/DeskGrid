@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Threading;
 using DeskGrid.Core.Models;
 using DeskGrid.Core.Services;
+using DeskGrid.Win32.Services;
 using Microsoft.Win32;
 
 namespace DeskGrid.App.Views;
@@ -87,44 +88,53 @@ public partial class CreateBoxDialog : Window
     {
         var dialog = new OpenFolderDialog
         {
-            Title = GetLocalizedString("StrCreateBoxBrowseDialogTitle", "选择要映射到桌面的本地文件夹")
+            Title = GetLocalizedString("StrCreateBoxBrowseDialogTitle", "选择要映射到桌面的本地文件夹"),
+            DereferenceLinks = true,
+            Multiselect = false
         };
 
-        var currentFolder = BoxCreationValidator.NormalizeFolderPath(_viewModel.FolderPath);
+        var currentFolder = BoxCreationValidator.NormalizeFolderPath(
+            !string.IsNullOrWhiteSpace(FolderPathTextBox.Text) ? FolderPathTextBox.Text : _viewModel.FolderPath);
         if (!string.IsNullOrWhiteSpace(currentFolder) && Directory.Exists(currentFolder))
             dialog.InitialDirectory = currentFolder;
 
         if (dialog.ShowDialog(this) == true)
         {
-            ApplySelectedFolderPath(dialog.FolderName, isQuickFill: false);
+            var pickedPath = !string.IsNullOrWhiteSpace(dialog.FolderName)
+                ? dialog.FolderName
+                : dialog.FolderNames.FirstOrDefault();
+            ApplySelectedFolderPath(pickedPath, isQuickFill: false);
         }
     }
 
     private void OnQuickFillDesktop(object sender, RoutedEventArgs e)
     {
-        var desktopPath = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-        ApplySelectedFolderPath(desktopPath, isQuickFill: true);
+        ApplySelectedFolderPath(ShellNamespaceHelper.GetDesktopFolderPath(), isQuickFill: true);
     }
 
     private void OnQuickFillDocuments(object sender, RoutedEventArgs e)
     {
-        var documentsPath = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
-        ApplySelectedFolderPath(documentsPath, isQuickFill: true);
+        ApplySelectedFolderPath(ShellNamespaceHelper.GetDocumentsFolderPath(), isQuickFill: true);
     }
 
     private void OnQuickFillDownloads(object sender, RoutedEventArgs e)
     {
-        var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        var downloadsPath = string.IsNullOrWhiteSpace(userProfile)
-            ? string.Empty
-            : Path.Combine(userProfile, "Downloads");
-        ApplySelectedFolderPath(downloadsPath, isQuickFill: true);
+        ApplySelectedFolderPath(ShellNamespaceHelper.GetDownloadsFolderPath(), isQuickFill: true);
     }
 
     private void ApplySelectedFolderPath(string? rawPath, bool isQuickFill)
     {
-        var normalized = BoxCreationValidator.NormalizeFolderPath(rawPath);
-        if (string.IsNullOrWhiteSpace(normalized) || !Directory.Exists(normalized))
+        var validation = BoxCreationValidator.ValidateFolderPath(
+            rawPath,
+            out var normalized,
+            resolveShortcutTarget: ShellNamespaceHelper.TryResolveShortcutTarget);
+
+        // Always populate the input field when a non-empty path was returned so the user
+        // can inspect/edit it rather than silently keeping FolderPath empty.
+        if (!string.IsNullOrWhiteSpace(normalized))
+            _viewModel.FolderPath = normalized;
+
+        if (validation != BoxCreationValidationError.None)
         {
             _viewModel.FolderErrorMessage = isQuickFill
                 ? GetLocalizedString("StrCreateBoxQuickFillUnavailableError", "未找到该系统目录，请点击「浏览...」手动选择")
@@ -133,7 +143,6 @@ public partial class CreateBoxDialog : Window
             return;
         }
 
-        _viewModel.FolderPath = normalized;
         _viewModel.FolderErrorMessage = string.Empty;
 
         if (_titleAutoManaged || string.IsNullOrWhiteSpace(_viewModel.BoxTitle))
@@ -157,24 +166,43 @@ public partial class CreateBoxDialog : Window
 
     private void OnConfirm(object sender, RoutedEventArgs e)
     {
-        var trimmedTitle = _viewModel.BoxTitle.Trim();
+        // Flush any pending TextBox bindings (e.g. IME composition or Enter key triggering IsDefault)
+        TitleTextBox.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
+        FolderPathTextBox.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
+
+        var rawTitle = !string.IsNullOrWhiteSpace(TitleTextBox.Text) ? TitleTextBox.Text : _viewModel.BoxTitle;
+        if (!string.Equals(_viewModel.BoxTitle, rawTitle, StringComparison.Ordinal))
+            _viewModel.BoxTitle = rawTitle;
+
+        var trimmedTitle = rawTitle.Trim();
         var hasTitleError = string.IsNullOrWhiteSpace(trimmedTitle);
         _viewModel.TitleErrorMessage = hasTitleError
             ? GetLocalizedString("StrCreateBoxTitleRequiredError", "请输入盒子名称")
             : string.Empty;
 
+        var isFolderPortalMode = FolderModeRadio.IsChecked == true || _viewModel.IsFolderPortalMode;
+        if (_viewModel.IsFolderPortalMode != isFolderPortalMode)
+            _viewModel.IsFolderPortalMode = isFolderPortalMode;
+
         string? normalizedFolder = null;
         var hasFolderError = false;
 
-        if (_viewModel.IsFolderPortalMode)
+        if (isFolderPortalMode)
         {
-            var folderValidation = BoxCreationValidator.ValidateFolderPath(
-                _viewModel.FolderPath,
-                out var cleanFolder);
+            var rawFolderInput = !string.IsNullOrWhiteSpace(FolderPathTextBox.Text)
+                ? FolderPathTextBox.Text
+                : _viewModel.FolderPath;
 
-            // Sync trimmed path back to ViewModel & TextBox before setting any inline error
+            var folderValidation = BoxCreationValidator.ValidateFolderPath(
+                rawFolderInput,
+                out var cleanFolder,
+                resolveShortcutTarget: ShellNamespaceHelper.TryResolveShortcutTarget);
+
+            // Sync normalized path back to ViewModel & TextBox before setting any inline error
             if (!string.Equals(_viewModel.FolderPath, cleanFolder, StringComparison.Ordinal))
                 _viewModel.FolderPath = cleanFolder;
+            if (!string.Equals(FolderPathTextBox.Text, cleanFolder, StringComparison.Ordinal))
+                FolderPathTextBox.Text = cleanFolder;
 
             if (folderValidation == BoxCreationValidationError.FolderPathEmpty)
             {
@@ -300,7 +328,7 @@ public partial class CreateBoxDialog : Window
     }
 }
 
-internal sealed class CreateBoxDialogViewModel : INotifyPropertyChanged
+public sealed class CreateBoxDialogViewModel : INotifyPropertyChanged
 {
     private string _boxTitle;
     private bool _isFolderPortalMode;

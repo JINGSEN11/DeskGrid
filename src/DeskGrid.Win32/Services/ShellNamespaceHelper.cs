@@ -1,6 +1,8 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows.Media.Imaging;
 using DeskGrid.Core.Services;
 using DeskGrid.Win32.Interop;
@@ -233,6 +235,81 @@ public static class ShellNamespaceHelper
         {
             Debug.WriteLine($"[ShellNamespaceHelper] Failed to launch shell CLSID '{canonicalShellPath}': {ex}");
             return false;
+        }
+    }
+
+    public static string GetDesktopFolderPath() =>
+        TryGetKnownFolderPath(NativeMethods.FOLDERID_Desktop)
+        ?? Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+
+    public static string GetDocumentsFolderPath() =>
+        TryGetKnownFolderPath(NativeMethods.FOLDERID_Documents)
+        ?? Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+
+    public static string GetDownloadsFolderPath()
+    {
+        var known = TryGetKnownFolderPath(NativeMethods.FOLDERID_Downloads);
+        if (!string.IsNullOrWhiteSpace(known))
+            return known;
+
+        var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        return string.IsNullOrWhiteSpace(userProfile)
+            ? string.Empty
+            : Path.Combine(userProfile, "Downloads");
+    }
+
+    public static string? TryGetKnownFolderPath(Guid folderId)
+    {
+        nint pathPtr = 0;
+        try
+        {
+            var id = folderId;
+            var hr = NativeMethods.SHGetKnownFolderPath(ref id, 0, 0, out pathPtr);
+            if (hr != 0 || pathPtr == 0)
+                return null;
+
+            var value = Marshal.PtrToStringUni(pathPtr);
+            return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            if (pathPtr != 0)
+                NativeMethods.CoTaskMemFree(pathPtr);
+        }
+    }
+
+    public static string? TryResolveShortcutTarget(string lnkPath)
+    {
+        if (string.IsNullOrWhiteSpace(lnkPath) ||
+            !lnkPath.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) ||
+            !File.Exists(lnkPath))
+        {
+            return null;
+        }
+
+        NativeMethods.IShellLinkW? link = null;
+        try
+        {
+            link = (NativeMethods.IShellLinkW)new NativeMethods.ShellLink();
+            var file = (NativeMethods.IPersistFile)link;
+            file.Load(lnkPath, 0);
+            var sb = new StringBuilder(1024);
+            link.GetPath(sb, sb.Capacity, 0, 0);
+            var resolved = sb.ToString();
+            return string.IsNullOrWhiteSpace(resolved) ? null : resolved;
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            if (link is not null)
+                Marshal.ReleaseComObject(link);
         }
     }
 

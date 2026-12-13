@@ -121,6 +121,25 @@ public sealed class DesktopHostService : IDisposable
             NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
     }
 
+    /// <summary>
+    /// Toggles WS_EX_TRANSPARENT on a top-level WPF window so clicks pass through cleanly
+    /// while the Dock is temporarily faded out (e.g. during System Tray taskbar Peek).
+    /// </summary>
+    public static void SetWindowClickThrough(Window window, bool clickThrough)
+    {
+        var hwnd = new WindowInteropHelper(window).Handle;
+        if (hwnd == 0)
+            return;
+
+        var exStyle = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE);
+        var updated = clickThrough
+            ? (exStyle | NativeMethods.WS_EX_TRANSPARENT)
+            : (exStyle & ~NativeMethods.WS_EX_TRANSPARENT);
+
+        if (updated != exStyle)
+            NativeMethods.SetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE, updated);
+    }
+
     public static void ConfigureFloatingDockWindow(Window window)
     {
         var hwnd = new WindowInteropHelper(window).Handle;

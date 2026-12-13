@@ -460,6 +460,18 @@
                                       Checked="OnSettingChanged"
                                       Unchecked="OnSettingChanged"/>
 
+                            <CheckBox x:Name="ShowDockDesktopIconsButtonCheck"
+                                      Content="{DynamicResource StrSettingsDockShowDesktopIconsToggleButton}"
+                                      Margin="0,0,0,10"
+                                      Checked="OnSettingChanged"
+                                      Unchecked="OnSettingChanged"/>
+
+                            <CheckBox x:Name="ShowDockSystemTrayButtonCheck"
+                                      Content="{DynamicResource StrSettingsDockShowSystemTrayButton}"
+                                      Margin="0,0,0,10"
+                                      Checked="OnSettingChanged"
+                                      Unchecked="OnSettingChanged"/>
+
                             <Separator Margin="0,4,0,14"/>
                             <TextBlock Text="防打扰与任务栏协同" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,8"/>
 
@@ -574,7 +586,7 @@
                                                     Padding="8,2"
                                                     Margin="10,0,0,0"
                                                     VerticalAlignment="Center">
-                                                <TextBlock Text="v0.3.3"
+                                                <TextBlock Text="v0.3.5"
                                                            FontSize="11.5"
                                                            FontWeight="SemiBold"
                                                            Foreground="{DynamicResource DgSettingsBadgeForegroundBrush}"/>
