@@ -48,10 +48,14 @@ public sealed class TrayIconController : IDisposable
         _onOpenSettings = onOpenSettings;
         _onExit = onExit;
 
-        _trayIcon.LeftDoubleClicked += (_, _) => _onToggleBoxes();
-        _trayIcon.RightClicked += (_, _) => ShowFluentTrayMenu();
+        _trayIcon.LeftDoubleClicked += OnTrayLeftDoubleClicked;
+        _trayIcon.RightClicked += OnTrayRightClicked;
         _trayIcon.Show("DeskGrid - 桌面整理助手", LoadAppIconBytes());
     }
+
+    private void OnTrayLeftDoubleClicked(object? sender, EventArgs e) => _onToggleBoxes();
+
+    private void OnTrayRightClicked(object? sender, EventArgs e) => ShowFluentTrayMenu();
 
     private static byte[]? LoadAppIconBytes()
     {
@@ -161,5 +165,15 @@ public sealed class TrayIconController : IDisposable
         menu.IsOpen = true;
     }
 
-    public void Dispose() => _trayIcon.Dispose();
+    public void Dispose()
+    {
+        _trayIcon.LeftDoubleClicked -= OnTrayLeftDoubleClicked;
+        _trayIcon.RightClicked -= OnTrayRightClicked;
+        if (_activeContextMenu is not null)
+        {
+            _activeContextMenu.IsOpen = false;
+            _activeContextMenu = null;
+        }
+        _trayIcon.Dispose();
+    }
 }

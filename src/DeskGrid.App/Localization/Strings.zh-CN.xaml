@@ -29,7 +29,8 @@
     <sys:String x:Key="StrSettingsDockWindowThumbnailPreview">多窗口实时画面预览（关闭时自动回退为紧凑文字列表模式）</sys:String>
     <sys:String x:Key="StrSettingsDockShowDesktopIconsToggleButton">在 Dock 栏显示桌面文件切换按钮</sys:String>
     <sys:String x:Key="StrSettingsDockShowSystemTrayButton">在 Dock 栏右侧显示系统托盘入口（隐藏任务栏时可一键呼出托盘区）</sys:String>
-    <sys:String x:Key="StrSettingsDockRevealOnBottomEdge">全屏隐藏或贴桌面时，鼠标滑到停靠屏幕边缘临时置顶呼出 Dock 栏</sys:String>
+    <sys:String x:Key="StrSettingsDockAutoHideIntellihide">窗口重叠、分屏或全屏时自动隐藏底部 Dock（智能避让）</sys:String>
+    <sys:String x:Key="StrSettingsDockRevealOnBottomEdge">智能避让隐藏或贴桌面时，鼠标滑到停靠屏幕边缘临时置顶呼出 Dock 栏</sys:String>
 
     <!-- 多窗口预览弹窗（简体中文） -->
     <sys:String x:Key="StrPopupWindowMinimized">已最小化</sys:String>
@@ -106,5 +107,11 @@
     <sys:String x:Key="StrCreateBoxQuickFillUnavailableError">未找到该系统目录，请点击「浏览...」手动选择</sys:String>
     <sys:String x:Key="StrCreateBoxCancelButton">取消</sys:String>
     <sys:String x:Key="StrCreateBoxConfirmButton">创建盒子</sys:String>
+
+    <!-- 控制中心（简体中文） -->
+    <sys:String x:Key="StrCcSmartAutoHideTitle">智能避让</sys:String>
+    <sys:String x:Key="StrCcSmartAutoHideSubtitleOn">窗口重叠或全屏时隐藏</sys:String>
+    <sys:String x:Key="StrCcSmartAutoHideSubtitleOff">始终显示底部 Dock</sys:String>
+    <sys:String x:Key="StrCcSmartAutoHideTooltip">窗口重叠、分屏或全屏时自动隐藏底部 Dock 栏</sys:String>
 
 </ResourceDictionary>

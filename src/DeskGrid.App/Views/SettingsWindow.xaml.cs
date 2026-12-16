@@ -32,9 +32,11 @@ public partial class SettingsWindow : Window
     private readonly Action _onOpenCategorizationGuide;
     private readonly Action _onEmergencyRestore;
     private readonly Action _onSafeExit;
+    private readonly Action? _onFileDialogClosed;
     private readonly DispatcherTimer _sliderSaveDebounceTimer;
     private bool _hasPendingSliderSave;
     private bool _loading = true;
+    private bool _aboutAssetsLoaded;
 
     public bool IsClosed { get; private set; }
 
@@ -49,7 +51,8 @@ public partial class SettingsWindow : Window
         Action<AppConfig> onConfigReplaced,
         Action onOpenCategorizationGuide,
         Action onEmergencyRestore,
-        Action onSafeExit)
+        Action onSafeExit,
+        Action? onFileDialogClosed = null)
     {
         _config = config ?? throw new ArgumentNullException(nameof(config));
         _configService = configService ?? throw new ArgumentNullException(nameof(configService));
@@ -62,6 +65,7 @@ public partial class SettingsWindow : Window
         _onOpenCategorizationGuide = onOpenCategorizationGuide ?? throw new ArgumentNullException(nameof(onOpenCategorizationGuide));
         _onEmergencyRestore = onEmergencyRestore ?? throw new ArgumentNullException(nameof(onEmergencyRestore));
         _onSafeExit = onSafeExit ?? throw new ArgumentNullException(nameof(onSafeExit));
+        _onFileDialogClosed = onFileDialogClosed;
 
         EnsureConfigSections();
 
@@ -69,18 +73,23 @@ public partial class SettingsWindow : Window
         {
             Interval = TimeSpan.FromMilliseconds(220)
         };
-        _sliderSaveDebounceTimer.Tick += (_, _) => FlushPendingSliderSave();
+        _sliderSaveDebounceTimer.Tick += OnSliderSaveDebounceTick;
 
         InitializeComponent();
 
-        SourceInitialized += (_, _) => ApplyThemeVisuals();
-        Loaded += (_, _) => ApplyThemeVisuals();
+        SourceInitialized += OnSettingsSourceInitialized;
+        Loaded += OnSettingsLoaded;
 
-        LoadAboutAssets();
         LoadControlsFromConfig();
         ApplyThemeVisuals();
         _loading = false;
     }
+
+    private void OnSliderSaveDebounceTick(object? sender, EventArgs e) => FlushPendingSliderSave();
+
+    private void OnSettingsSourceInitialized(object? sender, EventArgs e) => ApplyThemeVisuals();
+
+    private void OnSettingsLoaded(object sender, RoutedEventArgs e) => ApplyThemeVisuals();
 
     public void ApplyThemeVisuals()
     {
@@ -165,12 +174,21 @@ public partial class SettingsWindow : Window
 
     private void LoadAboutAssets()
     {
-        var appIcon = TryLoadAssetImage("app_256.png");
+        if (_aboutAssetsLoaded || IsClosed)
+            return;
+
+        _aboutAssetsLoaded = true;
+        var dpi = VisualTreeHelper.GetDpi(this);
+        var scale = Math.Max(1.0, Math.Max(dpi.DpiScaleX, dpi.DpiScaleY));
+        var iconDecodePx = Math.Clamp((int)Math.Ceiling(56 * scale), 56, 128);
+        var qrDecodePx = Math.Clamp((int)Math.Ceiling(260 * scale), 240, 420);
+
+        var appIcon = TryLoadAssetImage("app_256.png", iconDecodePx);
         if (appIcon is not null && AboutAppIcon is not null)
             AboutAppIcon.Source = appIcon;
 
-        var wechatQr = TryLoadAssetImage("donate_wechat.png");
-        var xhsQr = TryLoadAssetImage("social_xhs.png");
+        var wechatQr = TryLoadAssetImage("donate_wechat.png", qrDecodePx);
+        var xhsQr = TryLoadAssetImage("social_xhs.png", qrDecodePx);
 
         var hasWechat = wechatQr is not null;
         var hasXhs = xhsQr is not null;
@@ -251,7 +269,7 @@ public partial class SettingsWindow : Window
         }
     }
 
-    private static BitmapImage? TryLoadAssetImage(string fileName)
+    private static BitmapImage? TryLoadAssetImage(string fileName, int decodePixelWidth)
     {
         try
         {
@@ -263,6 +281,8 @@ public partial class SettingsWindow : Window
                 var bmp = new BitmapImage();
                 bmp.BeginInit();
                 bmp.CacheOption = BitmapCacheOption.OnLoad;
+                if (decodePixelWidth > 0)
+                    bmp.DecodePixelWidth = decodePixelWidth;
                 bmp.StreamSource = stream;
                 bmp.EndInit();
                 bmp.Freeze();
@@ -282,6 +302,8 @@ public partial class SettingsWindow : Window
                 var bmp = new BitmapImage();
                 bmp.BeginInit();
                 bmp.CacheOption = BitmapCacheOption.OnLoad;
+                if (decodePixelWidth > 0)
+                    bmp.DecodePixelWidth = decodePixelWidth;
                 bmp.UriSource = new Uri(diskPath, UriKind.Absolute);
                 bmp.EndInit();
                 bmp.Freeze();
@@ -576,7 +598,7 @@ public partial class SettingsWindow : Window
     {
         try
         {
-            Process.Start(new ProcessStartInfo
+            using var _ = Process.Start(new ProcessStartInfo
             {
                 FileName = GitHubRepoUrl,
                 UseShellExecute = true
@@ -599,17 +621,24 @@ public partial class SettingsWindow : Window
             FileName = $"DeskGrid-Backup-{DateTime.Now:yyyyMMdd}.deskgrid"
         };
 
-        if (dlg.ShowDialog(this) == true)
+        try
         {
-            try
+            if (dlg.ShowDialog(this) == true)
             {
-                _configService.ExportTo(dlg.FileName, _config);
-                MessageBox.Show(this, "配置导出成功。", "DeskGrid", MessageBoxButton.OK, MessageBoxImage.Information);
+                try
+                {
+                    _configService.ExportTo(dlg.FileName, _config);
+                    MessageBox.Show(this, "配置导出成功。", "DeskGrid", MessageBoxButton.OK, MessageBoxImage.Information);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(this, $"导出失败：{ex.Message}", "DeskGrid", MessageBoxButton.OK, MessageBoxImage.Error);
+                }
             }
-            catch (Exception ex)
-            {
-                MessageBox.Show(this, $"导出失败：{ex.Message}", "DeskGrid", MessageBoxButton.OK, MessageBoxImage.Error);
-            }
+        }
+        finally
+        {
+            _onFileDialogClosed?.Invoke();
         }
     }
 
@@ -623,19 +652,26 @@ public partial class SettingsWindow : Window
             Filter = "DeskGrid 配置文件 (*.deskgrid;*.json)|*.deskgrid;*.json|所有文件 (*.*)|*.*"
         };
 
-        if (dlg.ShowDialog(this) == true)
+        try
         {
-            try
+            if (dlg.ShowDialog(this) == true)
             {
-                var imported = _configService.ImportFrom(dlg.FileName);
-                _onConfigReplaced(imported);
-                MessageBox.Show(this, "配置导入成功，桌面与 Dock 已刷新。", "DeskGrid", MessageBoxButton.OK, MessageBoxImage.Information);
-                Close();
+                try
+                {
+                    var imported = _configService.ImportFrom(dlg.FileName);
+                    _onConfigReplaced(imported);
+                    MessageBox.Show(this, "配置导入成功，桌面与 Dock 已刷新。", "DeskGrid", MessageBoxButton.OK, MessageBoxImage.Information);
+                    Close();
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(this, $"导入失败：{ex.Message}", "DeskGrid", MessageBoxButton.OK, MessageBoxImage.Error);
+                }
             }
-            catch (Exception ex)
-            {
-                MessageBox.Show(this, $"导入失败：{ex.Message}", "DeskGrid", MessageBoxButton.OK, MessageBoxImage.Error);
-            }
+        }
+        finally
+        {
+            _onFileDialogClosed?.Invoke();
         }
     }
 
@@ -643,7 +679,7 @@ public partial class SettingsWindow : Window
     {
         try
         {
-            Process.Start(new ProcessStartInfo
+            using var _ = Process.Start(new ProcessStartInfo
             {
                 FileName = _configService.ConfigDirectory,
                 UseShellExecute = true
@@ -702,7 +738,10 @@ public partial class SettingsWindow : Window
         AppearanceSection.Visibility = NavAppearanceRadio.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         DockSection.Visibility = NavDockRadio.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         BackupSection.Visibility = NavBackupRadio.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-        AboutSection.Visibility = NavAboutRadio.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        var showAbout = NavAboutRadio.IsChecked == true;
+        AboutSection.Visibility = showAbout ? Visibility.Visible : Visibility.Collapsed;
+        if (showAbout && !_aboutAssetsLoaded)
+            LoadAboutAssets();
     }
 
     private void OnSafeExit(object sender, RoutedEventArgs e)
@@ -717,7 +756,16 @@ public partial class SettingsWindow : Window
     {
         FlushPendingSliderSave();
         IsClosed = true;
-        _sliderSaveDebounceTimer?.Stop();
+        _sliderSaveDebounceTimer.Stop();
+        _sliderSaveDebounceTimer.Tick -= OnSliderSaveDebounceTick;
+        SourceInitialized -= OnSettingsSourceInitialized;
+        Loaded -= OnSettingsLoaded;
+        ModalBackdropOverlay?.BeginAnimation(OpacityProperty, null);
+        QrPreviewOverlay?.BeginAnimation(OpacityProperty, null);
+        if (AboutAppIcon is not null) AboutAppIcon.Source = null;
+        if (WechatQrImage is not null) WechatQrImage.Source = null;
+        if (XhsQrImage is not null) XhsQrImage.Source = null;
+        if (QrPreviewImage is not null) QrPreviewImage.Source = null;
         base.OnClosed(e);
     }
 }

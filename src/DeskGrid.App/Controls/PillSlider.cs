@@ -83,6 +83,9 @@ public sealed class PillSlider : RangeBase
     private Border? _clipHost;
     private Border? _fillBar;
     private bool _isDragging;
+    private double _lastClipWidth = -1;
+    private double _lastClipHeight = -1;
+    private double _lastClipRadius = -1;
 
     static PillSlider()
     {
@@ -224,7 +227,17 @@ public sealed class PillSlider : RangeBase
         if (_clipHost is not null && width > 0 && height > 0)
         {
             var r = Math.Clamp(CornerRadius, 0.0, Math.Min(width, height) * 0.5);
-            _clipHost.Clip = new RectangleGeometry(new Rect(0, 0, width, height), r, r);
+            if (Math.Abs(width - _lastClipWidth) > 0.05 ||
+                Math.Abs(height - _lastClipHeight) > 0.05 ||
+                Math.Abs(r - _lastClipRadius) > 0.05)
+            {
+                _lastClipWidth = width;
+                _lastClipHeight = height;
+                _lastClipRadius = r;
+                var clip = new RectangleGeometry(new Rect(0, 0, width, height), r, r);
+                clip.Freeze();
+                _clipHost.Clip = clip;
+            }
         }
 
         if (_fillBar is not null && width > 0)

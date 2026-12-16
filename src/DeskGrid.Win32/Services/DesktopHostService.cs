@@ -25,6 +25,7 @@ public sealed class DesktopHostService : IDisposable
 {
     private static readonly ConcurrentDictionary<nint, byte> HookedDockHwnds = new();
     private static readonly ConcurrentDictionary<nint, byte> DesktopPinnedDockHwnds = new();
+    private static readonly ConcurrentDictionary<nint, byte> HookedDesktopBoxHwnds = new();
 
     private nint _mouseHook;
     private NativeMethods.LowLevelMouseProc? _mouseProc;
@@ -105,10 +106,32 @@ public sealed class DesktopHostService : IDisposable
             NativeMethods.SetWindowLongPtr(hwnd, NativeMethods.GWLP_HWNDPARENT, desktopParent);
         }
 
-        var source = HwndSource.FromHwnd(hwnd);
-        source?.AddHook(DesktopLayerWndProc);
+        if (HookedDesktopBoxHwnds.TryAdd(hwnd, 0))
+        {
+            var source = HwndSource.FromHwnd(hwnd);
+            source?.AddHook(DesktopLayerWndProc);
+        }
 
         SendToBottom(hwnd);
+    }
+
+    public static void DetachDesktopLayerHook(Window window)
+    {
+        var hwnd = new WindowInteropHelper(window).Handle;
+        if (hwnd == 0)
+            return;
+
+        if (HookedDesktopBoxHwnds.TryRemove(hwnd, out _))
+        {
+            try
+            {
+                HwndSource.FromHwnd(hwnd)?.RemoveHook(DesktopLayerWndProc);
+            }
+            catch
+            {
+                // Ignore during shutdown
+            }
+        }
     }
 
     public static void SendToBottom(nint hwnd)
@@ -432,5 +455,8 @@ public sealed class DesktopHostService : IDisposable
         if (_disposed) return;
         _disposed = true;
         StopEmptyDesktopDoubleClickMonitor();
+        _dispatcher = null;
+        EmptyDesktopDoubleClicked = null;
+        GlobalMouseButtonDown = null;
     }
 }

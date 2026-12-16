@@ -59,7 +59,7 @@ public static class ControlCenterToggleGuard
         double gapDip = 10.0)
     {
         var safeW = double.IsFinite(popupWidthDip) && popupWidthDip > 0 ? popupWidthDip : 276.0;
-        var safeH = double.IsFinite(popupHeightDip) && popupHeightDip > 0 ? popupHeightDip : 320.0;
+        var safeH = double.IsFinite(popupHeightDip) && popupHeightDip > 0 ? popupHeightDip : 376.0;
 
         var minLeft = workAreaDip.Left + marginDip;
         var maxLeft = Math.Max(minLeft, workAreaDip.Right - safeW - marginDip);

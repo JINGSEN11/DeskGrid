@@ -25,7 +25,7 @@ public enum EmptyRecycleBinResult
 public static class ShellNamespaceHelper
 {
     private const int MinIconPx = 16;
-    private const int MaxIconPx = 256;
+    private const int MaxIconPx = 128;
     private const int HighResThresholdPx = 48;
     private const uint MaxCidaItemCount = 1024;
     private static readonly Guid ShellItemImageFactoryGuid = new("bcc18b79-ba16-442f-80c4-8a59c30c463b");
@@ -54,7 +54,7 @@ public static class ShellNamespaceHelper
                 icon = TryExtractHighResIconFromPidl(pidl, requestedSize, canonicalShellPath);
 
             icon ??= TryExtractImageListIconFromPidl(pidl, requestedSize, canonicalShellPath);
-            icon ??= TryExtractShGetFileInfoIconFromPidl(pidl, canonicalShellPath);
+            icon ??= TryExtractShGetFileInfoIconFromPidl(pidl, requestedSize, canonicalShellPath);
 
             if (icon is not null && icon.CanFreeze && !icon.IsFrozen)
                 icon.Freeze();
@@ -368,7 +368,8 @@ public static class ShellNamespaceHelper
             return IconBitmapConverter.ConvertHBitmapToBitmapSource(
                 hBitmap,
                 requireAlphaChannel: true,
-                rejectThumbnailFrame: true);
+                rejectThumbnailFrame: true,
+                maxPixelSize: pixelSize);
         }
         catch (Exception ex)
         {
@@ -408,7 +409,7 @@ public static class ShellNamespaceHelper
         }
     }
 
-    private static BitmapSource? TryExtractShGetFileInfoIconFromPidl(nint pidl, string canonicalShellPath)
+    private static BitmapSource? TryExtractShGetFileInfoIconFromPidl(nint pidl, int maxPixelSize, string canonicalShellPath)
     {
         var shfi = new NativeMethods.SHFILEINFO();
         try
@@ -426,7 +427,7 @@ public static class ShellNamespaceHelper
                 return null;
             }
 
-            return IconBitmapConverter.ConvertHIconToBitmapSource(shfi.hIcon);
+            return IconBitmapConverter.ConvertHIconToBitmapSource(shfi.hIcon, maxPixelSize: maxPixelSize);
         }
         catch (Exception ex)
         {

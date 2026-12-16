@@ -44,7 +44,7 @@ public static class SystemPowerService
 
     private static void ExecuteShutdownCommand(string arguments)
     {
-        Process.Start(new ProcessStartInfo
+        using var _ = Process.Start(new ProcessStartInfo
         {
             FileName = "shutdown",
             Arguments = arguments,

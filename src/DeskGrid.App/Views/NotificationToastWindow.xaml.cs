@@ -16,6 +16,43 @@ public partial class NotificationToastWindow : Window
 {
     public const int DefaultDisplayDurationMs = 3500;
 
+    private sealed class ToastBrushSet
+    {
+        public required Brush ShadowBg { get; init; }
+        public required Brush SheenBg { get; init; }
+        public required Brush BorderBrush { get; init; }
+        public required Brush MessageFg { get; init; }
+        public required Brush DividerBg { get; init; }
+        public required Brush UndoBg { get; init; }
+        public required Brush UndoFg { get; init; }
+    }
+
+    private static readonly ToastBrushSet DarkBrushes = new()
+    {
+        ShadowBg = CreateFrozenBrush(Color.FromArgb(0xEC, 0x1A, 0x1E, 0x28)),
+        SheenBg = CreateSheenBrush(
+            Color.FromArgb(0x1C, 0xFF, 0xFF, 0xFF),
+            Color.FromArgb(0x04, 0xFF, 0xFF, 0xFF)),
+        BorderBrush = CreateFrozenBrush(Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF)),
+        MessageFg = CreateFrozenBrush(Color.FromRgb(0xF8, 0xFA, 0xFC)),
+        DividerBg = CreateFrozenBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF)),
+        UndoBg = CreateFrozenBrush(Color.FromArgb(0x28, 0x6C, 0xD4, 0xFF)),
+        UndoFg = CreateFrozenBrush(Color.FromRgb(0x8E, 0xDC, 0xFF))
+    };
+
+    private static readonly ToastBrushSet LightBrushes = new()
+    {
+        ShadowBg = CreateFrozenBrush(Color.FromArgb(0xF5, 0xFA, 0xFC, 0xFF)),
+        SheenBg = CreateSheenBrush(
+            Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF),
+            Color.FromArgb(0x12, 0xFF, 0xFF, 0xFF)),
+        BorderBrush = CreateFrozenBrush(Color.FromArgb(0x24, 0x0F, 0x17, 0x2A)),
+        MessageFg = CreateFrozenBrush(Color.FromRgb(0x0F, 0x17, 0x2A)),
+        DividerBg = CreateFrozenBrush(Color.FromArgb(0x1E, 0x0F, 0x17, 0x2A)),
+        UndoBg = CreateFrozenBrush(Color.FromArgb(0x1E, 0x0A, 0x84, 0xFF)),
+        UndoFg = CreateFrozenBrush(Color.FromRgb(0x07, 0x62, 0xC8))
+    };
+
     private readonly AppConfig _appConfig;
     private readonly IWindowTracker? _windowTracker;
     private readonly Action _onUndo;
@@ -45,17 +82,21 @@ public partial class NotificationToastWindow : Window
         {
             Interval = TimeSpan.FromMilliseconds(DefaultDisplayDurationMs)
         };
-        _autoDismissTimer.Tick += (_, _) =>
-        {
-            _autoDismissTimer.Stop();
-            DismissWithFade();
-        };
+        _autoDismissTimer.Tick += OnAutoDismissTimerTick;
 
         SourceInitialized += OnToastSourceInitialized;
         Loaded += OnToastLoaded;
-        SizeChanged += (_, _) => RepositionBottomRight();
+        SizeChanged += OnToastSizeChanged;
         Closed += OnToastClosed;
     }
+
+    private void OnAutoDismissTimerTick(object? sender, EventArgs e)
+    {
+        _autoDismissTimer.Stop();
+        DismissWithFade();
+    }
+
+    private void OnToastSizeChanged(object sender, SizeChangedEventArgs e) => RepositionBottomRight();
 
     private void OnToastSourceInitialized(object? sender, EventArgs e)
     {
@@ -74,31 +115,14 @@ public partial class NotificationToastWindow : Window
 
     private void ApplyThemeVisuals()
     {
-        var isDark = ThemePalette.IsDarkMode(_appConfig.Appearance.Theme);
-        if (isDark)
-        {
-            CapsuleShadowBackdrop.Background = CreateFrozenBrush(Color.FromArgb(0xEC, 0x1A, 0x1E, 0x28));
-            CapsuleSheenOverlay.Background = CreateSheenBrush(
-                Color.FromArgb(0x1C, 0xFF, 0xFF, 0xFF),
-                Color.FromArgb(0x04, 0xFF, 0xFF, 0xFF));
-            CapsuleBorder.BorderBrush = CreateFrozenBrush(Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF));
-            MessageText.Foreground = CreateFrozenBrush(Color.FromRgb(0xF8, 0xFA, 0xFC));
-            ActionDivider.Background = CreateFrozenBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
-            UndoButton.Background = CreateFrozenBrush(Color.FromArgb(0x28, 0x6C, 0xD4, 0xFF));
-            UndoButton.Foreground = CreateFrozenBrush(Color.FromRgb(0x8E, 0xDC, 0xFF));
-        }
-        else
-        {
-            CapsuleShadowBackdrop.Background = CreateFrozenBrush(Color.FromArgb(0xF5, 0xFA, 0xFC, 0xFF));
-            CapsuleSheenOverlay.Background = CreateSheenBrush(
-                Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF),
-                Color.FromArgb(0x12, 0xFF, 0xFF, 0xFF));
-            CapsuleBorder.BorderBrush = CreateFrozenBrush(Color.FromArgb(0x24, 0x0F, 0x17, 0x2A));
-            MessageText.Foreground = CreateFrozenBrush(Color.FromRgb(0x0F, 0x17, 0x2A));
-            ActionDivider.Background = CreateFrozenBrush(Color.FromArgb(0x1E, 0x0F, 0x17, 0x2A));
-            UndoButton.Background = CreateFrozenBrush(Color.FromArgb(0x1E, 0x0A, 0x84, 0xFF));
-            UndoButton.Foreground = CreateFrozenBrush(Color.FromRgb(0x07, 0x62, 0xC8));
-        }
+        var palette = ThemePalette.IsDarkMode(_appConfig.Appearance.Theme) ? DarkBrushes : LightBrushes;
+        CapsuleShadowBackdrop.Background = palette.ShadowBg;
+        CapsuleSheenOverlay.Background = palette.SheenBg;
+        CapsuleBorder.BorderBrush = palette.BorderBrush;
+        MessageText.Foreground = palette.MessageFg;
+        ActionDivider.Background = palette.DividerBg;
+        UndoButton.Background = palette.UndoBg;
+        UndoButton.Foreground = palette.UndoFg;
     }
 
     private void RepositionBottomRight()
@@ -187,6 +211,13 @@ public partial class NotificationToastWindow : Window
     {
         _isClosing = true;
         _autoDismissTimer.Stop();
+        _autoDismissTimer.Tick -= OnAutoDismissTimerTick;
+        SourceInitialized -= OnToastSourceInitialized;
+        Loaded -= OnToastLoaded;
+        SizeChanged -= OnToastSizeChanged;
+        Closed -= OnToastClosed;
+        ToastRootGrid.BeginAnimation(OpacityProperty, null);
+        ToastSlideTransform.BeginAnimation(TranslateTransform.YProperty, null);
         if (_registeredHwnd != 0)
         {
             _windowTracker?.UnregisterExcludedWindow(_registeredHwnd);

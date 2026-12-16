@@ -1,4 +1,5 @@
 using DeskGrid.Core.Models;
+using DeskGrid.Core.Services;
 
 namespace DeskGrid.Core.Abstractions;
 
@@ -43,6 +44,9 @@ public interface IFullscreenMonitor : IDisposable
     bool IsFullscreenActive { get; }
     IReadOnlySet<nint> FullscreenMonitorHandles { get; }
     bool IsMonitorFullscreen(nint monitorHandle);
+    void UpdateDockZones(IReadOnlyList<DockMonitorZone> zones);
+    void SetEnabled(bool enabled);
+    void RefreshNow();
     void Start();
     void Stop();
 }

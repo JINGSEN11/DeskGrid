@@ -80,14 +80,20 @@ public sealed class DockMagnifyingPanel : StackPanel
 
         MouseMove += OnPanelMouseMove;
         MouseLeave += OnPanelMouseLeave;
-        LostMouseCapture += (_, _) => SmoothResetScales();
-        IsVisibleChanged += (_, _) =>
-        {
-            if (!IsVisible)
-                StopAndCleanup();
-        };
-        Unloaded += (_, _) => StopAndCleanup();
+        LostMouseCapture += OnPanelLostMouseCapture;
+        IsVisibleChanged += OnPanelIsVisibleChanged;
+        Unloaded += OnPanelUnloaded;
     }
+
+    private void OnPanelLostMouseCapture(object sender, MouseEventArgs e) => SmoothResetScales();
+
+    private void OnPanelIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (!IsVisible)
+            StopAndCleanup();
+    }
+
+    private void OnPanelUnloaded(object sender, RoutedEventArgs e) => StopAndCleanup();
 
     private void ApplyEdgeOrientation()
     {
@@ -132,6 +138,28 @@ public sealed class DockMagnifyingPanel : StackPanel
     }
 
     /// <summary>
+    /// Permanently tears down all timers, CompositionTarget hooks, event subscriptions, and child visuals
+    /// when the hosting DockWindow is closing.
+    /// </summary>
+    public void DisposeResources()
+    {
+        StopHoverWatchdog();
+        StopAnimation();
+        _hoverWatchdogTimer.Tick -= OnHoverWatchdogTick;
+        MouseMove -= OnPanelMouseMove;
+        MouseLeave -= OnPanelMouseLeave;
+        LostMouseCapture -= OnPanelLostMouseCapture;
+        IsVisibleChanged -= OnPanelIsVisibleChanged;
+        Unloaded -= OnPanelUnloaded;
+        Children.Clear();
+        _currentScales = [];
+        _targetScales = [];
+        _currentDragOffset = [];
+        _targetDragOffset = [];
+        _centersBuffer = [];
+    }
+
+    /// <summary>
     /// Immediately resets all scales and drag parting offsets to rest without animation.
     /// </summary>
     public void ResetScales()
@@ -143,12 +171,14 @@ public sealed class DockMagnifyingPanel : StackPanel
         StopHoverWatchdog();
 
         var count = Children.Count;
-        _currentScales = new double[count];
-        _targetScales = new double[count];
-        _currentDragOffset = new double[count];
-        _targetDragOffset = new double[count];
+        if (_currentScales.Length != count) _currentScales = new double[count];
+        if (_targetScales.Length != count) _targetScales = new double[count];
+        if (_currentDragOffset.Length != count) _currentDragOffset = new double[count];
+        if (_targetDragOffset.Length != count) _targetDragOffset = new double[count];
         Array.Fill(_currentScales, 1.0);
         Array.Fill(_targetScales, 1.0);
+        Array.Fill(_currentDragOffset, 0.0);
+        Array.Fill(_targetDragOffset, 0.0);
         ApplyTransforms();
         StopAnimation();
     }
@@ -365,10 +395,10 @@ public sealed class DockMagnifyingPanel : StackPanel
     {
         var count = Children.Count;
         var vertical = IsVerticalLayout;
-        _currentScales = new double[count];
-        _targetScales = new double[count];
-        _currentDragOffset = new double[count];
-        _targetDragOffset = new double[count];
+        if (_currentScales.Length != count) _currentScales = new double[count];
+        if (_targetScales.Length != count) _targetScales = new double[count];
+        if (_currentDragOffset.Length != count) _currentDragOffset = new double[count];
+        if (_targetDragOffset.Length != count) _targetDragOffset = new double[count];
 
         for (var i = 0; i < count; i++)
         {
@@ -535,9 +565,12 @@ public sealed class DockMagnifyingPanel : StackPanel
         }
 
         var effectiveRadius = EffectRadius * DockLayoutMetrics.ClampAdaptiveScale(DockScale);
-        _targetScales = DockMagnificationCalculator.ComputeScales(
+        if (_targetScales.Length != count)
+            _targetScales = new double[count];
+        DockMagnificationCalculator.ComputeScalesInto(
             _mouseAxisCoord,
-            _centersBuffer,
+            _centersBuffer.AsSpan(0, count),
+            _targetScales.AsSpan(0, count),
             EnableMagnification,
             MaxScale,
             effectiveRadius);

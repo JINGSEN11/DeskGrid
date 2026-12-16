@@ -157,7 +157,24 @@
             </Setter>
         </Style>
 
-        <!-- Compact Pill Toggle Switch for Taskbar Bar -->
+        <!-- Full-Width Interactive Strip Card (System Taskbar / Smart Auto-Hide) -->
+        <Style x:Key="CcStripCardBorderStyle" TargetType="Border">
+            <Setter Property="MinHeight" Value="48"/>
+            <Setter Property="Padding" Value="10,9"/>
+            <Setter Property="Background" Value="{DynamicResource CcCardBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource CcCardBorderBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="11"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="SnapsToDevicePixels" Value="True"/>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource CcCardHoverBrush}"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- Compact Pill Toggle Switch for Taskbar & Smart Auto-Hide Strips -->
         <Style x:Key="CcPillToggleSwitchStyle" TargetType="ToggleButton">
             <Setter Property="Width" Value="38"/>
             <Setter Property="Height" Value="21"/>
@@ -480,15 +497,8 @@
             <!-- 3. Independent System Taskbar Toggle Strip -->
             <Border x:Name="TaskbarRowCard"
                     Margin="0,8,0,0"
-                    MinHeight="48"
-                    Padding="10,9"
-                    Background="{DynamicResource CcCardBrush}"
-                    BorderBrush="{DynamicResource CcCardBorderBrush}"
-                    BorderThickness="1"
-                    CornerRadius="11"
-                    Cursor="Hand"
-                    MouseLeftButtonUp="OnTaskbarCardClicked"
-                    SnapsToDevicePixels="True">
+                    Style="{StaticResource CcStripCardBorderStyle}"
+                    MouseLeftButtonUp="OnTaskbarCardClicked">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
@@ -510,17 +520,17 @@
                                    VerticalAlignment="Center"/>
                     </Border>
 
-                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,8,0">
                         <TextBlock Text="系统任务栏"
                                    FontSize="12.5"
                                    FontWeight="SemiBold"
-                                   TextTrimming="None"
+                                   TextTrimming="CharacterEllipsis"
                                    TextWrapping="NoWrap"
                                    Margin="0,0,0,2"
                                    Foreground="{DynamicResource CcPrimaryTextBrush}"/>
                         <TextBlock Text="{Binding TaskbarStatusText}"
                                    FontSize="11"
-                                   TextTrimming="None"
+                                   TextTrimming="CharacterEllipsis"
                                    TextWrapping="NoWrap"
                                    Foreground="{DynamicResource CcSecondaryTextBrush}"/>
                     </StackPanel>
@@ -531,6 +541,57 @@
                                   IsChecked="{Binding IsTaskbarVisible, Mode=OneWay}"
                                   VerticalAlignment="Center"
                                   Click="OnTaskbarSwitchClick"/>
+                </Grid>
+            </Border>
+
+            <!-- 3b. Independent Smart Auto-Hide (Intellihide) Toggle Strip -->
+            <Border x:Name="SmartAutoHideRowCard"
+                    Margin="0,8,0,0"
+                    Style="{StaticResource CcStripCardBorderStyle}"
+                    ToolTip="{DynamicResource StrCcSmartAutoHideTooltip}"
+                    MouseLeftButtonUp="OnSmartAutoHideCardClicked">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <Border Grid.Column="0"
+                            Width="26" Height="26"
+                            CornerRadius="8"
+                            Background="{DynamicResource CcBadgeBgBrush}"
+                            VerticalAlignment="Center"
+                            Margin="0,0,9,0">
+                        <TextBlock Text="&#xE740;"
+                                   FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                   FontSize="13"
+                                   Foreground="{DynamicResource CcPrimaryTextBrush}"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center"/>
+                    </Border>
+
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,8,0">
+                        <TextBlock Text="{DynamicResource StrCcSmartAutoHideTitle}"
+                                   FontSize="12.5"
+                                   FontWeight="SemiBold"
+                                   TextTrimming="CharacterEllipsis"
+                                   TextWrapping="NoWrap"
+                                   Margin="0,0,0,2"
+                                   Foreground="{DynamicResource CcPrimaryTextBrush}"/>
+                        <TextBlock Text="{Binding SmartAutoHideSubtitle}"
+                                   FontSize="11"
+                                   TextTrimming="CharacterEllipsis"
+                                   TextWrapping="NoWrap"
+                                   Foreground="{DynamicResource CcSecondaryTextBrush}"/>
+                    </StackPanel>
+
+                    <ToggleButton x:Name="SmartAutoHideToggleSwitch"
+                                  Grid.Column="2"
+                                  Style="{StaticResource CcPillToggleSwitchStyle}"
+                                  IsChecked="{Binding IsSmartAutoHideEnabled, Mode=OneWay}"
+                                  VerticalAlignment="Center"
+                                  Click="OnSmartAutoHideSwitchClick"/>
                 </Grid>
             </Border>
 

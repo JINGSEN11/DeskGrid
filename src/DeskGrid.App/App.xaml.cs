@@ -38,12 +38,14 @@ public partial class App : Application
     private readonly SystemNetworkService _networkService = new();
     private readonly SystemTrayService _systemTrayService = new();
     private readonly SystemTrayPeekStateMachine _trayPeekStateMachine = new();
+    private readonly ProcessMemoryTrimmer _memoryTrimmer = new();
     private TaskbarService _taskbarService = null!;
     private TrayIconController? _trayController;
 
     private readonly Dictionary<string, DesktopBoxWindow> _boxWindows = new(StringComparer.Ordinal);
     private readonly List<DockWindow> _dockWindows = [];
     private ControlCenterWindow? _controlCenterWindow;
+    private DateTime _lastControlCenterDeactivatedUtc = DateTime.MinValue;
     private SettingsWindow? _settingsWindow;
     private NotificationToastWindow? _activeToast;
 
@@ -113,30 +115,60 @@ public partial class App : Application
         InitializeDomainAndUI();
     }
 
+    private void AttachManagers()
+    {
+        _boxManager.BoxAdded += OnBoxManagerBoxAdded;
+        _boxManager.BoxRemoved += OnBoxManagerBoxRemoved;
+        _boxManager.BoxItemsChanged += OnBoxManagerBoxItemsChanged;
+        _boxManager.DefaultInboxChanged += OnBoxManagerDefaultInboxChanged;
+        _dockManager.DockChanged += OnDockManagerChanged;
+    }
+
+    private void DetachManagers()
+    {
+        if (_boxManager is not null)
+        {
+            _boxManager.BoxAdded -= OnBoxManagerBoxAdded;
+            _boxManager.BoxRemoved -= OnBoxManagerBoxRemoved;
+            _boxManager.BoxItemsChanged -= OnBoxManagerBoxItemsChanged;
+            _boxManager.DefaultInboxChanged -= OnBoxManagerDefaultInboxChanged;
+        }
+
+        if (_dockManager is not null)
+            _dockManager.DockChanged -= OnDockManagerChanged;
+    }
+
+    private void OnBoxManagerBoxAdded(object? sender, BoxConfig box) => Dispatcher.Invoke(() => SpawnBoxWindow(box));
+    private void OnBoxManagerBoxRemoved(object? sender, string boxId) => Dispatcher.Invoke(() => CloseBoxWindow(boxId));
+    private void OnBoxManagerBoxItemsChanged(object? sender, string boxId) => Dispatcher.Invoke(() =>
+    {
+        if (_boxWindows.TryGetValue(boxId, out var win))
+            win.RefreshItems();
+    });
+    private void OnBoxManagerDefaultInboxChanged(object? sender, EventArgs e) => Dispatcher.Invoke(RefreshAllBoxVisuals);
+    private void OnDockManagerChanged(object? sender, EventArgs e) => Dispatcher.Invoke(RefreshAllDocks);
+    private void OnWindowTrackerWindowsChanged(object? sender, EventArgs e) => Dispatcher.BeginInvoke(DispatcherPriority.Background, RefreshAllDocks);
+    private void OnFullscreenMonitorsChanged(object? sender, IReadOnlySet<nint> e) => Dispatcher.BeginInvoke(DispatcherPriority.Background, SyncFullscreenStateToDocks);
+    private void OnEmptyDesktopDoubleClicked(object? sender, EventArgs e) => Dispatcher.Invoke(() =>
+    {
+        if (_config.Behavior.DoubleClickDesktopToToggleBoxes)
+            ToggleAllBoxesVisibility();
+    });
+    private void OnFollowMouseTimerTick(object? sender, EventArgs e) => OnFollowMouseTick();
+    private void OnEdgeRevealTimerTick(object? sender, EventArgs e) => OnEdgeRevealTick();
+    private void OnTrayPeekMonitorTimerTick(object? sender, EventArgs e) => OnTrayPeekMonitorTick();
+
     private void InitializeDomainAndUI()
     {
         _boxManager = new BoxManager(_config, _configService);
         _dockManager = new DockManager(_config, _configService);
 
-        _boxManager.BoxAdded += (_, box) => Dispatcher.Invoke(() => SpawnBoxWindow(box));
-        _boxManager.BoxRemoved += (_, boxId) => Dispatcher.Invoke(() => CloseBoxWindow(boxId));
-        _boxManager.BoxItemsChanged += (_, boxId) => Dispatcher.Invoke(() =>
-        {
-            if (_boxWindows.TryGetValue(boxId, out var win))
-                win.RefreshItems();
-        });
-        _boxManager.DefaultInboxChanged += (_, _) => Dispatcher.Invoke(RefreshAllBoxVisuals);
-
-        _dockManager.DockChanged += (_, _) => Dispatcher.Invoke(RefreshAllDocks);
+        AttachManagers();
         _desktopWatcher.DesktopItemDetected += OnDesktopItemDetected;
 
-        _windowTracker.WindowsChanged += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Background, RefreshAllDocks);
-        _fullscreenMonitor.FullscreenMonitorsChanged += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Background, SyncFullscreenStateToDocks);
-        _desktopHost.EmptyDesktopDoubleClicked += (_, _) => Dispatcher.Invoke(() =>
-        {
-            if (_config.Behavior.DoubleClickDesktopToToggleBoxes)
-                ToggleAllBoxesVisibility();
-        });
+        _windowTracker.WindowsChanged += OnWindowTrackerWindowsChanged;
+        _fullscreenMonitor.FullscreenMonitorsChanged += OnFullscreenMonitorsChanged;
+        _desktopHost.EmptyDesktopDoubleClicked += OnEmptyDesktopDoubleClicked;
 
         // Prime cached monitor geometry once at startup (zero GDI enumeration during timer ticks)
         DisplayMonitorService.RefreshMonitors();
@@ -151,13 +183,13 @@ public partial class App : Application
         {
             Interval = TimeSpan.FromMilliseconds(95)
         };
-        _followMouseTimer.Tick += (_, _) => OnFollowMouseTick();
+        _followMouseTimer.Tick += OnFollowMouseTimerTick;
 
         _edgeRevealTimer = new DispatcherTimer(DispatcherPriority.Background)
         {
             Interval = TimeSpan.FromMilliseconds(85)
         };
-        _edgeRevealTimer.Tick += (_, _) => OnEdgeRevealTick();
+        _edgeRevealTimer.Tick += OnEdgeRevealTimerTick;
 
         // First-paint critical path: spawn desktop boxes & Dock windows immediately
         foreach (var box in _config.Boxes)
@@ -395,13 +427,20 @@ public partial class App : Application
 
         _backgroundMonitorsStarted = true;
         _windowTracker.Start();
+        SyncDockZonesToFullscreenMonitor(refreshNow: false);
         _fullscreenMonitor.Start();
         _desktopHost.StartEmptyDesktopDoubleClickMonitor(Dispatcher);
         SyncDesktopWatcherState();
 
         RefreshAllDocks();
+        SyncDockZonesToFullscreenMonitor(refreshNow: true);
         SyncFullscreenStateToDocks();
+
+        // Trigger a single debounced working-set trim 4 seconds after startup settles
+        _memoryTrimmer.RequestTrim(TimeSpan.FromSeconds(4));
     }
+
+    private void RequestMemoryTrim() => _memoryTrimmer.RequestTrim();
 
     private void SpawnBoxWindow(BoxConfig box)
     {
@@ -540,6 +579,32 @@ public partial class App : Application
         _controlCenterWindow?.SyncLiveState();
     }
 
+    private void SetSmartAutoHideEnabledFromControlCenter(bool enabled)
+    {
+        var zones = BuildCurrentDockMonitorZones();
+        var hasActiveOverlay = _dockWindows.Any(d => !d.IsClosed && d.HasActiveOverlay);
+
+        SmartAutoHideCoordinator.ApplyToggle(
+            _config,
+            _fullscreenMonitor,
+            zones,
+            _configService.Save,
+            enabled,
+            hasActiveOverlay);
+
+        SyncFullscreenStateToDocks();
+
+        if (_settingsWindow is { IsClosed: false, IsLoaded: true })
+            _settingsWindow.SyncFromConfig();
+        _controlCenterWindow?.SyncLiveState();
+    }
+
+    private void OnControlCenterDismissed()
+    {
+        if (_config is not null && _config.Dock.AutoHideOnFullscreen)
+            SyncFullscreenStateToDocks();
+    }
+
     private void ToggleDockClockVisibility()
     {
         _config.Dock.ShowDockClock = !_config.Dock.ShowDockClock;
@@ -561,14 +626,41 @@ public partial class App : Application
         FrameworkElement anchorDockPill,
         DisplayMonitorInfo monitor)
     {
-        _controlCenterWindow ??= new ControlCenterWindow(
-            new ControlCenterHostBridge(this),
-            _audioService,
-            _brightnessService,
-            _bluetoothService,
-            _networkService);
+        var isCurrentlyVisible = _controlCenterWindow is { IsPermanentlyClosed: false, IsVisible: true };
+        var action = ControlCenterToggleGuard.DecideToggle(
+            isCurrentlyVisible: isCurrentlyVisible,
+            lastDeactivatedUtc: _lastControlCenterDeactivatedUtc,
+            nowUtc: DateTime.UtcNow,
+            debounceMs: ControlCenterToggleGuard.DefaultDeactivateDebounceMs);
 
-        _controlCenterWindow.ToggleAnchored(
+        if (action == ControlCenterToggleAction.Close)
+        {
+            _controlCenterWindow?.HidePanel();
+            return;
+        }
+
+        if (action == ControlCenterToggleAction.IgnoreDebounced)
+            return;
+
+        if (_controlCenterWindow is null || _controlCenterWindow.IsPermanentlyClosed)
+        {
+            var cc = new ControlCenterWindow(
+                new ControlCenterHostBridge(this),
+                _audioService,
+                _brightnessService,
+                _bluetoothService,
+                _networkService,
+                onDeactivatedUtc: utc => _lastControlCenterDeactivatedUtc = utc,
+                onDismissed: OnControlCenterDismissed);
+            cc.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(_controlCenterWindow, cc))
+                    _controlCenterWindow = null;
+            };
+            _controlCenterWindow = cc;
+        }
+
+        _controlCenterWindow.OpenAnchored(
             anchorButton,
             anchorDockPill,
             monitor,
@@ -583,27 +675,26 @@ public partial class App : Application
     private bool IsControlCenterOpenOnDock(Window dockWindow) =>
         _controlCenterWindow?.IsOpenOnDock(dockWindow) == true;
 
-    private void ToggleSystemTrayFromDock(FrameworkElement triggerButton)
+    private bool IsSystemTrayPopupOpen() =>
+        _trayPeekStateMachine.IsActive || _systemTrayService.IsOverflowWindowVisible();
+
+    private void ToggleSystemTrayFromDock(FrameworkElement triggerButton, DisplayMonitorInfo targetMonitor)
     {
         var action = _trayPeekStateMachine.DecideToggle(
             isTaskbarHiddenByApp: _taskbarService.IsHiddenByApp,
             isNativeOverflowVisible: _systemTrayService.IsOverflowWindowVisible(),
             nowUtc: DateTime.UtcNow);
 
+        var anchor = BuildSystemTrayOverflowAnchor(triggerButton, targetMonitor);
+
         switch (action)
         {
             case SystemTrayPeekAction.BeginTaskbarPeekAndOverflow:
                 _activeTrayTriggerButton = triggerButton;
-                SetBottomDocksTrayPeekDodging(true);
-                if (!_taskbarService.BeginTemporaryTrayPeek())
-                {
-                    _trayPeekStateMachine.ForceReset(DateTime.UtcNow);
-                    SetBottomDocksTrayPeekDodging(false);
-                    _activeTrayTriggerButton = null;
-                    break;
-                }
                 StartTrayPeekMonitor();
-                _ = _systemTrayService.TryOpenOverflowAsync(initialDelayMs: 70);
+                _ = OpenSystemTrayOverflowWithCleanupAsync(
+                    anchor,
+                    onNeedSilentTaskbarWake: () => _taskbarService.BeginTemporaryTrayPeek());
                 break;
 
             case SystemTrayPeekAction.EndTaskbarPeek:
@@ -613,7 +704,7 @@ public partial class App : Application
             case SystemTrayPeekAction.OpenOverflowOnly:
                 _activeTrayTriggerButton = triggerButton;
                 StartTrayPeekMonitor();
-                _ = _systemTrayService.TryOpenOverflowAsync(initialDelayMs: 0);
+                _ = OpenSystemTrayOverflowWithCleanupAsync(anchor, onNeedSilentTaskbarWake: null);
                 break;
 
             case SystemTrayPeekAction.CloseOverflowOnly:
@@ -627,6 +718,66 @@ public partial class App : Application
         }
     }
 
+    private async Task OpenSystemTrayOverflowWithCleanupAsync(
+        SystemTrayOverflowAnchor? anchor,
+        Func<bool>? onNeedSilentTaskbarWake)
+    {
+        var opened = await _systemTrayService.TryOpenOverflowAsync(
+            initialDelayMs: 0,
+            anchor: anchor,
+            onNeedSilentTaskbarWake: onNeedSilentTaskbarWake).ConfigureAwait(false);
+
+        if (!opened)
+        {
+            _ = Dispatcher.BeginInvoke(
+                DispatcherPriority.Normal,
+                () => EndSystemTrayPeekSession(closeNativeOverflow: false));
+        }
+    }
+
+    private SystemTrayOverflowAnchor? BuildSystemTrayOverflowAnchor(
+        FrameworkElement triggerButton,
+        DisplayMonitorInfo targetMonitor)
+    {
+        if (!TryGetElementScreenRect(triggerButton, out var triggerRect))
+            return null;
+
+        return new SystemTrayOverflowAnchor(
+            TriggerRectPx: triggerRect,
+            TargetMonitor: targetMonitor,
+            DockEdge: _config.Dock.DockEdge,
+            AutoHideSystemTaskbar: _config.Dock.AutoHideSystemTaskbar);
+    }
+
+    private static bool TryGetElementScreenRect(FrameworkElement? element, out PhysicalRect rect)
+    {
+        rect = default;
+        if (element is null || !element.IsLoaded || !element.IsVisible ||
+            element.ActualWidth <= 0 || element.ActualHeight <= 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            var topLeft = element.PointToScreen(new Point(0, 0));
+            var bottomRight = element.PointToScreen(new Point(element.ActualWidth, element.ActualHeight));
+            var left = (int)Math.Round(Math.Min(topLeft.X, bottomRight.X));
+            var top = (int)Math.Round(Math.Min(topLeft.Y, bottomRight.Y));
+            var right = (int)Math.Round(Math.Max(topLeft.X, bottomRight.X));
+            var bottom = (int)Math.Round(Math.Max(topLeft.Y, bottomRight.Y));
+            if (right <= left || bottom <= top)
+                return false;
+
+            rect = new PhysicalRect(left, top, right, bottom);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private void StartTrayPeekMonitor()
     {
         if (_trayPeekMonitorTimer is null)
@@ -635,7 +786,7 @@ public partial class App : Application
             {
                 Interval = TimeSpan.FromMilliseconds(120)
             };
-            _trayPeekMonitorTimer.Tick += (_, _) => OnTrayPeekMonitorTick();
+            _trayPeekMonitorTimer.Tick += OnTrayPeekMonitorTimerTick;
         }
 
         if (!_trayPeekMonitorTimer.IsEnabled)
@@ -666,7 +817,8 @@ public partial class App : Application
             return;
         }
 
-        var observation = _systemTrayService.ObservePeekState();
+        var includeShellTaskbar = !_taskbarService.IsHiddenByApp;
+        var observation = _systemTrayService.ObservePeekState(includeShellTaskbar);
         if (_trayPeekStateMachine.EvaluateTick(observation, DateTime.UtcNow))
             EndSystemTrayPeekSession(closeNativeOverflow: false);
     }
@@ -676,7 +828,8 @@ public partial class App : Application
         if (!_trayPeekStateMachine.IsActive)
             return;
 
-        var isInsideTray = _systemTrayService.IsPointInsideTrayOrPopup(e.ScreenX, e.ScreenY);
+        var includeShellTaskbar = !_taskbarService.IsHiddenByApp;
+        var isInsideTray = _systemTrayService.IsPointInsideTrayOrPopup(e.ScreenX, e.ScreenY, includeShellTaskbar);
         var isOnTrigger = IsPointInsideFrameworkElement(_activeTrayTriggerButton, e.ScreenX, e.ScreenY);
         if (_trayPeekStateMachine.NotifyExternalClick(DateTime.UtcNow, isInsideTray, isOnTrigger))
             EndSystemTrayPeekSession(closeNativeOverflow: false);
@@ -735,10 +888,12 @@ public partial class App : Application
         public bool IsFocusModeActive => app._focusModeService.IsFocusModeActive;
         public bool IsDockClockVisible => app._config.Dock.ShowDockClock;
         public bool IsTaskbarVisible => app._taskbarService.IsTaskbarCurrentlyVisible();
+        public bool IsSmartAutoHideEnabled => app._config.Dock.AutoHideOnFullscreen;
 
         public void ToggleFocusMode() => app.ToggleFocusMode();
         public void ToggleDockClockVisibility() => app.ToggleDockClockVisibility();
         public void SetTaskbarVisible(bool visible) => app.SetSystemTaskbarVisibleFromControlCenter(visible);
+        public void SetSmartAutoHideEnabled(bool enabled) => app.SetSmartAutoHideEnabledFromControlCenter(enabled);
         public void OpenSettings() => app.ShowSettingsWindow();
         public void RegisterExcludedHwnd(nint hwnd) => app._windowTracker.RegisterExcludedWindow(hwnd);
         public void UnregisterExcludedHwnd(nint hwnd) => app._windowTracker.UnregisterExcludedWindow(hwnd);
@@ -819,7 +974,7 @@ public partial class App : Application
 
     private DockWindow CreateDockWindow(DisplayMonitorInfo monitor)
     {
-        return new DockWindow(
+        var dock = new DockWindow(
             _config,
             _dockManager,
             _windowTracker,
@@ -836,7 +991,38 @@ public partial class App : Application
             ToggleControlCenter,
             HideControlCenter,
             IsControlCenterOpenOnDock,
-            ToggleSystemTrayFromDock);
+            ToggleSystemTrayFromDock,
+            IsSystemTrayPopupOpen,
+            RequestMemoryTrim);
+        dock.DockZoneChanged += OnDockZoneChanged;
+        return dock;
+    }
+
+    private void OnDockZoneChanged(object? sender, EventArgs e)
+    {
+        SyncDockZonesToFullscreenMonitor(refreshNow: false);
+    }
+
+    private List<DockMonitorZone> BuildCurrentDockMonitorZones()
+    {
+        var zones = new List<DockMonitorZone>(_dockWindows.Count);
+        foreach (var dock in _dockWindows)
+        {
+            if (!dock.IsClosed)
+                zones.Add(dock.GetIntellihideDockZone());
+        }
+        return zones;
+    }
+
+    private void SyncDockZonesToFullscreenMonitor(bool refreshNow)
+    {
+        var enabled = SmartAutoHideCoordinator.ResolveMonitorEnabled(_config);
+        _fullscreenMonitor.SetEnabled(enabled);
+
+        var zones = BuildCurrentDockMonitorZones();
+        _fullscreenMonitor.UpdateDockZones(zones);
+        if (refreshNow && enabled && zones.Count > 0)
+            _fullscreenMonitor.RefreshNow();
     }
 
     private void CloseAndClearAllDockWindows()
@@ -854,6 +1040,7 @@ public partial class App : Application
         {
             try
             {
+                dock.DockZoneChanged -= OnDockZoneChanged;
                 var wasClosed = dock.IsClosed;
                 dock.CleanupBeforeClose();
                 if (!wasClosed)
@@ -866,6 +1053,8 @@ public partial class App : Application
         }
 
         _dockWindows.Clear();
+        _fullscreenMonitor.UpdateDockZones([]);
+        _shellService.PruneDeadWindowEntries();
     }
 
     /// <summary>
@@ -886,7 +1075,10 @@ public partial class App : Application
         CloseAndClearAllDockWindows();
 
         if (!dockEnabled)
+        {
+            _memoryTrimmer.RequestTrim();
             return;
+        }
 
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
         {
@@ -915,8 +1107,13 @@ public partial class App : Application
             {
                 var dock = CreateDockWindow(monitor);
                 _dockWindows.Add(dock);
+            }
 
-                var isFs = _fullscreenMonitor.IsMonitorFullscreen(monitor.Handle);
+            SyncDockZonesToFullscreenMonitor(refreshNow: true);
+
+            foreach (var dock in _dockWindows)
+            {
+                var isFs = _fullscreenMonitor.IsMonitorFullscreen(dock.TargetMonitor.Handle);
                 if (isFs && _config.Dock.AutoHideOnFullscreen)
                 {
                     dock.SetFullscreenHidden(true);
@@ -928,6 +1125,7 @@ public partial class App : Application
             }
 
             UpdateDockMonitorTimers();
+            _memoryTrimmer.RequestTrim();
         });
     }
 
@@ -1040,6 +1238,7 @@ public partial class App : Application
 
         _pendingFollowMonitorDevice = null;
         dock.SetTargetMonitor(cursorMonitor, smoothTransition: true);
+        SyncDockZonesToFullscreenMonitor(refreshNow: true);
         var isFs = _fullscreenMonitor.IsMonitorFullscreen(cursorMonitor.Handle);
         dock.SetFullscreenHidden(isFs);
         UpdateDockMonitorTimers();
@@ -1071,7 +1270,7 @@ public partial class App : Application
             if (dock.NeedsEdgeRevealPolling)
             {
                 anyNeedsPolling = true;
-                if (!cursorMoved && !dock.HasActiveEdgeRevealCountdown)
+                if (!cursorMoved && !dock.HasActiveEdgeRevealCountdown && !dock.IsTemporarilyRevealed)
                     continue;
 
                 dock.UpdateEdgeRevealTick(cursorX, cursorY, nowMs);
@@ -1160,7 +1359,7 @@ public partial class App : Application
 
     private void OpenCreateBoxDialog()
     {
-        var dlg = new CreateBoxDialog();
+        var dlg = new CreateBoxDialog(RequestMemoryTrim);
         if (dlg.ShowDialog() == true)
         {
             if (!_config.Behavior.BoxesVisible)
@@ -1207,7 +1406,8 @@ public partial class App : Application
                 ReplaceConfigAndReload,
                 OpenCategorizationGuideFromSettings,
                 EmergencyRestoreSystemState,
-                ShutdownSafely);
+                ShutdownSafely,
+                RequestMemoryTrim);
 
             // Never bind Owner to HWND_BOTTOM DesktopBoxWindow or WS_EX_NOACTIVATE DockWindow
             window.Owner = null;
@@ -1220,6 +1420,8 @@ public partial class App : Application
             {
                 if (ReferenceEquals(_settingsWindow, window))
                     _settingsWindow = null;
+                _shellService.PruneDeadWindowEntries();
+                _memoryTrimmer.RequestTrim();
             };
 
             _settingsWindow = window;
@@ -1399,13 +1601,16 @@ public partial class App : Application
             {
                 if (!dock.IsClosed)
                 {
-                    var isFs = _fullscreenMonitor.IsMonitorFullscreen(dock.TargetMonitor.Handle);
-                    dock.SetFullscreenHidden(isFs);
                     dock.ApplySettings();
                     dock.ScheduleReposition();
                 }
             }
-            UpdateDockMonitorTimers();
+            SyncDockZonesToFullscreenMonitor(refreshNow: true);
+            SyncFullscreenStateToDocks();
+        }
+        else
+        {
+            SyncDockZonesToFullscreenMonitor(refreshNow: false);
         }
 
         ApplySystemSettings();
@@ -1454,6 +1659,7 @@ public partial class App : Application
 
         CloseAndClearAllDockWindows();
 
+        DetachManagers();
         _boxManager.Dispose();
 
         _config = newConfig;
@@ -1461,16 +1667,7 @@ public partial class App : Application
 
         _boxManager = new BoxManager(_config, _configService);
         _dockManager = new DockManager(_config, _configService);
-
-        _boxManager.BoxAdded += (_, box) => Dispatcher.Invoke(() => SpawnBoxWindow(box));
-        _boxManager.BoxRemoved += (_, boxId) => Dispatcher.Invoke(() => CloseBoxWindow(boxId));
-        _boxManager.BoxItemsChanged += (_, boxId) => Dispatcher.Invoke(() =>
-        {
-            if (_boxWindows.TryGetValue(boxId, out var win))
-                win.RefreshItems();
-        });
-        _boxManager.DefaultInboxChanged += (_, _) => Dispatcher.Invoke(RefreshAllBoxVisuals);
-        _dockManager.DockChanged += (_, _) => Dispatcher.Invoke(RefreshAllDocks);
+        AttachManagers();
 
         foreach (var box in _config.Boxes)
             SpawnBoxWindow(box);
@@ -1479,6 +1676,7 @@ public partial class App : Application
         ApplyConfiguredNativeIconVisibility(retryIfNotReady: false);
         ApplySystemSettings();
         SyncDesktopWatcherState();
+        _memoryTrimmer.RequestTrim();
     }
 
     private void EmergencyRestoreSystemState()
@@ -1521,7 +1719,41 @@ public partial class App : Application
             SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
             _displaySettingsSubscribed = false;
         }
+
+        if (_followMouseTimer is not null)
+        {
+            _followMouseTimer.Stop();
+            _followMouseTimer.Tick -= OnFollowMouseTimerTick;
+            _followMouseTimer = null;
+        }
+
+        if (_edgeRevealTimer is not null)
+        {
+            _edgeRevealTimer.Stop();
+            _edgeRevealTimer.Tick -= OnEdgeRevealTimerTick;
+            _edgeRevealTimer = null;
+        }
+
+        if (_trayPeekMonitorTimer is not null)
+        {
+            _trayPeekMonitorTimer.Stop();
+            _trayPeekMonitorTimer.Tick -= OnTrayPeekMonitorTimerTick;
+            _trayPeekMonitorTimer = null;
+        }
+
+        DetachManagers();
+        _desktopWatcher.DesktopItemDetected -= OnDesktopItemDetected;
+        _windowTracker.WindowsChanged -= OnWindowTrackerWindowsChanged;
+        _fullscreenMonitor.FullscreenMonitorsChanged -= OnFullscreenMonitorsChanged;
+        _desktopHost.EmptyDesktopDoubleClicked -= OnEmptyDesktopDoubleClicked;
+
         CloseAndClearAllDockWindows();
+        foreach (var boxWin in _boxWindows.Values.ToList())
+        {
+            try { boxWin.Close(); } catch { }
+        }
+        _boxWindows.Clear();
+
         try { _controlCenterWindow?.ClosePermanently(); } catch { }
         _controlCenterWindow = null;
         try { _activeToast?.Close(); } catch { }
@@ -1531,8 +1763,10 @@ public partial class App : Application
         _desktopHost.Dispose();
         _fullscreenMonitor.Dispose();
         _windowTracker.Dispose();
+        _shellService.Dispose();
         _boxManager?.Dispose();
         _taskbarService?.Dispose();
+        _memoryTrimmer.Dispose();
         _singleInstanceMutex?.Dispose();
         base.OnExit(e);
     }

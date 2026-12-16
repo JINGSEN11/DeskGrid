@@ -180,15 +180,23 @@
         </Style>
     </Window.Resources>
 
-    <Grid Margin="12">
-        <!-- Dedicated sibling shadow + dark frosted surface (#E61E222A, CornerRadius=14): never wraps foreground text -->
+    <Grid Margin="5">
+        <!-- Lightweight layered ambient shadow rims + dark frosted surface (#E61E222A, CornerRadius=14) -->
+        <Border Margin="-3,-1,-3,-4"
+                Background="Transparent"
+                BorderBrush="#14000000"
+                BorderThickness="2,1,2,2.5"
+                CornerRadius="17"
+                IsHitTestVisible="False"/>
+        <Border Margin="-1,-0.5,-1,-1.5"
+                Background="Transparent"
+                BorderBrush="#28000000"
+                BorderThickness="1,0.5,1,1.5"
+                CornerRadius="15"
+                IsHitTestVisible="False"/>
         <Border Background="#E61E222A"
                 CornerRadius="14"
-                IsHitTestVisible="False">
-            <Border.Effect>
-                <DropShadowEffect BlurRadius="22" ShadowDepth="6" Direction="270" Opacity="0.42" Color="#000000"/>
-            </Border.Effect>
-        </Border>
+                IsHitTestVisible="False"/>
         <Border x:Name="PopupCardBorder"
                 Background="Transparent"
                 BorderBrush="#29FFFFFF"

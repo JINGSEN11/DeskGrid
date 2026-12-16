@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -13,10 +14,13 @@ internal static partial class NativeMethods
 
     public const int WS_CAPTION = 0x00C00000;
     public const int WS_SYSMENU = 0x00080000;
+    public const int WS_THICKFRAME = 0x00040000;
     public const int WS_MINIMIZEBOX = 0x00020000;
     public const uint WS_POPUP = 0x80000000;
 
+    public const int WS_EX_TOPMOST = 0x00000008;
     public const int WS_EX_TOOLWINDOW = 0x00000080;
+    public const int WS_EX_LAYERED = 0x00080000;
     public const int WS_EX_APPWINDOW = 0x00040000;
     public const int WS_EX_NOACTIVATE = 0x08000000;
     public const int WS_EX_TRANSPARENT = 0x00000020;
@@ -42,6 +46,7 @@ internal static partial class NativeMethods
     public const int SW_HIDE = 0;
     public const int SW_SHOWNORMAL = 1;
     public const int SW_SHOWMINIMIZED = 2;
+    public const int SW_SHOWNOACTIVATE = 4;
     public const int SW_SHOW = 5;
     public const int SW_MINIMIZE = 6;
     public const int SW_RESTORE = 9;
@@ -84,12 +89,15 @@ internal static partial class NativeMethods
     public const int MDT_EFFECTIVE_DPI = 0;
 
     public const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
+    public const uint EVENT_SYSTEM_MOVESIZESTART = 0x000A;
+    public const uint EVENT_SYSTEM_MOVESIZEEND = 0x000B;
     public const uint EVENT_SYSTEM_MINIMIZESTART = 0x0016;
     public const uint EVENT_SYSTEM_MINIMIZEEND = 0x0017;
     public const uint EVENT_OBJECT_CREATE = 0x8000;
     public const uint EVENT_OBJECT_DESTROY = 0x8001;
     public const uint EVENT_OBJECT_SHOW = 0x8002;
     public const uint EVENT_OBJECT_HIDE = 0x8003;
+    public const uint EVENT_OBJECT_LOCATIONCHANGE = 0x800B;
     public const uint EVENT_OBJECT_NAMECHANGE = 0x800C;
     public const uint EVENT_OBJECT_CLOAKED = 0x8017;
     public const uint EVENT_OBJECT_UNCLOAKED = 0x8018;
@@ -103,6 +111,7 @@ internal static partial class NativeMethods
     public const byte VK_D = 0x44;
     public const uint KEYEVENTF_KEYUP = 0x0002;
 
+    public const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
     public const int DWMWA_CLOAKED = 14;
     public const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
     public const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
@@ -556,13 +565,13 @@ internal static partial class NativeMethods
     public static extern bool IsWindow(nint hWnd);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    public static extern int GetWindowText(nint hWnd, StringBuilder lpString, int nMaxCount);
+    public static extern int GetWindowText(nint hWnd, [Out] char[] lpString, int nMaxCount);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern int GetWindowTextLength(nint hWnd);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    public static extern int GetClassName(nint hWnd, StringBuilder lpClassName, int nMaxCount);
+    public static extern int GetClassName(nint hWnd, [Out] char[] lpClassName, int nMaxCount);
 
     [DllImport("user32.dll")]
     public static extern uint GetWindowThreadProcessId(nint hWnd, out uint lpdwProcessId);
@@ -754,6 +763,9 @@ internal static partial class NativeMethods
 
     [DllImport("dwmapi.dll")]
     public static extern int DwmGetWindowAttribute(nint hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
+
+    [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")]
+    public static extern int DwmGetWindowAttributeRect(nint hwnd, int dwAttribute, out RECT pvAttribute, int cbAttribute);
 
     [LibraryImport("dwmapi.dll")]
     public static partial int DwmRegisterThumbnail(nint hwndDestination, nint hwndSource, out nint phThumbnailId);
@@ -1007,19 +1019,51 @@ internal static partial class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool CloseHandle(nint hObject);
 
+    [DllImport("kernel32.dll")]
+    public static extern nint GetCurrentProcess();
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool SetProcessWorkingSetSizeEx(
+        nint hProcess,
+        nint dwMinimumWorkingSetSize,
+        nint dwMaximumWorkingSetSize,
+        uint flags);
+
+    [ThreadStatic]
+    private static char[]? _threadClassNameBuffer;
+
+    /// <summary>
+    /// Reads the Win32 window class name into a thread-local scratch buffer without heap allocations.
+    /// The returned span is valid only until the next call on the same thread.
+    /// </summary>
+    public static ReadOnlySpan<char> GetWindowClassNameSpan(nint hwnd)
+    {
+        var buffer = _threadClassNameBuffer ??= new char[256];
+        var len = GetClassName(hwnd, buffer, buffer.Length);
+        return len > 0 ? buffer.AsSpan(0, Math.Min(len, buffer.Length)) : ReadOnlySpan<char>.Empty;
+    }
+
     public static string GetWindowClassName(nint hwnd)
     {
-        var sb = new StringBuilder(256);
-        var len = GetClassName(hwnd, sb, sb.Capacity);
-        return len > 0 ? sb.ToString(0, len) : string.Empty;
+        var span = GetWindowClassNameSpan(hwnd);
+        return span.IsEmpty ? string.Empty : new string(span);
     }
 
     public static string GetWindowTitle(nint hwnd)
     {
         var len = GetWindowTextLength(hwnd);
         if (len <= 0) return string.Empty;
-        var sb = new StringBuilder(len + 1);
-        var read = GetWindowText(hwnd, sb, sb.Capacity);
-        return read > 0 ? sb.ToString(0, read) : string.Empty;
+
+        var buffer = ArrayPool<char>.Shared.Rent(len + 1);
+        try
+        {
+            var read = GetWindowText(hwnd, buffer, len + 1);
+            return read > 0 ? new string(buffer, 0, Math.Min(read, len)) : string.Empty;
+        }
+        finally
+        {
+            ArrayPool<char>.Shared.Return(buffer);
+        }
     }
 }

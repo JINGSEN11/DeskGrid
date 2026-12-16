@@ -59,9 +59,14 @@ public static class DockMagnificationCalculator
     {
         var count = iconCentersX.Count;
         var scales = new double[count];
-
         if (count == 0)
             return scales;
+
+        if (iconCentersX is double[] array)
+        {
+            ComputeScalesInto(mouseX, array.AsSpan(), scales.AsSpan(), enabled, maxScale, radius);
+            return scales;
+        }
 
         var clampedMax = Math.Clamp(maxScale, 1.0, 2.0);
         if (!enabled || mouseX is null || clampedMax <= 1.001 || radius <= 1.0)
@@ -90,5 +95,46 @@ public static class DockMagnificationCalculator
         }
 
         return scales;
+    }
+
+    /// <summary>
+    /// Zero-allocation span overload that writes magnification scales directly into <paramref name="destination"/>.
+    /// </summary>
+    public static void ComputeScalesInto(
+        double? mouseX,
+        ReadOnlySpan<double> iconCenters,
+        Span<double> destination,
+        bool enabled,
+        double maxScale = 1.42,
+        double radius = 130.0)
+    {
+        var count = Math.Min(iconCenters.Length, destination.Length);
+        if (count == 0)
+            return;
+
+        var clampedMax = Math.Clamp(maxScale, 1.0, 2.0);
+        if (!enabled || mouseX is null || clampedMax <= 1.001 || radius <= 1.0)
+        {
+            destination[..count].Fill(1.0);
+            return;
+        }
+
+        var mx = mouseX.Value;
+        var delta = clampedMax - 1.0;
+
+        for (var i = 0; i < count; i++)
+        {
+            var distance = Math.Abs(mx - iconCenters[i]);
+            if (distance >= radius)
+            {
+                destination[i] = 1.0;
+            }
+            else
+            {
+                var normalized = distance / radius;
+                var weight = 0.5 * (1.0 + Math.Cos(Math.PI * normalized));
+                destination[i] = 1.0 + delta * weight;
+            }
+        }
     }
 }

@@ -21,6 +21,7 @@ public sealed class SystemAudioService
 
     private static readonly Guid ClsidMmDeviceEnumerator = new("BCDE0395-E52F-467C-8E3D-C4579291692E");
     private static readonly Guid IidAudioEndpointVolume = new("5CDF2C82-841E-4546-9722-0CF74078229A");
+    private static readonly Lazy<Type?> MmDeviceEnumeratorType = new(() => Type.GetTypeFromCLSID(ClsidMmDeviceEnumerator));
 
     public SystemAudioStatus QueryMasterAudio()
     {
@@ -98,7 +99,7 @@ public sealed class SystemAudioService
 
         try
         {
-            var enumeratorType = Type.GetTypeFromCLSID(ClsidMmDeviceEnumerator);
+            var enumeratorType = MmDeviceEnumeratorType.Value;
             if (enumeratorType is null)
                 return fallback;
 

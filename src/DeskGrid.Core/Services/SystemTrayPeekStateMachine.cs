@@ -25,6 +25,14 @@ public readonly record struct SystemTrayPeekObservation(
     bool IsContextMenuOpen,
     bool IsCursorOverTaskbarOrOverflow);
 
+public readonly record struct PhysicalPoint(int X, int Y);
+
+public readonly record struct SystemTrayOverflowAnchor(
+    PhysicalRect TriggerRectPx,
+    DisplayMonitorInfo TargetMonitor,
+    DockEdge DockEdge,
+    bool AutoHideSystemTaskbar);
+
 /// <summary>
 /// Pure deterministic state machine governing the Dock System Tray entry across both
 /// visible-taskbar mode (native overflow toggle) and hidden-taskbar mode (temporary taskbar Peek
@@ -192,11 +200,78 @@ public sealed class SystemTrayPeekStateMachine
     }
 
     /// <summary>
-    /// Determines whether a Dock instance should smoothly fade out to avoid overlapping
-    /// the temporarily surfaced primary Windows taskbar during Peek.
+    /// v0.3.6+: The Dock stays visible and preserves its Z-order during System Tray overflow
+    /// invocation because the overflow flyout anchors relative to the clicked Dock button
+    /// without surfacing Shell_TrayWnd on top of the Dock.
     /// </summary>
     public static bool ShouldDockDodgeForTrayPeek(DockEdge dockEdge, bool isPrimaryMonitor, bool isPeekingTaskbar) =>
-        isPeekingTaskbar && isPrimaryMonitor && dockEdge == DockEdge.Bottom;
+        false;
+
+    /// <summary>
+    /// Calculates the target physical pixel top-left coordinate for the native Windows system tray
+    /// overflow flyout so it opens anchored to the clicked Dock button on any monitor and DPI.
+    /// </summary>
+    public static PhysicalPoint CalculateOverflowPlacement(
+        SystemTrayOverflowAnchor anchor,
+        int popupWidthPx,
+        int popupHeightPx)
+    {
+        var monitor = anchor.TargetMonitor;
+        var container = anchor.AutoHideSystemTaskbar ? monitor.BoundsPx : monitor.WorkingAreaPx;
+        var dpiX = monitor.SafeDpiScaleX;
+        var dpiY = monitor.SafeDpiScaleY;
+
+        var safeW = Math.Max(1, popupWidthPx);
+        var safeH = Math.Max(1, popupHeightPx);
+        var gapX = Math.Max(6, (int)Math.Round(10.0 * dpiX));
+        var gapY = Math.Max(6, (int)Math.Round(10.0 * dpiY));
+        var marginX = Math.Max(4, (int)Math.Round(8.0 * dpiX));
+        var marginY = Math.Max(4, (int)Math.Round(8.0 * dpiY));
+
+        var trigger = anchor.TriggerRectPx;
+        var triggerCenterX = trigger.Left + trigger.Width / 2;
+        var triggerCenterY = trigger.Top + trigger.Height / 2;
+
+        int rawX;
+        int rawY;
+        switch (anchor.DockEdge)
+        {
+            case DockEdge.Top:
+                rawX = triggerCenterX - safeW / 2;
+                rawY = trigger.Bottom + gapY;
+                break;
+
+            case DockEdge.Left:
+                rawX = trigger.Right + gapX;
+                rawY = triggerCenterY - safeH / 2;
+                break;
+
+            case DockEdge.Right:
+                rawX = trigger.Left - gapX - safeW;
+                rawY = triggerCenterY - safeH / 2;
+                break;
+
+            case DockEdge.Bottom:
+            default:
+                rawX = triggerCenterX - safeW / 2;
+                rawY = trigger.Top - gapY - safeH;
+                break;
+        }
+
+        var minX = container.Left + marginX;
+        var maxX = container.Right - marginX - safeW;
+        var clampedX = maxX >= minX
+            ? Math.Clamp(rawX, minX, maxX)
+            : container.Left;
+
+        var minY = container.Top + marginY;
+        var maxY = container.Bottom - marginY - safeH;
+        var clampedY = maxY >= minY
+            ? Math.Clamp(rawY, minY, maxY)
+            : container.Top;
+
+        return new PhysicalPoint(clampedX, clampedY);
+    }
 
     private void TransitionToIdle(DateTime nowUtc)
     {

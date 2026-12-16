@@ -11,6 +11,8 @@ namespace DeskGrid.Win32.Services;
 public static class SystemShellActionService
 {
     private static readonly Guid ShellApplicationClsid = new("13709620-C279-11CE-A49E-444553540000");
+    private static readonly Lazy<Type?> ShellApplicationType =
+        new(() => Type.GetTypeFromCLSID(ShellApplicationClsid) ?? Type.GetTypeFromProgID("Shell.Application"));
 
     public static void OpenStartMenu()
     {
@@ -30,8 +32,7 @@ public static class SystemShellActionService
         object? shellInstance = null;
         try
         {
-            var shellType = Type.GetTypeFromCLSID(ShellApplicationClsid)
-                ?? Type.GetTypeFromProgID("Shell.Application");
+            var shellType = ShellApplicationType.Value;
             if (shellType is not null)
             {
                 shellInstance = Activator.CreateInstance(shellType);

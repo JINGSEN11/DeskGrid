@@ -21,13 +21,89 @@ public partial class ControlCenterWindow : Window
 {
     private const int BrightnessThrottleIntervalMs = 100;
 
+    private sealed class ThemeBrushSet
+    {
+        public required Brush OuterTint { get; init; }
+        public required Brush OuterBorder { get; init; }
+        public required Brush Card { get; init; }
+        public required Brush CardHover { get; init; }
+        public required Brush CardBorder { get; init; }
+        public required Brush CardActive { get; init; }
+        public required Brush CardActiveHover { get; init; }
+        public required Brush CardActiveBorder { get; init; }
+        public required Brush BadgeBg { get; init; }
+        public required Brush PrimaryText { get; init; }
+        public required Brush SecondaryText { get; init; }
+        public required Brush ActiveText { get; init; }
+        public required Brush SliderTrack { get; init; }
+        public required Brush SliderBorder { get; init; }
+        public required Brush SliderFill { get; init; }
+        public required Brush SliderMutedFill { get; init; }
+        public required Brush SwitchOffTrack { get; init; }
+        public required Brush SwitchOnTrack { get; init; }
+    }
+
+    private static readonly ThemeBrushSet DarkBrushSet = new()
+    {
+        OuterTint = CreateFrozenBrush(Color.FromArgb(0x1A, 0x14, 0x18, 0x22)),
+        OuterBorder = CreateFrozenBrush(Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF)),
+        Card = CreateFrozenBrush(Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF)),
+        CardHover = CreateFrozenBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF)),
+        CardBorder = CreateFrozenBrush(Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF)),
+        CardActive = CreateFrozenBrush(Color.FromArgb(0x59, 0x0A, 0x84, 0xFF)),
+        CardActiveHover = CreateFrozenBrush(Color.FromArgb(0x73, 0x0A, 0x84, 0xFF)),
+        CardActiveBorder = CreateFrozenBrush(Color.FromArgb(0x88, 0x6C, 0xD4, 0xFF)),
+        BadgeBg = CreateFrozenBrush(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF)),
+        PrimaryText = CreateFrozenBrush(Color.FromRgb(0xFA, 0xFC, 0xFF)),
+        SecondaryText = CreateFrozenBrush(Color.FromArgb(0xB8, 0xE6, 0xEC, 0xF5)),
+        ActiveText = CreateFrozenBrush(Color.FromRgb(0xFF, 0xFF, 0xFF)),
+        SliderTrack = CreateFrozenBrush(Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF)),
+        SliderBorder = CreateFrozenBrush(Color.FromArgb(0x2C, 0xFF, 0xFF, 0xFF)),
+        SliderFill = CreatePillGradient(
+            Color.FromArgb(0x8F, 0x0A, 0x84, 0xFF),
+            Color.FromArgb(0xB8, 0x45, 0xAC, 0xFF)),
+        SliderMutedFill = CreateFrozenBrush(Color.FromArgb(0x34, 0xFF, 0xFF, 0xFF)),
+        SwitchOffTrack = CreateFrozenBrush(Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF)),
+        SwitchOnTrack = CreateFrozenBrush(Color.FromRgb(0x0A, 0x84, 0xFF))
+    };
+
+    private static readonly ThemeBrushSet LightBrushSet = new()
+    {
+        OuterTint = CreateFrozenBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)),
+        OuterBorder = CreateFrozenBrush(Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF)),
+        Card = CreateFrozenBrush(Color.FromArgb(0x52, 0xFF, 0xFF, 0xFF)),
+        CardHover = CreateFrozenBrush(Color.FromArgb(0x78, 0xFF, 0xFF, 0xFF)),
+        CardBorder = CreateFrozenBrush(Color.FromArgb(0x24, 0x0F, 0x17, 0x2A)),
+        CardActive = CreateFrozenBrush(Color.FromArgb(0xCC, 0x0A, 0x84, 0xFF)),
+        CardActiveHover = CreateFrozenBrush(Color.FromArgb(0xE0, 0x0A, 0x84, 0xFF)),
+        CardActiveBorder = CreateFrozenBrush(Color.FromArgb(0x99, 0x0A, 0x84, 0xFF)),
+        BadgeBg = CreateFrozenBrush(Color.FromArgb(0x18, 0x0F, 0x17, 0x2A)),
+        PrimaryText = CreateFrozenBrush(Color.FromRgb(0x11, 0x18, 0x27)),
+        SecondaryText = CreateFrozenBrush(Color.FromRgb(0x4B, 0x55, 0x63)),
+        ActiveText = CreateFrozenBrush(Color.FromRgb(0xFF, 0xFF, 0xFF)),
+        SliderTrack = CreateFrozenBrush(Color.FromArgb(0x1E, 0x0F, 0x17, 0x2A)),
+        SliderBorder = CreateFrozenBrush(Color.FromArgb(0x24, 0x0F, 0x17, 0x2A)),
+        SliderFill = CreatePillGradient(
+            Color.FromArgb(0x58, 0x0A, 0x84, 0xFF),
+            Color.FromArgb(0x78, 0x3B, 0x9B, 0xFF)),
+        SliderMutedFill = CreateFrozenBrush(Color.FromArgb(0x26, 0x0F, 0x17, 0x2A)),
+        SwitchOffTrack = CreateFrozenBrush(Color.FromArgb(0x2C, 0x0F, 0x17, 0x2A)),
+        SwitchOnTrack = CreateFrozenBrush(Color.FromRgb(0x0A, 0x84, 0xFF))
+    };
+
     private readonly IControlCenterHostBridge _bridge;
     private readonly ControlCenterViewModel _viewModel;
     private readonly DispatcherTimer _brightnessThrottleTimer;
+    private readonly Action<DateTime>? _onDeactivatedUtc;
+    private readonly Action? _onDismissed;
     private int? _throttledBrightnessTarget;
     private DateTime _lastDeactivatedUtc = DateTime.MinValue;
     private nint _registeredHwnd;
     private bool _isClosingPermanently;
+    private bool _releaseScheduled;
+    private bool? _lastAppliedDarkTheme;
+
+    public bool IsPermanentlyClosed => _isClosingPermanently;
 
     private FrameworkElement? _anchorButton;
     private FrameworkElement? _anchorDockPill;
@@ -39,9 +115,13 @@ public partial class ControlCenterWindow : Window
         SystemAudioService audioService,
         SystemBrightnessService brightnessService,
         SystemBluetoothService bluetoothService,
-        SystemNetworkService? networkService = null)
+        SystemNetworkService? networkService = null,
+        Action<DateTime>? onDeactivatedUtc = null,
+        Action? onDismissed = null)
     {
         _bridge = bridge ?? throw new ArgumentNullException(nameof(bridge));
+        _onDeactivatedUtc = onDeactivatedUtc;
+        _onDismissed = onDismissed;
         _viewModel = new ControlCenterViewModel(bridge, audioService, brightnessService, bluetoothService, networkService);
         DataContext = _viewModel;
 
@@ -59,11 +139,13 @@ public partial class ControlCenterWindow : Window
         SizeChanged += OnWindowSizeChanged;
         Closed += OnWindowClosed;
 
-        _viewModel.PropertyChanged += (_, e) =>
-        {
-            if (e.PropertyName is nameof(ControlCenterViewModel.IsMuted) or nameof(ControlCenterViewModel.IsAudioAvailable))
-                UpdateVolumeFillBrush();
-        };
+        _viewModel.PropertyChanged += OnViewModelPropertyChanged;
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(ControlCenterViewModel.IsMuted) or nameof(ControlCenterViewModel.IsAudioAvailable))
+            UpdateVolumeFillBrush();
     }
 
     public bool IsOpenOnDock(Window dockWindow) =>
@@ -144,8 +226,37 @@ public partial class ControlCenterWindow : Window
     public void HidePanel()
     {
         FlushThrottledBrightness();
-        if (IsVisible)
+        var wasVisible = IsVisible;
+        if (wasVisible)
             Hide();
+        ClearAnchorReferences();
+        if (wasVisible)
+            _onDismissed?.Invoke();
+        ScheduleSurfaceRelease();
+    }
+
+    private void ScheduleSurfaceRelease()
+    {
+        if (_isClosingPermanently || _releaseScheduled)
+            return;
+
+        _releaseScheduled = true;
+        // Release the native HWND + DWM Acrylic backdrop + WPF MilCore composition surface
+        // once the current input/deactivation frame unwinds, so hidden popups hold 0 off-screen GPU/RAM surfaces.
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        {
+            _releaseScheduled = false;
+            if (!_isClosingPermanently && !IsVisible)
+                ClosePermanently();
+        });
+    }
+
+    private void ClearAnchorReferences()
+    {
+        // Release visual tree references into DockWindow so rebuilt/closed DockWindows can be GC'd immediately.
+        _anchorButton = null;
+        _anchorDockPill = null;
+        _anchorMonitor = null;
     }
 
     public void SyncLiveState()
@@ -215,10 +326,10 @@ public partial class ControlCenterWindow : Window
         if (_isClosingPermanently)
             return;
 
-        FlushThrottledBrightness();
-        _lastDeactivatedUtc = DateTime.UtcNow;
-        if (IsVisible)
-            Hide();
+        var nowUtc = DateTime.UtcNow;
+        _lastDeactivatedUtc = nowUtc;
+        _onDeactivatedUtc?.Invoke(nowUtc);
+        HidePanel();
     }
 
     private void OnWindowSizeChanged(object sender, SizeChangedEventArgs e)
@@ -229,8 +340,16 @@ public partial class ControlCenterWindow : Window
 
     private void OnWindowClosed(object? sender, EventArgs e)
     {
+        _isClosingPermanently = true;
         FlushThrottledBrightness();
         _brightnessThrottleTimer.Stop();
+        _brightnessThrottleTimer.Tick -= OnBrightnessThrottleTimerTick;
+        _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        SourceInitialized -= OnSourceInitialized;
+        Deactivated -= OnWindowDeactivated;
+        SizeChanged -= OnWindowSizeChanged;
+        Closed -= OnWindowClosed;
+        ClearAnchorReferences();
         if (_registeredHwnd != 0)
         {
             _bridge.UnregisterExcludedHwnd(_registeredHwnd);
@@ -327,7 +446,7 @@ public partial class ControlCenterWindow : Window
         var popupWidthDip = ActualWidth > 0 ? ActualWidth : Width;
         var popupHeightDip = ActualHeight > 0 ? ActualHeight : DesiredSize.Height;
         if (!double.IsFinite(popupHeightDip) || popupHeightDip <= 0)
-            popupHeightDip = 320.0;
+            popupHeightDip = 376.0;
 
         var (dipLeft, dipTop) = ControlCenterToggleGuard.ComputeAnchoredDipPosition(
             workDip,
@@ -346,52 +465,33 @@ public partial class ControlCenterWindow : Window
     private void ApplyThemeResources()
     {
         var dark = _bridge.IsDarkTheme;
-        if (dark)
+        if (_lastAppliedDarkTheme == dark)
         {
-            Resources["CcOuterTintBrush"] = CreateFrozenBrush(Color.FromArgb(0x1A, 0x14, 0x18, 0x22));
-            Resources["CcOuterBorderBrush"] = CreateFrozenBrush(Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF));
-            Resources["CcCardBrush"] = CreateFrozenBrush(Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF));
-            Resources["CcCardHoverBrush"] = CreateFrozenBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF));
-            Resources["CcCardBorderBrush"] = CreateFrozenBrush(Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF));
-            Resources["CcCardActiveBrush"] = CreateFrozenBrush(Color.FromArgb(0x59, 0x0A, 0x84, 0xFF));
-            Resources["CcCardActiveHoverBrush"] = CreateFrozenBrush(Color.FromArgb(0x73, 0x0A, 0x84, 0xFF));
-            Resources["CcCardActiveBorderBrush"] = CreateFrozenBrush(Color.FromArgb(0x88, 0x6C, 0xD4, 0xFF));
-            Resources["CcBadgeBgBrush"] = CreateFrozenBrush(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF));
-            Resources["CcPrimaryTextBrush"] = CreateFrozenBrush(Color.FromRgb(0xFA, 0xFC, 0xFF));
-            Resources["CcSecondaryTextBrush"] = CreateFrozenBrush(Color.FromArgb(0xB8, 0xE6, 0xEC, 0xF5));
-            Resources["CcActiveTextBrush"] = CreateFrozenBrush(Color.FromRgb(0xFF, 0xFF, 0xFF));
-            Resources["CcSliderTrackBrush"] = CreateFrozenBrush(Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF));
-            Resources["CcSliderBorderBrush"] = CreateFrozenBrush(Color.FromArgb(0x2C, 0xFF, 0xFF, 0xFF));
-            Resources["CcSliderFillBrush"] = CreatePillGradient(
-                Color.FromArgb(0x8F, 0x0A, 0x84, 0xFF),
-                Color.FromArgb(0xB8, 0x45, 0xAC, 0xFF));
-            Resources["CcSliderMutedFillBrush"] = CreateFrozenBrush(Color.FromArgb(0x34, 0xFF, 0xFF, 0xFF));
-            Resources["CcSwitchOffTrackBrush"] = CreateFrozenBrush(Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF));
-            Resources["CcSwitchOnTrackBrush"] = CreateFrozenBrush(Color.FromRgb(0x0A, 0x84, 0xFF));
+            UpdateVolumeFillBrush();
+            return;
         }
-        else
-        {
-            Resources["CcOuterTintBrush"] = CreateFrozenBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF));
-            Resources["CcOuterBorderBrush"] = CreateFrozenBrush(Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF));
-            Resources["CcCardBrush"] = CreateFrozenBrush(Color.FromArgb(0x52, 0xFF, 0xFF, 0xFF));
-            Resources["CcCardHoverBrush"] = CreateFrozenBrush(Color.FromArgb(0x78, 0xFF, 0xFF, 0xFF));
-            Resources["CcCardBorderBrush"] = CreateFrozenBrush(Color.FromArgb(0x24, 0x0F, 0x17, 0x2A));
-            Resources["CcCardActiveBrush"] = CreateFrozenBrush(Color.FromArgb(0xCC, 0x0A, 0x84, 0xFF));
-            Resources["CcCardActiveHoverBrush"] = CreateFrozenBrush(Color.FromArgb(0xE0, 0x0A, 0x84, 0xFF));
-            Resources["CcCardActiveBorderBrush"] = CreateFrozenBrush(Color.FromArgb(0x99, 0x0A, 0x84, 0xFF));
-            Resources["CcBadgeBgBrush"] = CreateFrozenBrush(Color.FromArgb(0x18, 0x0F, 0x17, 0x2A));
-            Resources["CcPrimaryTextBrush"] = CreateFrozenBrush(Color.FromRgb(0x11, 0x18, 0x27));
-            Resources["CcSecondaryTextBrush"] = CreateFrozenBrush(Color.FromRgb(0x4B, 0x55, 0x63));
-            Resources["CcActiveTextBrush"] = CreateFrozenBrush(Color.FromRgb(0xFF, 0xFF, 0xFF));
-            Resources["CcSliderTrackBrush"] = CreateFrozenBrush(Color.FromArgb(0x1E, 0x0F, 0x17, 0x2A));
-            Resources["CcSliderBorderBrush"] = CreateFrozenBrush(Color.FromArgb(0x24, 0x0F, 0x17, 0x2A));
-            Resources["CcSliderFillBrush"] = CreatePillGradient(
-                Color.FromArgb(0x58, 0x0A, 0x84, 0xFF),
-                Color.FromArgb(0x78, 0x3B, 0x9B, 0xFF));
-            Resources["CcSliderMutedFillBrush"] = CreateFrozenBrush(Color.FromArgb(0x26, 0x0F, 0x17, 0x2A));
-            Resources["CcSwitchOffTrackBrush"] = CreateFrozenBrush(Color.FromArgb(0x2C, 0x0F, 0x17, 0x2A));
-            Resources["CcSwitchOnTrackBrush"] = CreateFrozenBrush(Color.FromRgb(0x0A, 0x84, 0xFF));
-        }
+
+        _lastAppliedDarkTheme = dark;
+        var palette = dark ? DarkBrushSet : LightBrushSet;
+
+        Resources["CcOuterTintBrush"] = palette.OuterTint;
+        Resources["CcOuterBorderBrush"] = palette.OuterBorder;
+        Resources["CcCardBrush"] = palette.Card;
+        Resources["CcCardHoverBrush"] = palette.CardHover;
+        Resources["CcCardBorderBrush"] = palette.CardBorder;
+        Resources["CcCardActiveBrush"] = palette.CardActive;
+        Resources["CcCardActiveHoverBrush"] = palette.CardActiveHover;
+        Resources["CcCardActiveBorderBrush"] = palette.CardActiveBorder;
+        Resources["CcBadgeBgBrush"] = palette.BadgeBg;
+        Resources["CcPrimaryTextBrush"] = palette.PrimaryText;
+        Resources["CcSecondaryTextBrush"] = palette.SecondaryText;
+        Resources["CcActiveTextBrush"] = palette.ActiveText;
+        Resources["CcSliderTrackBrush"] = palette.SliderTrack;
+        Resources["CcSliderBorderBrush"] = palette.SliderBorder;
+        Resources["CcSliderFillBrush"] = palette.SliderFill;
+        Resources["CcSliderMutedFillBrush"] = palette.SliderMutedFill;
+        Resources["CcSwitchOffTrackBrush"] = palette.SwitchOffTrack;
+        Resources["CcSwitchOnTrackBrush"] = palette.SwitchOnTrack;
 
         UpdateVolumeFillBrush();
     }
@@ -475,6 +575,21 @@ public partial class ControlCenterWindow : Window
     private void OnTaskbarSwitchClick(object sender, RoutedEventArgs e)
     {
         _viewModel.ToggleTaskbar();
+        e.Handled = true;
+    }
+
+    private void OnSmartAutoHideCardClicked(object sender, MouseButtonEventArgs e)
+    {
+        if (SmartAutoHideToggleSwitch.IsMouseOver)
+            return;
+
+        _viewModel.ToggleSmartAutoHide();
+        e.Handled = true;
+    }
+
+    private void OnSmartAutoHideSwitchClick(object sender, RoutedEventArgs e)
+    {
+        _viewModel.ToggleSmartAutoHide();
         e.Handled = true;
     }
 

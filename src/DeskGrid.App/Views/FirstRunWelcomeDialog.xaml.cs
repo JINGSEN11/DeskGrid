@@ -57,9 +57,20 @@ public partial class FirstRunWelcomeDialog : Window
 
     private void LoadAppLogo()
     {
-        var bmp = TryLoadAssetImage("app_256.png");
+        var dpi = VisualTreeHelper.GetDpi(this);
+        var decodePx = Math.Clamp((int)Math.Ceiling(56 * Math.Max(1.0, Math.Max(dpi.DpiScaleX, dpi.DpiScaleY))), 56, 128);
+        var bmp = TryLoadAssetImage("app_256.png", decodePx);
         if (bmp is not null)
             AppLogoImage.Source = bmp;
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        Loaded -= OnDialogLoaded;
+        ContentRendered -= OnDialogContentRendered;
+        if (AppLogoImage is not null)
+            AppLogoImage.Source = null;
+        base.OnClosed(e);
     }
 
     private void ApplyThemeVisuals()
@@ -215,7 +226,7 @@ public partial class FirstRunWelcomeDialog : Window
         return fallback;
     }
 
-    private static BitmapImage? TryLoadAssetImage(string fileName)
+    private static BitmapImage? TryLoadAssetImage(string fileName, int decodePixelWidth)
     {
         try
         {
@@ -227,6 +238,8 @@ public partial class FirstRunWelcomeDialog : Window
                 var bmp = new BitmapImage();
                 bmp.BeginInit();
                 bmp.CacheOption = BitmapCacheOption.OnLoad;
+                if (decodePixelWidth > 0)
+                    bmp.DecodePixelWidth = decodePixelWidth;
                 bmp.StreamSource = stream;
                 bmp.EndInit();
                 bmp.Freeze();
@@ -246,6 +259,8 @@ public partial class FirstRunWelcomeDialog : Window
                 var bmp = new BitmapImage();
                 bmp.BeginInit();
                 bmp.CacheOption = BitmapCacheOption.OnLoad;
+                if (decodePixelWidth > 0)
+                    bmp.DecodePixelWidth = decodePixelWidth;
                 bmp.UriSource = new Uri(diskPath, UriKind.Absolute);
                 bmp.EndInit();
                 bmp.Freeze();

@@ -15,9 +15,12 @@ namespace DeskGrid.App.Views;
 
 public partial class DesktopBoxWindow : Window
 {
-    public const double ShadowPadding = 14.0;
+    public const double ShadowPadding = 5.0;
     private const double CollapsedCardHeight = 40.0;
     private static readonly SolidColorBrush DangerMenuBrush = CreateFrozenBrush(Color.FromRgb(0xFF, 0x8A, 0x8A));
+    private static readonly SolidColorBrush DarkPulseBrush = CreateFrozenBrush(Color.FromRgb(0x6C, 0xD4, 0xFF));
+    private static readonly SolidColorBrush LightPulseBrush = CreateFrozenBrush(Color.FromRgb(0x0A, 0x84, 0xFF));
+    private static readonly FontFamily IconFontFamily = new("Segoe Fluent Icons, Segoe MDL2 Assets");
 
     private readonly BoxConfig _box;
     private readonly AppConfig _appConfig;
@@ -31,6 +34,8 @@ public partial class DesktopBoxWindow : Window
     private readonly DispatcherTimer _hoverExpandTimer;
     private readonly DispatcherTimer _hoverCollapseTimer;
     private readonly List<(Grid IconContainer, TextBlock Placeholder, Image Img, string TargetPath, int RequestPx)> _deferredIconRequests = [];
+    private CancellationTokenSource? _iconLoadCts = new();
+    private ContextMenu? _activeContextMenu;
 
     private string? _currentSubfolderPath;
     private bool _hasRenderedFirstFrame;
@@ -79,26 +84,10 @@ public partial class DesktopBoxWindow : Window
         _onSafeExit = onSafeExit;
 
         _hoverExpandTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
-        _hoverExpandTimer.Tick += (_, _) =>
-        {
-            _hoverExpandTimer.Stop();
-            if (_box.IsCollapsed && !_isHoverExpanded)
-            {
-                _isHoverExpanded = true;
-                ApplyCollapseVisuals();
-            }
-        };
+        _hoverExpandTimer.Tick += OnHoverExpandTimerTick;
 
         _hoverCollapseTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(280) };
-        _hoverCollapseTimer.Tick += (_, _) =>
-        {
-            _hoverCollapseTimer.Stop();
-            if (_box.IsCollapsed && _isHoverExpanded && !IsMouseOver && !_isContextMenuOpen && !_isRenaming)
-            {
-                _isHoverExpanded = false;
-                ApplyCollapseVisuals();
-            }
-        };
+        _hoverCollapseTimer.Tick += OnHoverCollapseTimerTick;
 
         var workArea = SystemParameters.WorkArea;
         var logicalWidth = Math.Clamp(_box.Width, 220, Math.Max(220, workArea.Width - 24));
@@ -117,24 +106,100 @@ public partial class DesktopBoxWindow : Window
         Height = (_box.IsCollapsed ? CollapsedCardHeight : logicalHeight) + ShadowPadding * 2;
 
         SourceInitialized += OnSourceInitialized;
-        Deactivated += (_, _) => UnselectAll();
-        Loaded += (_, _) =>
-        {
-            ApplyVisualSettings();
-            RefreshItems();
-        };
-        ContentRendered += (_, _) =>
-        {
-            _hasRenderedFirstFrame = true;
-            if (_deferredIconRequests.Count > 0)
-                Dispatcher.BeginInvoke(DispatcherPriority.Background, FlushDeferredIconLoads);
-        };
-        Closed += (_, _) =>
-        {
-            _isClosed = true;
-            _shellService.IconCacheInvalidated -= OnShellIconCacheInvalidated;
-        };
+        Deactivated += OnBoxDeactivated;
+        Loaded += OnBoxLoaded;
+        ContentRendered += OnBoxContentRendered;
+        Closed += OnBoxClosed;
         _shellService.IconCacheInvalidated += OnShellIconCacheInvalidated;
+    }
+
+    private void OnHoverExpandTimerTick(object? sender, EventArgs e)
+    {
+        _hoverExpandTimer.Stop();
+        if (!_isClosed && _box.IsCollapsed && !_isHoverExpanded)
+        {
+            _isHoverExpanded = true;
+            ApplyCollapseVisuals();
+        }
+    }
+
+    private void OnHoverCollapseTimerTick(object? sender, EventArgs e)
+    {
+        _hoverCollapseTimer.Stop();
+        if (!_isClosed && _box.IsCollapsed && _isHoverExpanded && !IsMouseOver && !_isContextMenuOpen && !_isRenaming)
+        {
+            _isHoverExpanded = false;
+            ApplyCollapseVisuals();
+        }
+    }
+
+    private void OnBoxDeactivated(object? sender, EventArgs e) => UnselectAll();
+
+    private void OnBoxLoaded(object sender, RoutedEventArgs e)
+    {
+        if (_isClosed)
+            return;
+
+        ApplyVisualSettings();
+        RefreshItems();
+    }
+
+    private void OnBoxContentRendered(object? sender, EventArgs e)
+    {
+        if (_isClosed)
+            return;
+
+        _hasRenderedFirstFrame = true;
+        if (_deferredIconRequests.Count > 0)
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, FlushDeferredIconLoads);
+    }
+
+    private void OnBoxClosed(object? sender, EventArgs e)
+    {
+        if (_isClosed)
+            return;
+
+        _isClosed = true;
+        _shellService.IconCacheInvalidated -= OnShellIconCacheInvalidated;
+        SourceInitialized -= OnSourceInitialized;
+        Deactivated -= OnBoxDeactivated;
+        Loaded -= OnBoxLoaded;
+        ContentRendered -= OnBoxContentRendered;
+        Closed -= OnBoxClosed;
+
+        _hoverExpandTimer.Stop();
+        _hoverExpandTimer.Tick -= OnHoverExpandTimerTick;
+        _hoverCollapseTimer.Stop();
+        _hoverCollapseTimer.Tick -= OnHoverCollapseTimerTick;
+
+        CancelAndDisposeIconLoads(recreate: false);
+        DesktopHostService.DetachDesktopLayerHook(this);
+
+        if (_activeContextMenu is not null)
+        {
+            _activeContextMenu.IsOpen = false;
+            _activeContextMenu = null;
+        }
+
+        HeaderActionsPanel.BeginAnimation(OpacityProperty, null);
+        PulseHighlightBorder.BeginAnimation(OpacityProperty, null);
+        _deferredIconRequests.Clear();
+        ItemsWrapPanel.Children.Clear();
+        _selectedItemId = null;
+        _selectedItem = null;
+        _dragCandidate = null;
+        _dragCandidateBorder = null;
+    }
+
+    private void CancelAndDisposeIconLoads(bool recreate)
+    {
+        var oldCts = _iconLoadCts;
+        _iconLoadCts = recreate ? new CancellationTokenSource() : null;
+        if (oldCts is not null)
+        {
+            try { oldCts.Cancel(); } catch { }
+            try { oldCts.Dispose(); } catch { }
+        }
     }
 
     private void OnShellIconCacheInvalidated(object? sender, string invalidatedPath)
@@ -255,9 +320,7 @@ public partial class DesktopBoxWindow : Window
         }
 
         var dark = ThemePalette.IsDarkMode(_appConfig.Appearance.Theme);
-        PulseHighlightBorder.BorderBrush = CreateFrozenBrush(dark
-            ? Color.FromRgb(0x6C, 0xD4, 0xFF)
-            : Color.FromRgb(0x0A, 0x84, 0xFF));
+        PulseHighlightBorder.BorderBrush = dark ? DarkPulseBrush : LightPulseBrush;
 
         var generation = ++_pulseGeneration;
         PulseHighlightBorder.BeginAnimation(OpacityProperty, null);
@@ -293,12 +356,16 @@ public partial class DesktopBoxWindow : Window
 
     public void RefreshItems()
     {
+        if (_isClosed)
+            return;
+
         if (_isDraggingItem)
         {
             _pendingRefreshAfterDrag = true;
             return;
         }
 
+        CancelAndDisposeIconLoads(recreate: true);
         var items = LoadCurrentItems();
         _deferredIconRequests.Clear();
         ItemsWrapPanel.Children.Clear();
@@ -383,17 +450,22 @@ public partial class DesktopBoxWindow : Window
 
     private void QueueItemIconExtraction(Grid iconContainer, TextBlock placeholder, Image img, string targetPath, int requestPx)
     {
+        var cts = _iconLoadCts;
+        if (_isClosed || cts is null)
+            return;
+
+        var ct = cts.Token;
         _ = Task.Run(async () =>
         {
             try
             {
-                var loaded = await _shellService.GetIconForPathAsync(targetPath, requestPx).ConfigureAwait(false);
-                if (loaded is null)
+                var loaded = await _shellService.GetIconForPathAsync(targetPath, requestPx, ct).ConfigureAwait(false);
+                if (loaded is null || ct.IsCancellationRequested || _isClosed)
                     return;
 
                 _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
                 {
-                    if (!IsLoaded)
+                    if (_isClosed || !IsLoaded || ct.IsCancellationRequested)
                         return;
 
                     img.Source = loaded;
@@ -407,9 +479,9 @@ public partial class DesktopBoxWindow : Window
             }
             catch
             {
-                // Keep fallback glyph if extraction fails
+                // Keep fallback glyph if extraction fails or is cancelled
             }
-        });
+        }, ct);
     }
 
     private static (double TileWidth, int IconSize, double FontSize) GetIconMetrics(BoxIconSize size) => size switch
@@ -475,7 +547,7 @@ public partial class DesktopBoxWindow : Window
                 Text = isSystemShellItem
                     ? SystemShellCatalog.GetFallbackGlyph(item.TargetPath)
                     : (item.Kind == BoxItemKind.Folder ? "\uE8B7" : item.Kind == BoxItemKind.Url ? "\uE774" : "\uE8A5"),
-                FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+                FontFamily = IconFontFamily,
                 FontSize = iconPx * 0.64,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -500,7 +572,7 @@ public partial class DesktopBoxWindow : Window
             iconContainer.Children.Add(new TextBlock
             {
                 Text = "\uE7BA",
-                FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+                FontFamily = IconFontFamily,
                 FontSize = 12,
                 Foreground = (Brush)FindResource("DgDangerBrush"),
                 HorizontalAlignment = HorizontalAlignment.Right,
@@ -729,6 +801,8 @@ public partial class DesktopBoxWindow : Window
         menu.Closed += (_, _) =>
         {
             _isContextMenuOpen = false;
+            if (ReferenceEquals(_activeContextMenu, menu))
+                _activeContextMenu = null;
             if (!IsMouseOver) AnimateHeaderActions(false);
         };
 
@@ -783,6 +857,7 @@ public partial class DesktopBoxWindow : Window
         menu.Items.Add(deleteMi);
 
         menu.PlacementTarget = placementTarget;
+        _activeContextMenu = menu;
         menu.IsOpen = true;
     }
 
@@ -1054,6 +1129,8 @@ public partial class DesktopBoxWindow : Window
         menu.Closed += (_, _) =>
         {
             _isContextMenuOpen = false;
+            if (ReferenceEquals(_activeContextMenu, menu))
+                _activeContextMenu = null;
             if (!IsMouseOver) AnimateHeaderActions(false);
         };
 
@@ -1193,6 +1270,7 @@ public partial class DesktopBoxWindow : Window
         }
 
         menu.PlacementTarget = placementTarget;
+        _activeContextMenu = menu;
         menu.IsOpen = true;
     }
 

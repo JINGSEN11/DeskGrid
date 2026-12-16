@@ -11,9 +11,11 @@ public interface IControlCenterHostBridge
     bool IsFocusModeActive { get; }
     bool IsDockClockVisible { get; }
     bool IsTaskbarVisible { get; }
+    bool IsSmartAutoHideEnabled { get; }
     void ToggleFocusMode();
     void ToggleDockClockVisibility();
     void SetTaskbarVisible(bool visible);
+    void SetSmartAutoHideEnabled(bool enabled);
     void OpenSettings();
     void RegisterExcludedHwnd(nint hwnd);
     void UnregisterExcludedHwnd(nint hwnd);
@@ -45,6 +47,7 @@ public sealed class ControlCenterViewModel : INotifyPropertyChanged
     private bool _isFocusModeActive;
     private bool _isDockClockVisible;
     private bool _isTaskbarVisible;
+    private bool _isSmartAutoHideEnabled;
 
     private bool _isAudioAvailable = true;
     private int _volumePercent;
@@ -162,6 +165,21 @@ public sealed class ControlCenterViewModel : INotifyPropertyChanged
     }
 
     public string TaskbarStatusText => IsTaskbarVisible ? "主副屏已显示" : "主副屏已隐藏";
+
+    public bool IsSmartAutoHideEnabled
+    {
+        get => _isSmartAutoHideEnabled;
+        private set
+        {
+            if (SetField(ref _isSmartAutoHideEnabled, value))
+                OnPropertyChanged(nameof(SmartAutoHideSubtitle));
+        }
+    }
+
+    public string SmartAutoHideSubtitle => SmartAutoHideCoordinator.ResolveSubtitle(
+        IsSmartAutoHideEnabled,
+        TryFindLocalizedString("StrCcSmartAutoHideSubtitleOn"),
+        TryFindLocalizedString("StrCcSmartAutoHideSubtitleOff"));
 
     public bool IsAudioAvailable
     {
@@ -337,6 +355,7 @@ public sealed class ControlCenterViewModel : INotifyPropertyChanged
         IsFocusModeActive = _bridge.IsFocusModeActive;
         IsDockClockVisible = _bridge.IsDockClockVisible;
         IsTaskbarVisible = _bridge.IsTaskbarVisible;
+        IsSmartAutoHideEnabled = _bridge.IsSmartAutoHideEnabled;
 
         var battery = SystemBatteryService.QueryBatteryStatus();
         HasBattery = battery.HasBattery;
@@ -393,6 +412,17 @@ public sealed class ControlCenterViewModel : INotifyPropertyChanged
     public void ToggleTaskbar()
     {
         SetTaskbarVisible(!IsTaskbarVisible);
+    }
+
+    public void SetSmartAutoHideEnabled(bool enabled)
+    {
+        _bridge.SetSmartAutoHideEnabled(enabled);
+        SyncHostFlags();
+    }
+
+    public void ToggleSmartAutoHide()
+    {
+        SetSmartAutoHideEnabled(!IsSmartAutoHideEnabled);
     }
 
     public async Task RefreshBluetoothAsync()
@@ -549,7 +579,11 @@ public sealed class ControlCenterViewModel : INotifyPropertyChanged
         IsFocusModeActive = _bridge.IsFocusModeActive;
         IsDockClockVisible = _bridge.IsDockClockVisible;
         IsTaskbarVisible = _bridge.IsTaskbarVisible;
+        IsSmartAutoHideEnabled = _bridge.IsSmartAutoHideEnabled;
     }
+
+    private static string? TryFindLocalizedString(string resourceKey) =>
+        System.Windows.Application.Current?.TryFindResource(resourceKey) as string;
 
     private void DrainBrightnessWrites()
     {

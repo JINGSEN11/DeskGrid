@@ -17,6 +17,7 @@ public partial class CreateBoxDialog : Window
     private const double MinDialogMaxHeight = 320.0;
 
     private readonly CreateBoxDialogViewModel _viewModel;
+    private readonly Action? _onFileDialogClosed;
     private bool _titleAutoManaged = true;
     private bool _suppressManualTitleTracking;
 
@@ -24,8 +25,9 @@ public partial class CreateBoxDialog : Window
     public BoxMode SelectedMode { get; private set; } = BoxMode.Virtual;
     public string? SelectedFolderPath { get; private set; }
 
-    public CreateBoxDialog()
+    public CreateBoxDialog(Action? onFileDialogClosed = null)
     {
+        _onFileDialogClosed = onFileDialogClosed;
         var defaultTitle = GetLocalizedString("StrCreateBoxDefaultTitle", "常用工具");
         BoxTitle = defaultTitle;
         _viewModel = new CreateBoxDialogViewModel(defaultTitle);
@@ -53,6 +55,14 @@ public partial class CreateBoxDialog : Window
             return;
 
         EnsureDialogWithinWorkArea();
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        Loaded -= OnDialogLoaded;
+        SizeChanged -= OnDialogSizeChanged;
+        base.OnClosed(e);
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -98,12 +108,19 @@ public partial class CreateBoxDialog : Window
         if (!string.IsNullOrWhiteSpace(currentFolder) && Directory.Exists(currentFolder))
             dialog.InitialDirectory = currentFolder;
 
-        if (dialog.ShowDialog(this) == true)
+        try
         {
-            var pickedPath = !string.IsNullOrWhiteSpace(dialog.FolderName)
-                ? dialog.FolderName
-                : dialog.FolderNames.FirstOrDefault();
-            ApplySelectedFolderPath(pickedPath, isQuickFill: false);
+            if (dialog.ShowDialog(this) == true)
+            {
+                var pickedPath = !string.IsNullOrWhiteSpace(dialog.FolderName)
+                    ? dialog.FolderName
+                    : dialog.FolderNames.FirstOrDefault();
+                ApplySelectedFolderPath(pickedPath, isQuickFill: false);
+            }
+        }
+        finally
+        {
+            _onFileDialogClosed?.Invoke();
         }
     }
 

@@ -42,6 +42,8 @@ public partial class WindowListPopup : Window
     private static readonly SolidColorBrush HoverRowBrush = CreateFrozenBrush(Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF));
     private static readonly SolidColorBrush ActiveRowBrush = CreateFrozenBrush(Color.FromArgb(0x33, 0x60, 0xCD, 0xFF));
     private static readonly SolidColorBrush FallbackGlyphBrush = CreateFrozenBrush(Color.FromRgb(0x9C, 0xA8, 0xBA));
+    private static readonly Geometry FallbackWindowGeometry = CreateFrozenGeometry(
+        "M 2,3 H 14 A 1,1 0 0 1 15,4 V 12 A 1,1 0 0 1 14,13 H 2 A 1,1 0 0 1 1,12 V 4 A 1,1 0 0 1 2,3 Z M 1,6 H 15");
 
     private sealed class ThumbnailCardEntry
     {
@@ -564,22 +566,27 @@ public partial class WindowListPopup : Window
     private void AnimateCardScale(ThumbnailCardEntry entry, double targetScale)
     {
         var generation = _targetGeneration;
-        var anim = new DoubleAnimation(targetScale, TimeSpan.FromMilliseconds(105))
+        var animX = new DoubleAnimation(targetScale, TimeSpan.FromMilliseconds(105))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        var animY = new DoubleAnimation(targetScale, TimeSpan.FromMilliseconds(105))
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
         };
 
+        // Attach CurrentTimeInvalidated to a single clock so DWM thumbnail sync runs once per frame, not twice.
         if (entry.ThumbnailHandle != 0)
         {
-            anim.CurrentTimeInvalidated += (_, _) =>
+            animX.CurrentTimeInvalidated += (_, _) =>
             {
                 if (generation == _targetGeneration && !_closing && IsVisible && entry.ThumbnailHandle != 0)
                     SyncSingleThumbnail(entry);
             };
         }
 
-        entry.CardScale.BeginAnimation(ScaleTransform.ScaleXProperty, anim);
-        entry.CardScale.BeginAnimation(ScaleTransform.ScaleYProperty, anim);
+        entry.CardScale.BeginAnimation(ScaleTransform.ScaleXProperty, animX);
+        entry.CardScale.BeginAnimation(ScaleTransform.ScaleYProperty, animY);
     }
 
     private void BindWindowIconsAsync(
@@ -594,7 +601,9 @@ public partial class WindowListPopup : Window
         if (_shellIconService is null)
             return;
 
-        const int requestPx = 96;
+        var dpi = VisualTreeHelper.GetDpi(this);
+        var effectiveDpi = Math.Max(dpi.DpiScaleX, dpi.DpiScaleY);
+        var requestPx = ShellIconService.ComputePhysicalIconPixels(largeIconHost is not null ? 36 : 16, effectiveDpi);
         if (_shellIconService.TryGetCachedIconForWindow(win.Handle, win.ExecutablePath, requestPx, out var cached, win.AppUserModelId) &&
             cached is not null)
         {
@@ -661,7 +670,7 @@ public partial class WindowListPopup : Window
     {
         return new Path
         {
-            Data = Geometry.Parse("M 2,3 H 14 A 1,1 0 0 1 15,4 V 12 A 1,1 0 0 1 14,13 H 2 A 1,1 0 0 1 1,12 V 4 A 1,1 0 0 1 2,3 Z M 1,6 H 15"),
+            Data = FallbackWindowGeometry,
             Width = size,
             Height = size,
             Stretch = Stretch.Uniform,
@@ -671,6 +680,14 @@ public partial class WindowListPopup : Window
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
         };
+    }
+
+    private static Geometry CreateFrozenGeometry(string pathData)
+    {
+        var geometry = Geometry.Parse(pathData);
+        if (geometry.CanFreeze)
+            geometry.Freeze();
+        return geometry;
     }
 
     private void OnPopupLoaded(object sender, RoutedEventArgs e)
@@ -849,10 +866,30 @@ public partial class WindowListPopup : Window
     protected override void OnClosed(EventArgs e)
     {
         _closing = true;
+        Loaded -= OnPopupLoaded;
+        ContentRendered -= OnPopupContentRendered;
+        SizeChanged -= OnPopupGeometryChanged;
+        LocationChanged -= OnPopupGeometryChanged;
+        IsVisibleChanged -= OnPopupIsVisibleChanged;
+        Closing -= OnPopupClosing;
+
+        foreach (var entry in _cardEntries)
+        {
+            entry.CardScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+            entry.CardScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        }
+
         try { _iconLoadCts.Cancel(); } catch { }
         try { _iconLoadCts.Dispose(); } catch { }
         ReleaseAllThumbnails();
         _thumbnailService.Dispose();
+        ThumbnailCardsPanel.Children.Clear();
+        WindowsListPanel.Children.Clear();
+        _cardEntries.Clear();
+        _windows.Clear();
+        _onRepositionRequested = null;
+        PointerEntered = null;
+        PointerLeft = null;
         base.OnClosed(e);
     }
 

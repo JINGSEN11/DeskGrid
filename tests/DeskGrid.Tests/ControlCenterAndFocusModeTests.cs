@@ -1,4 +1,5 @@
 using System.Net.NetworkInformation;
+using DeskGrid.Core.Abstractions;
 using DeskGrid.Core.Models;
 using DeskGrid.Core.Services;
 using DeskGrid.Win32.Services;
@@ -216,6 +217,55 @@ public sealed class ControlCenterAndFocusModeTests
     }
 
     [TestFact]
+    public void SystemBrightnessService_TrySelectWmiBrightness_RespectsAllowUnmatchedFallbackAndHardwareMatch()
+    {
+        WmiBrightnessSample[] samples =
+        [
+            new(Active: false, CurrentBrightness: 20, InstanceName: @"DISPLAY\INACTIVE01\4&0000_0"),
+            new(Active: true, CurrentBrightness: 65, InstanceName: @"DISPLAY\AUO403D\4&1234_0"),
+            new(Active: true, CurrentBrightness: 82, InstanceName: @"DISPLAY\BOE09F1\4&5678_0")
+        ];
+
+        // 1. Missing hardware token with allowUnmatchedFallback = false must NOT fall back to an active WMI panel
+        AssertEx.False(SystemBrightnessService.TrySelectWmiBrightness(
+            samples,
+            hardwareToken: null,
+            allowUnmatchedFallback: false,
+            out var nullTokenPercent,
+            out var nullTokenInstance));
+        AssertEx.Equal(0, nullTokenPercent);
+        AssertEx.Equal(null, nullTokenInstance);
+
+        // 2. Unmatched hardware token with allowUnmatchedFallback = false must also return false
+        AssertEx.False(SystemBrightnessService.TrySelectWmiBrightness(
+            samples,
+            hardwareToken: "DELA0F1",
+            allowUnmatchedFallback: false,
+            out _,
+            out _));
+
+        // 3. Exact hardware token match succeeds even when allowUnmatchedFallback = false
+        AssertEx.True(SystemBrightnessService.TrySelectWmiBrightness(
+            samples,
+            hardwareToken: "boe09f1",
+            allowUnmatchedFallback: false,
+            out var matchedPercent,
+            out var matchedInstance));
+        AssertEx.Equal(82, matchedPercent);
+        AssertEx.Equal(@"DISPLAY\BOE09F1\4&5678_0", matchedInstance);
+
+        // 4. Missing or unmatched hardware token falls back to the first active WMI panel when allowUnmatchedFallback = true
+        AssertEx.True(SystemBrightnessService.TrySelectWmiBrightness(
+            samples,
+            hardwareToken: null,
+            allowUnmatchedFallback: true,
+            out var fallbackPercent,
+            out var fallbackInstance));
+        AssertEx.Equal(65, fallbackPercent);
+        AssertEx.Equal(@"DISPLAY\AUO403D\4&1234_0", fallbackInstance);
+    }
+
+    [TestFact]
     public void SystemNetworkService_EvaluatesWifiEthernetVirtualAndDisconnectedStatesAccurately()
     {
         // 1. WlanApi connected Wi-Fi takes priority and preserves SSID
@@ -368,8 +418,8 @@ public sealed class ControlCenterAndFocusModeTests
         AssertEx.Equal(SystemTrayPeekState.PeekingTaskbar, sm.State);
         AssertEx.True(sm.IsPeekingTaskbar);
 
-        // Bottom Dock on primary monitor dodges; secondary monitors and non-bottom edges do NOT dodge
-        AssertEx.True(SystemTrayPeekStateMachine.ShouldDockDodgeForTrayPeek(DockEdge.Bottom, isPrimaryMonitor: true, isPeekingTaskbar: true));
+        // v0.3.6+: Dock never hides/dodges during System Tray invocation on any monitor or edge
+        AssertEx.False(SystemTrayPeekStateMachine.ShouldDockDodgeForTrayPeek(DockEdge.Bottom, isPrimaryMonitor: true, isPeekingTaskbar: true));
         AssertEx.False(SystemTrayPeekStateMachine.ShouldDockDodgeForTrayPeek(DockEdge.Bottom, isPrimaryMonitor: false, isPeekingTaskbar: true));
         AssertEx.False(SystemTrayPeekStateMachine.ShouldDockDodgeForTrayPeek(DockEdge.Top, isPrimaryMonitor: true, isPeekingTaskbar: true));
         AssertEx.False(SystemTrayPeekStateMachine.ShouldDockDodgeForTrayPeek(DockEdge.Left, isPrimaryMonitor: true, isPeekingTaskbar: true));
@@ -431,6 +481,70 @@ public sealed class ControlCenterAndFocusModeTests
     }
 
     [TestFact]
+    public void SystemTrayOverflowPlacement_AnchorsToClickedMonitorAcrossMixedDpiAndNegativeCoords()
+    {
+        var rightSecondary = new DisplayMonitorInfo(
+            @"\.\DISPLAY2",
+            2,
+            IsPrimary: false,
+            BoundsPx: new PhysicalRect(2560, 0, 4480, 1080),
+            WorkingAreaPx: new PhysicalRect(2560, 0, 4480, 1032),
+            DpiScaleX: 1.0,
+            DpiScaleY: 1.0);
+
+        // Clicked tray button near bottom-center of external monitor (auto-hide taskbar ON)
+        var triggerOnSecondary = new PhysicalRect(3500, 1012, 3536, 1048);
+        var posSecondary = SystemTrayPeekStateMachine.CalculateOverflowPlacement(
+            new SystemTrayOverflowAnchor(triggerOnSecondary, rightSecondary, DockEdge.Bottom, AutoHideSystemTaskbar: true),
+            popupWidthPx: 220,
+            popupHeightPx: 140);
+
+        AssertEx.True(posSecondary.X >= rightSecondary.BoundsPx.Left && posSecondary.X + 220 <= rightSecondary.BoundsPx.Right,
+            "Overflow X must stay inside the clicked external monitor.");
+        AssertEx.Equal(3518 - 110, posSecondary.X, "Overflow must center over the clicked tray button.");
+        AssertEx.Equal(1012 - 10 - 140, posSecondary.Y, "Overflow must open above the bottom Dock button.");
+
+        // Negative-coordinate left secondary monitor with 150% DPI & corner clamping
+        var leftSecondary = new DisplayMonitorInfo(
+            @"\.\DISPLAY3",
+            3,
+            IsPrimary: false,
+            BoundsPx: new PhysicalRect(-1920, 0, 0, 1080),
+            WorkingAreaPx: new PhysicalRect(-1920, 0, 0, 1020),
+            DpiScaleX: 1.5,
+            DpiScaleY: 1.5);
+
+        var triggerNearRightEdge = new PhysicalRect(-48, 960, -12, 996);
+        var posClamped = SystemTrayPeekStateMachine.CalculateOverflowPlacement(
+            new SystemTrayOverflowAnchor(triggerNearRightEdge, leftSecondary, DockEdge.Bottom, AutoHideSystemTaskbar: false),
+            popupWidthPx: 240,
+            popupHeightPx: 160);
+
+        // 8 * 1.5 = 12px margin from right edge (0)
+        AssertEx.Equal(-12 - 240, posClamped.X, "Overflow near monitor right edge must clamp cleanly inside negative monitor.");
+        AssertEx.Equal(960 - 15 - 160, posClamped.Y, "Overflow gap must scale with monitor DPI.");
+
+        // Top / Left / Right Dock edges
+        var topPos = SystemTrayPeekStateMachine.CalculateOverflowPlacement(
+            new SystemTrayOverflowAnchor(new PhysicalRect(3500, 20, 3536, 56), rightSecondary, DockEdge.Top, AutoHideSystemTaskbar: true),
+            popupWidthPx: 200,
+            popupHeightPx: 120);
+        AssertEx.Equal(56 + 10, topPos.Y, "Top Dock must place overflow below trigger button.");
+
+        var leftPos = SystemTrayPeekStateMachine.CalculateOverflowPlacement(
+            new SystemTrayOverflowAnchor(new PhysicalRect(2572, 500, 2608, 536), rightSecondary, DockEdge.Left, AutoHideSystemTaskbar: true),
+            popupWidthPx: 200,
+            popupHeightPx: 120);
+        AssertEx.Equal(2608 + 10, leftPos.X, "Left Dock must place overflow to the right of trigger button.");
+
+        var rightPos = SystemTrayPeekStateMachine.CalculateOverflowPlacement(
+            new SystemTrayOverflowAnchor(new PhysicalRect(4432, 500, 4468, 536), rightSecondary, DockEdge.Right, AutoHideSystemTaskbar: true),
+            popupWidthPx: 200,
+            popupHeightPx: 120);
+        AssertEx.Equal(4432 - 10 - 200, rightPos.X, "Right Dock must place overflow to the left of trigger button.");
+    }
+
+    [TestFact]
     public void DockConfig_ShowSystemTrayButton_DefaultsTruePersistsAndUpdatesLayoutWidth()
     {
         var defaultConfig = FirstRunInitializer.CreateDefaultConfig(1920, 1080);
@@ -483,6 +597,158 @@ public sealed class ControlCenterAndFocusModeTests
                 """{ "schemaVersion": 2, "showDock": true, "dock": { "showDockClock": true } }""");
             var legacy = svc.LoadOrCreate(() => new AppConfig());
             AssertEx.True(legacy.Dock.ShowSystemTrayButton);
+        }
+        finally
+        {
+            try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    private sealed class StubFullscreenMonitor : IFullscreenMonitor
+    {
+        public event EventHandler<bool>? FullscreenStateChanged { add { } remove { } }
+        public event EventHandler<IReadOnlySet<nint>>? FullscreenMonitorsChanged { add { } remove { } }
+
+        public bool IsFullscreenActive => FullscreenMonitorHandles.Count > 0;
+        public IReadOnlySet<nint> FullscreenMonitorHandles => _handles;
+        private readonly HashSet<nint> _handles = [];
+
+        public List<bool> SetEnabledCalls { get; } = [];
+        public int RefreshNowCallCount { get; private set; }
+        public int LastZoneCount { get; private set; }
+
+        public bool IsMonitorFullscreen(nint monitorHandle) => _handles.Contains(monitorHandle);
+
+        public void UpdateDockZones(IReadOnlyList<DockMonitorZone> zones) => LastZoneCount = zones.Count;
+
+        public void SetEnabled(bool enabled)
+        {
+            SetEnabledCalls.Add(enabled);
+            if (!enabled)
+                _handles.Clear();
+        }
+
+        public void RefreshNow() => RefreshNowCallCount++;
+        public void Start() { }
+        public void Stop() { }
+        public void Dispose() { }
+    }
+
+    [TestFact]
+    public void SmartAutoHideCoordinator_TogglesConfigPersistsSyncsMonitorAndPreservesActiveOverlaySafety()
+    {
+        // 1. Subtitle switching for both Chinese default/localized and English localized strings
+        AssertEx.Equal("窗口重叠或全屏时隐藏", SmartAutoHideCoordinator.ResolveSubtitle(true));
+        AssertEx.Equal("始终显示底部 Dock", SmartAutoHideCoordinator.ResolveSubtitle(false));
+        AssertEx.Equal(
+            "Hide on overlap or fullscreen",
+            SmartAutoHideCoordinator.ResolveSubtitle(true, "Hide on overlap or fullscreen", "Always show Dock"));
+        AssertEx.Equal(
+            "Always show Dock",
+            SmartAutoHideCoordinator.ResolveSubtitle(false, "Hide on overlap or fullscreen", "Always show Dock"));
+
+        var tempDir = Path.Combine(Path.GetTempPath(), "DeskGridSmartAutoHide_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var configSvc = new ConfigService(tempDir);
+            var config = FirstRunInitializer.CreateDefaultConfig(1920, 1080);
+            config.ShowDock = true;
+            config.Dock.Enabled = true;
+            config.Dock.AutoHideOnFullscreen = false;
+
+            using var monitor = new StubFullscreenMonitor();
+            DockMonitorZone[] zones =
+            [
+                new(
+                    MonitorHandle: 101,
+                    MonitorBoundsPx: new PhysicalRect(0, 0, 1920, 1080),
+                    DockBoundsPx: new PhysicalRect(660, 1004, 1260, 1072))
+            ];
+
+            // 2. Toggle OFF -> ON while Control Center is open (hasActiveOverlayOnTargetDock = true)
+            var enableResult = SmartAutoHideCoordinator.ApplyToggle(
+                config,
+                monitor,
+                zones,
+                configSvc.Save,
+                enabled: true,
+                hasActiveOverlayOnTargetDock: true);
+
+            AssertEx.True(enableResult.IsEnabled);
+            AssertEx.True(enableResult.MonitorEnabled);
+            AssertEx.True(enableResult.RequestedMonitorRefresh);
+            AssertEx.False(enableResult.ShouldRestoreHiddenDocks);
+            AssertEx.True(enableResult.ShouldDeferDockHideForActiveOverlay);
+            AssertEx.True(config.Dock.AutoHideOnFullscreen);
+            AssertEx.Equal(1, monitor.SetEnabledCalls.Count);
+            AssertEx.True(monitor.SetEnabledCalls[0]);
+            AssertEx.Equal(1, monitor.RefreshNowCallCount);
+            AssertEx.Equal(1, monitor.LastZoneCount);
+
+            // Persisted JSON reuses existing autoHideOnFullscreen field
+            var reloadedOn = configSvc.LoadOrCreate(() => new AppConfig());
+            AssertEx.True(reloadedOn.Dock.AutoHideOnFullscreen);
+
+            // ActiveOverlay safety: Dock stays TemporarilyRevealed while Control Center is open,
+            // then hides cleanly once Control Center closes and cursor leaves Dock
+            var revealSm = new DockEdgeRevealStateMachine(revealDwellMs: 135, hideDelayMs: 250);
+            AssertEx.True(SmartAutoHideCoordinator.ShouldDeferHideForActiveOverlay(shouldHideForFullscreen: true, hasActiveOverlay: true));
+            revealSm.HoldTemporarilyRevealed();
+            AssertEx.Equal(DockEdgeRevealVisualState.TemporarilyRevealed, revealSm.State);
+
+            var stepWhileOpen = revealSm.Update(
+                nowMs: 1000,
+                isFullscreenHiddenActive: true,
+                revealOnBottomEdgeEnabled: true,
+                isCursorAtBottomEdge: false,
+                isCursorInsideDock: false,
+                hasOpenInteractiveOverlay: true);
+            AssertEx.Equal(DockEdgeRevealVisualState.TemporarilyRevealed, stepWhileOpen.State);
+            AssertEx.False(stepWhileOpen.StateChanged);
+
+            // Control Center closes -> after 250ms leave delay, Dock auto-hides cleanly
+            var stepDismissStart = revealSm.Update(1100, true, true, false, false, hasOpenInteractiveOverlay: false);
+            AssertEx.Equal(DockEdgeRevealVisualState.TemporarilyRevealed, stepDismissStart.State);
+            var stepDismissDone = revealSm.Update(1360, true, true, false, false, hasOpenInteractiveOverlay: false);
+            AssertEx.Equal(DockEdgeRevealVisualState.FullscreenHidden, stepDismissDone.State);
+            AssertEx.True(stepDismissDone.StateChanged);
+
+            // 3. Toggle ON -> OFF while Dock was hidden: disables monitor without RefreshNow and restores Dock
+            var disableResult = SmartAutoHideCoordinator.ApplyToggle(
+                config,
+                monitor,
+                zones,
+                configSvc.Save,
+                enabled: false,
+                hasActiveOverlayOnTargetDock: true);
+
+            AssertEx.False(disableResult.IsEnabled);
+            AssertEx.False(disableResult.MonitorEnabled);
+            AssertEx.False(disableResult.RequestedMonitorRefresh);
+            AssertEx.True(disableResult.ShouldRestoreHiddenDocks);
+            AssertEx.False(disableResult.ShouldDeferDockHideForActiveOverlay);
+            AssertEx.False(config.Dock.AutoHideOnFullscreen);
+            AssertEx.Equal(2, monitor.SetEnabledCalls.Count);
+            AssertEx.False(monitor.SetEnabledCalls[1]);
+            AssertEx.Equal(1, monitor.RefreshNowCallCount, "Disabling Smart Auto-Hide must not trigger RefreshNow.");
+
+            var reloadedOff = configSvc.LoadOrCreate(() => new AppConfig());
+            AssertEx.False(reloadedOff.Dock.AutoHideOnFullscreen);
+
+            // State machine immediately returns to Normal when isFullscreenHiddenActive becomes false
+            var stepRestored = revealSm.Update(1400, isFullscreenHiddenActive: false, true, false, false, false);
+            AssertEx.Equal(DockEdgeRevealVisualState.Normal, stepRestored.State);
+            AssertEx.True(stepRestored.StateChanged);
+
+            // 4. Taller Control Center height (with Smart Auto-Hide strip + Brightness + Volume) stays above Dock without clipping
+            var workDip = new DipRect(0, 0, 1920, 1040);
+            var dockPillDip = new DipRect(600, 964, 1320, 1030);
+            var ccBtnDip = new DipRect(1220, 974, 1258, 1020);
+            const double tallerPopupH = 408.0;
+            var (_, topDip) = ControlCenterToggleGuard.ComputeAnchoredDipPosition(
+                workDip, dockPillDip, ccBtnDip, DockEdge.Bottom, 276.0, tallerPopupH);
+            AssertEx.True(topDip >= workDip.Top + 8.0, "Taller Control Center must remain inside top work area.");
+            AssertEx.True(topDip + tallerPopupH <= dockPillDip.Top - 10.0 + 0.5, "Taller Control Center must not overlap the Dock.");
         }
         finally
         {

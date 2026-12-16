@@ -16,6 +16,7 @@ public readonly record struct SystemBluetoothStatus(
 public sealed class SystemBluetoothService
 {
     private static readonly Guid ClsidBluetoothRadioManager = new("AFD198AC-5F30-4E89-A789-5DDF60A69366");
+    private static readonly Lazy<Type?> BluetoothRadioManagerType = new(() => Type.GetTypeFromCLSID(ClsidBluetoothRadioManager));
 
     private enum DeviceRadioState
     {
@@ -47,7 +48,7 @@ public sealed class SystemBluetoothService
 
         try
         {
-            var type = Type.GetTypeFromCLSID(ClsidBluetoothRadioManager);
+            var type = BluetoothRadioManagerType.Value;
             if (type is null)
                 return QueryBluetoothStatus();
 
@@ -103,7 +104,7 @@ public sealed class SystemBluetoothService
 
         try
         {
-            var type = Type.GetTypeFromCLSID(ClsidBluetoothRadioManager);
+            var type = BluetoothRadioManagerType.Value;
             if (type is null)
                 return false;
 

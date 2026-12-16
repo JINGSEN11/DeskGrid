@@ -36,6 +36,7 @@ public sealed class TaskbarService : ITaskbarService
     private const uint PeekShowSwpFlags =
         NativeMethods.SWP_NOMOVE |
         NativeMethods.SWP_NOSIZE |
+        NativeMethods.SWP_NOZORDER |
         NativeMethods.SWP_NOACTIVATE |
         NativeMethods.SWP_SHOWWINDOW;
 
@@ -154,8 +155,10 @@ public sealed class TaskbarService : ITaskbarService
             var main = NativeMethods.FindWindow("Shell_TrayWnd", null);
             if (main != 0)
             {
-                NativeMethods.ShowWindow(main, NativeMethods.SW_SHOW);
-                NativeMethods.SetWindowPos(main, NativeMethods.HWND_TOPMOST, 0, 0, 0, 0, PeekShowSwpFlags);
+                // Wake Shell_TrayWnd without activating it or forcing HWND_TOPMOST over the Dock,
+                // only when Explorer's XAML Island requires a non-hidden host to materialize the overflow flyout.
+                NativeMethods.ShowWindow(main, NativeMethods.SW_SHOWNOACTIVATE);
+                NativeMethods.SetWindowPos(main, 0, 0, 0, 0, 0, PeekShowSwpFlags);
             }
 
             return main != 0;
@@ -177,7 +180,7 @@ public sealed class TaskbarService : ITaskbarService
             if (_isHiddenByApp && !_disposed)
             {
                 HideAllTaskbars();
-                StartEnforceTimerLocked();
+                StartEnforceTimerLocked(initialDelayMs: 150);
             }
         }
     }
@@ -221,10 +224,10 @@ public sealed class TaskbarService : ITaskbarService
         _isTemporaryPeekActive = false;
     }
 
-    private void StartEnforceTimerLocked()
+    private void StartEnforceTimerLocked(int initialDelayMs = 800)
     {
         _enforceHiddenTimer ??= new Timer(_ => EnforceHiddenTick(), null, Timeout.Infinite, Timeout.Infinite);
-        _enforceHiddenTimer.Change(800, 1000);
+        _enforceHiddenTimer.Change(initialDelayMs, 1000);
     }
 
     private void StopEnforceTimerLocked()

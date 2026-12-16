@@ -19,6 +19,11 @@ public readonly record struct SystemBrightnessStatus(
     BrightnessBackendKind Backend,
     string? WmiInstanceName = null);
 
+public readonly record struct WmiBrightnessSample(
+    bool Active,
+    int CurrentBrightness,
+    string? InstanceName);
+
 /// <summary>
 /// Controls display brightness across both internal laptop displays
 /// (root\WMI WmiMonitorBrightness / WmiMonitorBrightnessMethods)
@@ -28,6 +33,9 @@ public readonly record struct SystemBrightnessStatus(
 /// </summary>
 public sealed class SystemBrightnessService
 {
+    private static readonly Lazy<Type?> SwbemLocatorType =
+        new(() => Type.GetTypeFromProgID("WbemScripting.SWbemLocator"));
+
     public SystemBrightnessStatus QueryAllDisplaysBrightness(nint preferredMonitorHandle = 0)
     {
         var hasWmi = false;
@@ -380,10 +388,11 @@ public sealed class SystemBrightnessService
         object? locator = null;
         object? services = null;
         object? instances = null;
+        System.Collections.IEnumerator? enumerator = null;
 
         try
         {
-            var locatorType = Type.GetTypeFromProgID("WbemScripting.SWbemLocator");
+            var locatorType = SwbemLocatorType.Value;
             if (locatorType is null)
                 return false;
 
@@ -409,9 +418,11 @@ public sealed class SystemBrightnessService
             if (instances is not System.Collections.IEnumerable enumerable)
                 return false;
 
+            enumerator = enumerable.GetEnumerator();
             var foundAny = false;
-            foreach (var item in enumerable)
+            while (enumerator.MoveNext())
             {
+                var item = enumerator.Current;
                 if (item is null)
                     continue;
 
@@ -453,10 +464,65 @@ public sealed class SystemBrightnessService
         }
         finally
         {
+            if (enumerator is IDisposable disposableEnum)
+            {
+                try { disposableEnum.Dispose(); } catch { }
+            }
+            ReleaseComQuietly(enumerator);
             ReleaseComQuietly(instances);
             ReleaseComQuietly(services);
             ReleaseComQuietly(locator);
         }
+    }
+
+    public static bool TrySelectWmiBrightness(
+        IReadOnlyList<WmiBrightnessSample>? samples,
+        string? hardwareToken,
+        bool allowUnmatchedFallback,
+        out int percent,
+        out string? matchedInstanceName)
+    {
+        percent = 0;
+        matchedInstanceName = null;
+
+        if (samples is null || samples.Count == 0)
+            return false;
+
+        if (!allowUnmatchedFallback && string.IsNullOrEmpty(hardwareToken))
+            return false;
+
+        int? fallbackPercent = null;
+        string? fallbackInstance = null;
+
+        foreach (var sample in samples)
+        {
+            if (!sample.Active)
+                continue;
+
+            var currentVal = Math.Clamp(sample.CurrentBrightness, 0, 100);
+            var instName = sample.InstanceName;
+
+            if (!string.IsNullOrEmpty(hardwareToken) &&
+                !string.IsNullOrEmpty(instName) &&
+                instName.Contains(hardwareToken, StringComparison.OrdinalIgnoreCase))
+            {
+                percent = currentVal;
+                matchedInstanceName = instName;
+                return true;
+            }
+
+            fallbackPercent ??= currentVal;
+            fallbackInstance ??= instName;
+        }
+
+        if (fallbackPercent.HasValue && allowUnmatchedFallback)
+        {
+            percent = fallbackPercent.Value;
+            matchedInstanceName = fallbackInstance;
+            return true;
+        }
+
+        return false;
     }
 
     private static bool TryQueryWmiBrightness(
@@ -468,13 +534,18 @@ public sealed class SystemBrightnessService
         percent = 0;
         matchedInstanceName = null;
 
+        var hardwareToken = TryGetMonitorHardwareToken(monitorDeviceName);
+        if (!allowUnmatchedFallback && string.IsNullOrEmpty(hardwareToken))
+            return false;
+
         object? locator = null;
         object? services = null;
         object? instances = null;
+        System.Collections.IEnumerator? enumerator = null;
 
         try
         {
-            var locatorType = Type.GetTypeFromProgID("WbemScripting.SWbemLocator");
+            var locatorType = SwbemLocatorType.Value;
             if (locatorType is null)
                 return false;
 
@@ -500,12 +571,12 @@ public sealed class SystemBrightnessService
             if (instances is not System.Collections.IEnumerable enumerable)
                 return false;
 
-            var hardwareToken = TryGetMonitorHardwareToken(monitorDeviceName);
-            int? fallbackPercent = null;
-            string? fallbackInstance = null;
+            var samples = new List<WmiBrightnessSample>();
+            enumerator = enumerable.GetEnumerator();
 
-            foreach (var item in enumerable)
+            while (enumerator.MoveNext())
             {
+                var item = enumerator.Current;
                 if (item is null)
                     continue;
 
@@ -513,7 +584,8 @@ public sealed class SystemBrightnessService
                 {
                     var itemType = item.GetType();
                     var activeObj = itemType.InvokeMember("Active", BindingFlags.GetProperty, null, item, null);
-                    if (activeObj is bool active && !active)
+                    var isActive = activeObj is not bool active || active;
+                    if (!isActive)
                         continue;
 
                     var curObj = itemType.InvokeMember("CurrentBrightness", BindingFlags.GetProperty, null, item, null);
@@ -521,17 +593,7 @@ public sealed class SystemBrightnessService
                     var currentVal = Math.Clamp(Convert.ToInt32(curObj), 0, 100);
                     var instName = instanceObj as string;
 
-                    if (!string.IsNullOrEmpty(hardwareToken) &&
-                        !string.IsNullOrEmpty(instName) &&
-                        instName.Contains(hardwareToken, StringComparison.OrdinalIgnoreCase))
-                    {
-                        percent = currentVal;
-                        matchedInstanceName = instName;
-                        return true;
-                    }
-
-                    fallbackPercent ??= currentVal;
-                    fallbackInstance ??= instName;
+                    samples.Add(new WmiBrightnessSample(isActive, currentVal, instName));
                 }
                 catch
                 {
@@ -543,14 +605,12 @@ public sealed class SystemBrightnessService
                 }
             }
 
-            if (fallbackPercent.HasValue && (allowUnmatchedFallback || string.IsNullOrEmpty(hardwareToken)))
-            {
-                percent = fallbackPercent.Value;
-                matchedInstanceName = fallbackInstance;
-                return true;
-            }
-
-            return false;
+            return TrySelectWmiBrightness(
+                samples,
+                hardwareToken,
+                allowUnmatchedFallback,
+                out percent,
+                out matchedInstanceName);
         }
         catch
         {
@@ -558,6 +618,11 @@ public sealed class SystemBrightnessService
         }
         finally
         {
+            if (enumerator is IDisposable disposableEnum)
+            {
+                try { disposableEnum.Dispose(); } catch { }
+            }
+            ReleaseComQuietly(enumerator);
             ReleaseComQuietly(instances);
             ReleaseComQuietly(services);
             ReleaseComQuietly(locator);
@@ -579,10 +644,11 @@ public sealed class SystemBrightnessService
         object? locator = null;
         object? services = null;
         object? instances = null;
+        System.Collections.IEnumerator? enumerator = null;
 
         try
         {
-            var locatorType = Type.GetTypeFromProgID("WbemScripting.SWbemLocator");
+            var locatorType = SwbemLocatorType.Value;
             if (locatorType is null)
                 return false;
 
@@ -610,9 +676,11 @@ public sealed class SystemBrightnessService
 
             var clamped = Math.Clamp(percent, 0, 100);
             var applied = false;
+            enumerator = enumerable.GetEnumerator();
 
-            foreach (var item in enumerable)
+            while (enumerator.MoveNext())
             {
+                var item = enumerator.Current;
                 if (item is null)
                     continue;
 
@@ -655,6 +723,11 @@ public sealed class SystemBrightnessService
         }
         finally
         {
+            if (enumerator is IDisposable disposableEnum)
+            {
+                try { disposableEnum.Dispose(); } catch { }
+            }
+            ReleaseComQuietly(enumerator);
             ReleaseComQuietly(instances);
             ReleaseComQuietly(services);
             ReleaseComQuietly(locator);
@@ -727,9 +800,10 @@ public sealed class SystemBrightnessService
 
         // Fallback path: direct IDispatch call with Automation-safe int (VT_I4) arguments
         // Strict parameter order: (Timeout, Brightness)
+        object? directResult = null;
         try
         {
-            itemType.InvokeMember(
+            directResult = itemType.InvokeMember(
                 "WmiSetBrightness",
                 BindingFlags.InvokeMethod,
                 null,
@@ -741,6 +815,10 @@ public sealed class SystemBrightnessService
         {
             Debug.WriteLine($"[SystemBrightnessService] Direct WmiSetBrightness failed: {ex.Message}");
             return false;
+        }
+        finally
+        {
+            ReleaseComQuietly(directResult);
         }
     }
 

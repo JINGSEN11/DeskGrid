@@ -18,12 +18,16 @@ public static class IconBitmapConverter
 
     /// <summary>
     /// Extracts pixels from a Win32 HBITMAP via GetDIBits into a detached, frozen Pbgra32 BitmapSource.
+    /// When <paramref name="maxPixelSize"/> is positive and the source exceeds that dimension,
+    /// pixels are area-downsampled before creating the BitmapSource so oversized 256x256+ bitmaps
+    /// are never retained in WPF/WIC memory.
     /// Does not take ownership of <paramref name="hBitmap"/>; caller must still call DeleteObject.
     /// </summary>
     public static BitmapSource? ConvertHBitmapToBitmapSource(
         nint hBitmap,
         bool requireAlphaChannel = false,
-        bool rejectThumbnailFrame = false)
+        bool rejectThumbnailFrame = false,
+        int maxPixelSize = 0)
     {
         if (hBitmap == 0)
             return null;
@@ -146,39 +150,30 @@ public static class IconBitmapConverter
                 pixels[i] = 255;
         }
 
-        var source = BitmapSource.Create(
-            width,
-            height,
-            96.0,
-            96.0,
-            PixelFormats.Pbgra32,
-            null,
-            pixels,
-            stride);
-        if (source.CanFreeze && !source.IsFrozen)
-            source.Freeze();
-        return source;
+        return CreateFrozenPbgra32BitmapSource(pixels, width, height, maxPixelSize);
     }
 
     /// <summary>
     /// Converts a Win32 HICON into a detached, frozen Pbgra32 BitmapSource preserving full alpha
     /// and 1-bit AND mask transparency (including 32bpp opaque-alpha HICONs whose background transparency
     /// is encoded solely in hbmMask, which WIC CreateBitmapSourceFromHIcon renders with a black background).
+    /// When <paramref name="maxPixelSize"/> is positive, oversized icons are downscaled before creating
+    /// the WPF BitmapSource.
     /// Does not take ownership of <paramref name="hIcon"/>; caller must still call DestroyIcon if it owns the handle.
     /// </summary>
-    public static BitmapSource? ConvertHIconToBitmapSource(nint hIcon)
+    public static BitmapSource? ConvertHIconToBitmapSource(nint hIcon, int maxPixelSize = 0)
     {
         if (hIcon == 0)
             return null;
 
-        var direct = TryConvertHIconViaGetIconInfo(hIcon);
+        var direct = TryConvertHIconViaGetIconInfo(hIcon, maxPixelSize);
         if (direct is not null)
             return direct;
 
-        return ConvertHIconViaWic(hIcon);
+        return ConvertHIconViaWic(hIcon, maxPixelSize);
     }
 
-    private static BitmapSource? ConvertHIconViaWic(nint hIcon)
+    private static BitmapSource? ConvertHIconViaWic(nint hIcon, int maxPixelSize)
     {
         try
         {
@@ -186,7 +181,7 @@ public static class IconBitmapConverter
                 hIcon,
                 Int32Rect.Empty,
                 BitmapSizeOptions.FromEmptyOptions());
-            return NormalizeToPbgra32(raw);
+            return NormalizeToPbgra32(raw, maxPixelSize);
         }
         catch
         {
@@ -194,7 +189,7 @@ public static class IconBitmapConverter
         }
     }
 
-    private static BitmapSource? TryConvertHIconViaGetIconInfo(nint hIcon)
+    private static BitmapSource? TryConvertHIconViaGetIconInfo(nint hIcon, int maxPixelSize)
     {
         if (!NativeMethods.GetIconInfo(hIcon, out var iconInfo))
             return null;
@@ -335,18 +330,7 @@ public static class IconBitmapConverter
                 return null;
             }
 
-            var source = BitmapSource.Create(
-                width,
-                height,
-                96.0,
-                96.0,
-                PixelFormats.Pbgra32,
-                null,
-                pixels,
-                stride);
-            if (source.CanFreeze && !source.IsFrozen)
-                source.Freeze();
-            return source;
+            return CreateFrozenPbgra32BitmapSource(pixels, width, height, maxPixelSize);
         }
         catch
         {
@@ -483,27 +467,27 @@ public static class IconBitmapConverter
 
         if (requestedPx > 48)
         {
-            var jumbo = TryGetIconFromImageList(NativeMethods.SHIL_JUMBO, sysIconIndex);
+            var jumbo = TryGetIconFromImageList(NativeMethods.SHIL_JUMBO, sysIconIndex, maxPixelSize: 0);
             if (jumbo is not null)
             {
                 if (!IsSmallIconInTopLeftCorner(jumbo))
-                    return jumbo;
+                    return DownscalePbgra32IfNeeded(jumbo, requestedPx);
 
                 // Small legacy icon (e.g. 32px/48px .ico) placed in the top-left corner of a 256x256 JUMBO slot:
-                // prefer centered SHIL_EXTRALARGE (48x48), falling back to jumbo only if extra-large fails.
-                var extraLarge = TryGetIconFromImageList(NativeMethods.SHIL_EXTRALARGE, sysIconIndex);
+                // prefer centered SHIL_EXTRALARGE (48x48), falling back to downscaled jumbo only if extra-large fails.
+                var extraLarge = TryGetIconFromImageList(NativeMethods.SHIL_EXTRALARGE, sysIconIndex, requestedPx);
                 if (extraLarge is not null)
                     return extraLarge;
 
-                return jumbo;
+                return DownscalePbgra32IfNeeded(jumbo, requestedPx);
             }
         }
 
-        return TryGetIconFromImageList(NativeMethods.SHIL_EXTRALARGE, sysIconIndex)
-            ?? TryGetIconFromImageList(NativeMethods.SHIL_LARGE, sysIconIndex);
+        return TryGetIconFromImageList(NativeMethods.SHIL_EXTRALARGE, sysIconIndex, requestedPx)
+            ?? TryGetIconFromImageList(NativeMethods.SHIL_LARGE, sysIconIndex, requestedPx);
     }
 
-    private static BitmapSource? TryGetIconFromImageList(int imageListType, int sysIconIndex)
+    private static BitmapSource? TryGetIconFromImageList(int imageListType, int sysIconIndex, int maxPixelSize)
     {
         NativeMethods.IImageList? imageList = null;
         nint hIcon = 0;
@@ -518,7 +502,7 @@ public static class IconBitmapConverter
             if (hr != 0 || hIcon == 0)
                 return null;
 
-            return ConvertHIconToBitmapSource(hIcon);
+            return ConvertHIconToBitmapSource(hIcon, maxPixelSize);
         }
         catch
         {
@@ -534,7 +518,7 @@ public static class IconBitmapConverter
         }
     }
 
-    private static BitmapSource? NormalizeToPbgra32(BitmapSource source)
+    private static BitmapSource? NormalizeToPbgra32(BitmapSource source, int maxPixelSize = 0)
     {
         var width = source.PixelWidth;
         var height = source.PixelHeight;
@@ -577,18 +561,133 @@ public static class IconBitmapConverter
             SanitizeAndPremultiply(pixels, isStraightAlpha: true);
         }
 
-        var normalized = BitmapSource.Create(
-            width,
-            height,
+        return CreateFrozenPbgra32BitmapSource(pixels, width, height, maxPixelSize);
+    }
+
+    private static BitmapSource DownscalePbgra32IfNeeded(BitmapSource source, int maxPixelSize)
+    {
+        if (maxPixelSize <= 0 || (source.PixelWidth <= maxPixelSize && source.PixelHeight <= maxPixelSize))
+            return source;
+
+        var width = source.PixelWidth;
+        var height = source.PixelHeight;
+        var stride = checked(width * 4);
+        var pixels = new byte[checked(stride * height)];
+        source.CopyPixels(pixels, stride, 0);
+        return CreateFrozenPbgra32BitmapSource(pixels, width, height, maxPixelSize);
+    }
+
+    private static BitmapSource CreateFrozenPbgra32BitmapSource(
+        byte[] pixels,
+        int width,
+        int height,
+        int maxPixelSize)
+    {
+        var outWidth = width;
+        var outHeight = height;
+        var outPixels = pixels;
+
+        if (maxPixelSize > 0 && (width > maxPixelSize || height > maxPixelSize))
+        {
+            var scale = Math.Min((double)maxPixelSize / width, (double)maxPixelSize / height);
+            outWidth = Math.Max(1, (int)Math.Round(width * scale));
+            outHeight = Math.Max(1, (int)Math.Round(height * scale));
+            outPixels = DownscalePbgra32Box(pixels, width, height, outWidth, outHeight);
+        }
+
+        var stride = checked(outWidth * 4);
+        var source = BitmapSource.Create(
+            outWidth,
+            outHeight,
             96.0,
             96.0,
             PixelFormats.Pbgra32,
             null,
-            pixels,
+            outPixels,
             stride);
-        if (normalized.CanFreeze && !normalized.IsFrozen)
-            normalized.Freeze();
-        return normalized;
+        if (source.CanFreeze && !source.IsFrozen)
+            source.Freeze();
+        return source;
+    }
+
+    /// <summary>
+    /// Area-averaging box downsampler for premultiplied Pbgra32 pixel buffers.
+    /// Produces crisp anti-aliased icons while preserving exact premultiplied alpha invariants
+    /// and leaving zero retained references to the original oversized buffer.
+    /// </summary>
+    internal static byte[] DownscalePbgra32Box(
+        byte[] src,
+        int srcWidth,
+        int srcHeight,
+        int dstWidth,
+        int dstHeight)
+    {
+        var dst = new byte[checked(dstWidth * dstHeight * 4)];
+        var scaleX = (double)srcWidth / dstWidth;
+        var scaleY = (double)srcHeight / dstHeight;
+
+        for (var dy = 0; dy < dstHeight; dy++)
+        {
+            var sy0 = dy * scaleY;
+            var sy1 = (dy + 1) * scaleY;
+            var iy0 = (int)Math.Floor(sy0);
+            var iy1 = Math.Min(srcHeight - 1, (int)Math.Ceiling(sy1) - 1);
+            if (iy1 < iy0) iy1 = iy0;
+
+            var dstRow = dy * dstWidth * 4;
+            for (var dx = 0; dx < dstWidth; dx++)
+            {
+                var sx0 = dx * scaleX;
+                var sx1 = (dx + 1) * scaleX;
+                var ix0 = (int)Math.Floor(sx0);
+                var ix1 = Math.Min(srcWidth - 1, (int)Math.Ceiling(sx1) - 1);
+                if (ix1 < ix0) ix1 = ix0;
+
+                double sumB = 0, sumG = 0, sumR = 0, sumA = 0, sumW = 0;
+                for (var sy = iy0; sy <= iy1; sy++)
+                {
+                    var wy = Math.Min(sy + 1.0, sy1) - Math.Max(sy, sy0);
+                    if (wy <= 0) continue;
+
+                    var srcRow = sy * srcWidth * 4;
+                    for (var sx = ix0; sx <= ix1; sx++)
+                    {
+                        var wx = Math.Min(sx + 1.0, sx1) - Math.Max(sx, sx0);
+                        if (wx <= 0) continue;
+
+                        var w = wx * wy;
+                        var idx = srcRow + sx * 4;
+                        sumB += src[idx] * w;
+                        sumG += src[idx + 1] * w;
+                        sumR += src[idx + 2] * w;
+                        sumA += src[idx + 3] * w;
+                        sumW += w;
+                    }
+                }
+
+                var dIdx = dstRow + dx * 4;
+                if (sumW <= 0)
+                    continue;
+
+                var a = (byte)Math.Clamp((int)Math.Round(sumA / sumW), 0, 255);
+                if (a == 0)
+                {
+                    dst[dIdx] = 0;
+                    dst[dIdx + 1] = 0;
+                    dst[dIdx + 2] = 0;
+                    dst[dIdx + 3] = 0;
+                }
+                else
+                {
+                    dst[dIdx] = (byte)Math.Clamp((int)Math.Round(sumB / sumW), 0, a);
+                    dst[dIdx + 1] = (byte)Math.Clamp((int)Math.Round(sumG / sumW), 0, a);
+                    dst[dIdx + 2] = (byte)Math.Clamp((int)Math.Round(sumR / sumW), 0, a);
+                    dst[dIdx + 3] = a;
+                }
+            }
+        }
+
+        return dst;
     }
 
     private static void SanitizeAndPremultiply(byte[] pixels, bool isStraightAlpha)

@@ -6,9 +6,45 @@ public readonly record struct PhysicalRect(int Left, int Top, int Right, int Bot
 {
     public int Width => Math.Max(0, Right - Left);
     public int Height => Math.Max(0, Bottom - Top);
+    public bool IsEmpty => Right <= Left || Bottom <= Top;
 
     public bool Contains(int x, int y) =>
         x >= Left && x < Right && y >= Top && y < Bottom;
+
+    public bool IntersectsWith(PhysicalRect other) =>
+        !IsEmpty &&
+        !other.IsEmpty &&
+        Left < other.Right &&
+        Right > other.Left &&
+        Top < other.Bottom &&
+        Bottom > other.Top;
+
+    public PhysicalRect Intersect(PhysicalRect other)
+    {
+        if (IsEmpty || other.IsEmpty)
+            return default;
+
+        var left = Math.Max(Left, other.Left);
+        var top = Math.Max(Top, other.Top);
+        var right = Math.Min(Right, other.Right);
+        var bottom = Math.Min(Bottom, other.Bottom);
+        return right > left && bottom > top
+            ? new PhysicalRect(left, top, right, bottom)
+            : default;
+    }
+
+    public PhysicalRect Expand(int marginPx)
+    {
+        if (IsEmpty)
+            return default;
+
+        var safeMargin = Math.Max(0, marginPx);
+        return new PhysicalRect(
+            Left - safeMargin,
+            Top - safeMargin,
+            Right + safeMargin,
+            Bottom + safeMargin);
+    }
 }
 
 public sealed record DisplayMonitorInfo(
@@ -283,6 +319,54 @@ public static class DockPositionCalculator
             PhysicalHeight: physH,
             DipLeft: Math.Round(physLeft / dpiX, 2),
             DipTop: Math.Round(physTop / dpiY, 2));
+    }
+
+    /// <summary>
+    /// Computes the visible Dock pill rectangle in physical screen pixels by insetting
+    /// the transparent root magnification/shadow buffer margins from the Dock window placement.
+    /// </summary>
+    public static PhysicalRect CalculateDockPillBounds(
+        DisplayMonitorInfo monitor,
+        DockLayoutMetrics metrics,
+        double windowDipWidth,
+        double windowDipHeight,
+        bool autoHideSystemTaskbar,
+        DockEdge dockEdge = DockEdge.Bottom,
+        int offsetX = 0,
+        int offsetY = 0)
+    {
+        var placement = CalculatePlacement(
+            monitor,
+            windowDipWidth,
+            windowDipHeight,
+            autoHideSystemTaskbar,
+            dockEdge,
+            offsetX,
+            offsetY);
+
+        var dpiX = monitor.SafeDpiScaleX;
+        var dpiY = monitor.SafeDpiScaleY;
+        var buffers = metrics.GetRootBufferMargins(dockEdge);
+
+        var leftInset = (int)Math.Round(buffers.Left * dpiX);
+        var topInset = (int)Math.Round(buffers.Top * dpiY);
+        var rightInset = (int)Math.Round(buffers.Right * dpiX);
+        var bottomInset = (int)Math.Round(buffers.Bottom * dpiY);
+
+        var winLeft = placement.PhysicalLeft;
+        var winTop = placement.PhysicalTop;
+        var winRight = placement.PhysicalLeft + placement.PhysicalWidth;
+        var winBottom = placement.PhysicalTop + placement.PhysicalHeight;
+
+        var pillLeft = winLeft + leftInset;
+        var pillTop = winTop + topInset;
+        var pillRight = winRight - rightInset;
+        var pillBottom = winBottom - bottomInset;
+
+        if (pillRight <= pillLeft || pillBottom <= pillTop)
+            return new PhysicalRect(winLeft, winTop, winRight, winBottom);
+
+        return new PhysicalRect(pillLeft, pillTop, pillRight, pillBottom);
     }
 
     /// <summary>

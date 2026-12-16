@@ -100,8 +100,8 @@ public readonly record struct DockLayoutMetrics(
 
         // Icons scale from RenderTransformOrigin (0.5, 1.0) and lift upward by (s - 1) * liftPx.
         var upwardProtrusion = (effectiveMag - 1.0) * (tileHeight + liftPx);
-        var minHeadroom = 28.0 * scale;
-        return Math.Ceiling(Math.Max(minHeadroom, upwardProtrusion + 18.0 * scale));
+        var minHeadroom = Math.Max(8.0, 10.0 * scale);
+        return Math.Ceiling(Math.Max(minHeadroom, upwardProtrusion + 8.0 * scale));
     }
 
     public DockRootBufferMargins GetRootBufferMargins(DockEdge edge) => edge switch
@@ -453,10 +453,8 @@ public readonly record struct DockLayoutMetrics(
         var dragPartShiftPixels = Math.Round(6.0 * safeScale, 1);
 
         var topBufferHeight = ComputeTopBufferHeightUnclamped(safeScale, maxMagnificationScale, enableMagnification);
-        var sideBufferWidth = Math.Ceiling(safeScale < MinScale
-            ? Math.Max(12.0, 20.0 * safeScale)
-            : Math.Max(18.0, 20.0 * safeScale));
-        var bottomBufferHeight = Math.Ceiling(Math.Max(10.0, 14.0 * safeScale));
+        var sideBufferWidth = Math.Ceiling(Math.Max(8.0, 10.0 * safeScale));
+        var bottomBufferHeight = Math.Ceiling(Math.Max(6.0, 8.0 * safeScale));
 
         return new DockLayoutMetrics(
             Scale: safeScale,

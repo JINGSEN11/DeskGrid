@@ -75,6 +75,8 @@ public partial class CategorizationGuideDialog : Window
         public int AnimationGeneration { get; set; }
     }
 
+    private static readonly FontFamily IconFontFamily = new("Segoe Fluent Icons, Segoe MDL2 Assets");
+
     private readonly DesktopScanResult _scanResult;
     private readonly ThemePreference _themePreference;
     private readonly bool _showReplaceOption;
@@ -128,6 +130,17 @@ public partial class CategorizationGuideDialog : Window
         {
             try { _iconLoadCts.Cancel(); } catch { }
             _iconLoadCts.Dispose();
+            foreach (var row in _rows)
+            {
+                row.DrawerClipHost.BeginAnimation(HeightProperty, null);
+                row.DrawerClipHost.BeginAnimation(OpacityProperty, null);
+                row.ItemsStackPanel.Children.Clear();
+                row.CandidatesStackPanel.Children.Clear();
+            }
+            GroupsStackPanel.Children.Clear();
+            _rows.Clear();
+            _rowMap.Clear();
+            _expandedRow = null;
         };
     }
 
@@ -415,7 +428,7 @@ public partial class CategorizationGuideDialog : Window
             var glyph = new TextBlock
             {
                 Text = GetCategoryGlyph(group.Category),
-                FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+                FontFamily = IconFontFamily,
                 FontSize = 16,
                 Foreground = _palette.IconFg,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -1121,7 +1134,7 @@ public partial class CategorizationGuideDialog : Window
         var fallbackGlyph = new TextBlock
         {
             Text = GetItemKindGlyph(entry.Kind),
-            FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+            FontFamily = IconFontFamily,
             FontSize = 13,
             Foreground = _palette.IconFg,
             HorizontalAlignment = HorizontalAlignment.Center,
@@ -1142,7 +1155,9 @@ public partial class CategorizationGuideDialog : Window
         RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
         container.Children.Add(image);
 
-        if (_shellIconService.TryGetCachedIconForPath(entry.FullPath, 96, out var cached) && cached is not null)
+        var dpi = VisualTreeHelper.GetDpi(this);
+        var requestPx = ShellIconService.ComputePhysicalIconPixels(16, Math.Max(dpi.DpiScaleX, dpi.DpiScaleY));
+        if (_shellIconService.TryGetCachedIconForPath(entry.FullPath, requestPx, out var cached) && cached is not null)
         {
             image.Source = cached;
             image.Visibility = Visibility.Visible;
@@ -1151,12 +1166,13 @@ public partial class CategorizationGuideDialog : Window
         }
 
         var token = _iconLoadCts.Token;
-        _ = LoadEntryIconAsync(entry.FullPath, image, fallbackGlyph, token);
+        _ = LoadEntryIconAsync(entry.FullPath, requestPx, image, fallbackGlyph, token);
         return container;
     }
 
     private async Task LoadEntryIconAsync(
         string fullPath,
+        int requestPx,
         Image image,
         TextBlock fallbackGlyph,
         CancellationToken cancellationToken)
@@ -1166,7 +1182,7 @@ public partial class CategorizationGuideDialog : Window
 
         try
         {
-            var icon = await _shellIconService.GetIconForPathAsync(fullPath, 96, cancellationToken);
+            var icon = await _shellIconService.GetIconForPathAsync(fullPath, requestPx, cancellationToken);
             if (icon is null || cancellationToken.IsCancellationRequested)
                 return;
 

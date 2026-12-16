@@ -10,16 +10,17 @@ using DeskGrid.Win32.Interop;
 
 namespace DeskGrid.Win32.Services;
 
-public sealed class ShellIconService : IFileOperationsService
+public sealed class ShellIconService : IFileOperationsService, IDisposable
 {
-    private const int MaxCacheEntries = 512;
-    private const int MinHighResIconPx = 96;
-    private const int MaxHighResIconPx = 256;
+    public const int DefaultMaxCacheEntries = 128;
+    private const int MinHighResIconPx = 32;
+    private const int MaxHighResIconPx = 128;
     private const uint WindowIconTimeoutMs = 150;
     private static readonly Guid ShellItemImageFactoryGuid = new("bcc18b79-ba16-442f-80c4-8a59c30c463b");
 
     private sealed record LruEntry(string Key, BitmapSource Value);
 
+    private readonly int _maxCacheEntries;
     private readonly object _lruLock = new();
     private readonly Dictionary<string, LinkedListNode<LruEntry>> _lruMap = new(StringComparer.OrdinalIgnoreCase);
     private readonly LinkedList<LruEntry> _lruList = new();
@@ -31,21 +32,34 @@ public sealed class ShellIconService : IFileOperationsService
     private readonly BlockingCollection<Action> _staQueue = new();
     private readonly object _workerStartLock = new();
     private Thread? _staWorker;
+    private volatile bool _disposed;
 
     public event EventHandler<string>? IconCacheInvalidated;
 
-    public ShellIconService()
+    public int MaxCacheEntries => _maxCacheEntries;
+
+    public int CachedEntryCount
     {
+        get
+        {
+            lock (_lruLock)
+                return _lruMap.Count;
+        }
+    }
+
+    public ShellIconService(int maxCacheEntries = DefaultMaxCacheEntries)
+    {
+        _maxCacheEntries = Math.Max(1, maxCacheEntries);
     }
 
     private void EnsureStaWorkerStarted()
     {
-        if (_staWorker is not null)
+        if (_disposed || _staWorker is not null)
             return;
 
         lock (_workerStartLock)
         {
-            if (_staWorker is not null)
+            if (_disposed || _staWorker is not null)
                 return;
 
             var worker = new Thread(RunStaWorkerLoop)
@@ -77,43 +91,54 @@ public sealed class ShellIconService : IFileOperationsService
 
     private Task<T> RunOnStaWorkerAsync<T>(Func<T> func, CancellationToken cancellationToken)
     {
+        if (_disposed)
+            return Task.FromResult(default(T)!);
+
         if (cancellationToken.IsCancellationRequested)
             return Task.FromCanceled<T>(cancellationToken);
 
         EnsureStaWorkerStarted();
         var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _staQueue.Add(() =>
+        try
         {
-            if (cancellationToken.IsCancellationRequested)
+            _staQueue.Add(() =>
             {
-                tcs.TrySetCanceled(cancellationToken);
-                return;
-            }
+                if (_disposed || cancellationToken.IsCancellationRequested)
+                {
+                    tcs.TrySetCanceled(cancellationToken);
+                    return;
+                }
 
-            try
-            {
-                tcs.TrySetResult(func());
-            }
-            catch (Exception ex)
-            {
-                tcs.TrySetException(ex);
-            }
-        });
+                try
+                {
+                    tcs.TrySetResult(func());
+                }
+                catch (Exception ex)
+                {
+                    tcs.TrySetException(ex);
+                }
+            });
+        }
+        catch (Exception) when (_disposed || _staQueue.IsAddingCompleted)
+        {
+            return Task.FromResult(default(T)!);
+        }
+
         return tcs.Task;
     }
 
     /// <summary>
-    /// Computes a crisp high-resolution physical pixel size for shell icon extraction,
-    /// oversampling by DPI and snapping to native Windows icon buckets (96/128/192/256)
-    /// so WPF always downsamples cleanly instead of upscaling low-res 32px/48px bitmaps.
+    /// Computes a crisp physical pixel size for shell icon extraction based on actual display size * DPI,
+    /// snapping to compact native buckets (32/48/64/96/128) so 256x256 bitmaps never bloat working set.
     /// </summary>
     public static int ComputePhysicalIconPixels(double displayDipSize, double dpiScale = 1.0)
     {
         var safeDpi = Math.Max(1.0, dpiScale);
-        var desired = (int)Math.Ceiling(Math.Max(32.0, displayDipSize) * safeDpi * 1.5);
+        var desired = (int)Math.Ceiling(Math.Max(16.0, displayDipSize) * safeDpi);
+        if (desired <= 32) return 32;
+        if (desired <= 48) return 48;
+        if (desired <= 64) return 64;
         if (desired <= 96) return 96;
-        if (desired <= 128) return 128;
-        if (desired <= 192) return 192;
         return MaxHighResIconPx;
     }
 
@@ -153,12 +178,61 @@ public sealed class ShellIconService : IFileOperationsService
             _lruList.AddFirst(node);
             _lruMap[cacheKey] = node;
 
-            while (_lruMap.Count > MaxCacheEntries && _lruList.Last is { } oldest)
+            while (_lruMap.Count > _maxCacheEntries && _lruList.Last is { } oldest)
             {
                 _lruList.RemoveLast();
                 _lruMap.Remove(oldest.Value.Key);
             }
         }
+    }
+
+    public void ClearCache()
+    {
+        lock (_lruLock)
+        {
+            _lruMap.Clear();
+            _lruList.Clear();
+        }
+        _hwndAumidCache.Clear();
+    }
+
+    /// <summary>
+    /// Removes stale HWND-keyed icon and AUMID entries for windows that no longer exist.
+    /// </summary>
+    public int PruneDeadWindowEntries(Func<nint, bool>? isWindowAlive = null)
+    {
+        var checkAlive = isWindowAlive ?? NativeMethods.IsWindow;
+        var removed = 0;
+
+        foreach (var hwnd in _hwndAumidCache.Keys)
+        {
+            if (!checkAlive(hwnd) && _hwndAumidCache.TryRemove(hwnd, out _))
+                removed++;
+        }
+
+        lock (_lruLock)
+        {
+            var node = _lruList.First;
+            while (node is not null)
+            {
+                var next = node.Next;
+                var key = node.Value.Key;
+                if (key.StartsWith("hwnd:", StringComparison.OrdinalIgnoreCase))
+                {
+                    var sep = key.IndexOf('|', 5);
+                    var slice = sep > 5 ? key.AsSpan(5, sep - 5) : key.AsSpan(5);
+                    if (nint.TryParse(slice, out var hwnd) && !checkAlive(hwnd))
+                    {
+                        _lruList.Remove(node);
+                        _lruMap.Remove(key);
+                        removed++;
+                    }
+                }
+                node = next;
+            }
+        }
+
+        return removed;
     }
 
     internal static string BuildAumidCacheKey(string aumid, int requestPx) =>
@@ -214,7 +288,7 @@ public sealed class ShellIconService : IFileOperationsService
         if (hwnd == 0 || string.IsNullOrWhiteSpace(aumid))
             return;
 
-        if (_hwndAumidCache.Count > 256)
+        if (_hwndAumidCache.Count > 64)
         {
             foreach (var key in _hwndAumidCache.Keys)
             {
@@ -570,7 +644,7 @@ public sealed class ShellIconService : IFileOperationsService
         if (TryGetFromLru(winKey, out var cachedWin))
             return cachedWin;
 
-        var fromWin = ExtractIconFromWindowHandle(hwnd);
+        var fromWin = ExtractIconFromWindowHandle(hwnd, requestPx);
         if (fromWin is not null)
             PutInLru(winKey, fromWin);
         return fromWin;
@@ -591,7 +665,7 @@ public sealed class ShellIconService : IFileOperationsService
         {
             icon = TryGetShellItemBitmap(path, requestPx)
                 ?? TryGetShellImageListIcon(path, requestPx)
-                ?? TryGetShGetFileInfoIcon(path);
+                ?? TryGetShGetFileInfoIcon(path, requestPx);
         }
 
         if (icon is not null && icon.CanFreeze && !icon.IsFrozen)
@@ -600,7 +674,7 @@ public sealed class ShellIconService : IFileOperationsService
         return icon;
     }
 
-    private static BitmapSource? ExtractIconFromWindowHandle(nint hwnd)
+    private static BitmapSource? ExtractIconFromWindowHandle(nint hwnd, int requestPx)
     {
         if (hwnd == 0 || !NativeMethods.IsWindow(hwnd))
             return null;
@@ -617,7 +691,7 @@ public sealed class ShellIconService : IFileOperationsService
             return null;
 
         // Shared window/class icon handle is owned by the target window/class; do not call DestroyIcon.
-        return IconBitmapConverter.ConvertHIconToBitmapSource(hIcon);
+        return IconBitmapConverter.ConvertHIconToBitmapSource(hIcon, maxPixelSize: requestPx);
     }
 
     private static nint QueryWindowIconNonBlocking(nint hwnd, nint iconType)
@@ -721,7 +795,8 @@ public sealed class ShellIconService : IFileOperationsService
             return IconBitmapConverter.ConvertHBitmapToBitmapSource(
                 hBitmap,
                 requireAlphaChannel: requireAlphaChannel,
-                rejectThumbnailFrame: rejectThumbnailFrame);
+                rejectThumbnailFrame: rejectThumbnailFrame,
+                maxPixelSize: Math.Max(size.cx, size.cy));
         }
         finally
         {
@@ -763,7 +838,8 @@ public sealed class ShellIconService : IFileOperationsService
                 return IconBitmapConverter.ConvertHBitmapToBitmapSource(
                     hBitmap,
                     requireAlphaChannel: iconOnly,
-                    rejectThumbnailFrame: iconOnly);
+                    rejectThumbnailFrame: iconOnly,
+                    maxPixelSize: pixelSize);
             }
             finally
             {
@@ -809,7 +885,7 @@ public sealed class ShellIconService : IFileOperationsService
         }
     }
 
-    private static BitmapSource? TryGetShGetFileInfoIcon(string path)
+    private static BitmapSource? TryGetShGetFileInfoIcon(string path, int maxPixelSize)
     {
         var shfi = new NativeMethods.SHFILEINFO();
         var flags = NativeMethods.SHGFI_ICON | NativeMethods.SHGFI_LARGEICON;
@@ -829,7 +905,7 @@ public sealed class ShellIconService : IFileOperationsService
 
         try
         {
-            return IconBitmapConverter.ConvertHIconToBitmapSource(shfi.hIcon);
+            return IconBitmapConverter.ConvertHIconToBitmapSource(shfi.hIcon, maxPixelSize: maxPixelSize);
         }
         catch
         {
@@ -860,7 +936,7 @@ public sealed class ShellIconService : IFileOperationsService
                 UseShellExecute = false
             };
             uwpPsi.ArgumentList.Add(canonicalAppsFolderPath);
-            using var _ = Process.Start(uwpPsi);
+            using var uwpProc = Process.Start(uwpPsi);
             return;
         }
 
@@ -877,7 +953,7 @@ public sealed class ShellIconService : IFileOperationsService
         if (File.Exists(path))
             psi.WorkingDirectory = Path.GetDirectoryName(path) ?? string.Empty;
 
-        Process.Start(psi);
+        using var proc = Process.Start(psi);
     }
 
     public void RevealInExplorer(string path)
@@ -887,7 +963,7 @@ public sealed class ShellIconService : IFileOperationsService
 
         if (File.Exists(path) || Directory.Exists(path))
         {
-            Process.Start(new ProcessStartInfo
+            using var proc = Process.Start(new ProcessStartInfo
             {
                 FileName = "explorer.exe",
                 Arguments = $"/select,\"{path}\"",
@@ -1024,5 +1100,33 @@ public sealed class ShellIconService : IFileOperationsService
             File.Copy(file, Path.Combine(destDir, Path.GetFileName(file)));
         foreach (var dir in Directory.GetDirectories(sourceDir))
             CopyDirectoryRecursive(dir, Path.Combine(destDir, Path.GetFileName(dir)));
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+
+        _disposed = true;
+        IconCacheInvalidated = null;
+
+        try { _staQueue.CompleteAdding(); } catch { }
+
+        Thread? worker;
+        lock (_workerStartLock)
+        {
+            worker = _staWorker;
+            _staWorker = null;
+        }
+
+        if (worker is not null && worker.IsAlive && !ReferenceEquals(worker, Thread.CurrentThread))
+        {
+            try { worker.Join(millisecondsTimeout: 500); } catch { }
+        }
+
+        try { _staQueue.Dispose(); } catch { }
+
+        _inFlightLoads.Clear();
+        ClearCache();
     }
 }

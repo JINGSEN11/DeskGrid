@@ -12,12 +12,19 @@ namespace DeskGrid.Win32.Services;
 
 public sealed class WindowTrackerService : IWindowTracker
 {
+    private static readonly Type? VirtualDesktopManagerType =
+        Type.GetTypeFromCLSID(NativeMethods.CLSID_VirtualDesktopManager);
+
     private readonly uint _ownProcessId = (uint)Environment.ProcessId;
     private readonly List<nint> _hooks = [];
     private readonly ConcurrentDictionary<uint, string> _processPathCache = new();
     private readonly ConcurrentDictionary<nint, (uint Pid, string Aumid)> _windowAumidCache = new();
     private readonly ConcurrentDictionary<nint, byte> _excludedHandles = new();
     private readonly object _lock = new();
+    private readonly object _hookLock = new();
+    private readonly HashSet<uint> _scratchActivePids = [];
+    private readonly HashSet<nint> _scratchActiveHwnds = [];
+    private readonly HashSet<nint> _scratchExcludedSnapshot = [];
     private NativeMethods.WinEventDelegate? _winEventDelegate;
     private Timer? _debounceTimer;
     private IReadOnlyList<RunningWindowInfo> _snapshot = [];
@@ -26,6 +33,15 @@ public sealed class WindowTrackerService : IWindowTracker
     private bool _disposed;
 
     public event EventHandler? WindowsChanged;
+
+    internal int ActiveHookCount
+    {
+        get
+        {
+            lock (_hookLock)
+                return _hooks.Count;
+        }
+    }
 
     public IReadOnlyList<RunningWindowInfo> GetRunningWindows()
     {
@@ -47,32 +63,38 @@ public sealed class WindowTrackerService : IWindowTracker
 
     public void Start()
     {
-        if (_hooks.Count > 0) return;
+        lock (_hookLock)
+        {
+            if (_disposed || _hooks.Count > 0) return;
 
-        _debounceTimer = new Timer(_ => RefreshAndNotify(), null, Timeout.Infinite, Timeout.Infinite);
-        _winEventDelegate = OnWinEvent;
+            _debounceTimer = new Timer(_ => RefreshAndNotify(), null, Timeout.Infinite, Timeout.Infinite);
+            _winEventDelegate = OnWinEvent;
 
-        RegisterHook(NativeMethods.EVENT_SYSTEM_FOREGROUND, NativeMethods.EVENT_SYSTEM_FOREGROUND);
-        RegisterHook(NativeMethods.EVENT_SYSTEM_MINIMIZESTART, NativeMethods.EVENT_SYSTEM_MINIMIZEEND);
-        RegisterHook(NativeMethods.EVENT_OBJECT_CREATE, NativeMethods.EVENT_OBJECT_HIDE);
-        RegisterHook(NativeMethods.EVENT_OBJECT_NAMECHANGE, NativeMethods.EVENT_OBJECT_NAMECHANGE);
-        RegisterHook(NativeMethods.EVENT_OBJECT_CLOAKED, NativeMethods.EVENT_OBJECT_UNCLOAKED);
+            RegisterHookLocked(NativeMethods.EVENT_SYSTEM_FOREGROUND, NativeMethods.EVENT_SYSTEM_FOREGROUND);
+            RegisterHookLocked(NativeMethods.EVENT_SYSTEM_MINIMIZESTART, NativeMethods.EVENT_SYSTEM_MINIMIZEEND);
+            RegisterHookLocked(NativeMethods.EVENT_OBJECT_CREATE, NativeMethods.EVENT_OBJECT_HIDE);
+            RegisterHookLocked(NativeMethods.EVENT_OBJECT_NAMECHANGE, NativeMethods.EVENT_OBJECT_NAMECHANGE);
+            RegisterHookLocked(NativeMethods.EVENT_OBJECT_CLOAKED, NativeMethods.EVENT_OBJECT_UNCLOAKED);
 
-        // Kick off initial enumeration on a background thread instead of blocking UI startup
-        _debounceTimer.Change(0, Timeout.Infinite);
+            // Kick off initial enumeration on a background thread instead of blocking UI startup
+            _debounceTimer.Change(0, Timeout.Infinite);
+        }
     }
 
     public void Stop()
     {
-        foreach (var h in _hooks)
+        lock (_hookLock)
         {
-            if (h != 0)
-                NativeMethods.UnhookWinEvent(h);
+            foreach (var h in _hooks)
+            {
+                if (h != 0)
+                    NativeMethods.UnhookWinEvent(h);
+            }
+            _hooks.Clear();
+            _winEventDelegate = null;
+            _debounceTimer?.Dispose();
+            _debounceTimer = null;
         }
-        _hooks.Clear();
-        _winEventDelegate = null;
-        _debounceTimer?.Dispose();
-        _debounceTimer = null;
     }
 
     public void ActivateWindow(nint hwnd)
@@ -105,7 +127,7 @@ public sealed class WindowTrackerService : IWindowTracker
         ScheduleRefresh();
     }
 
-    private void RegisterHook(uint minEvent, uint maxEvent)
+    private void RegisterHookLocked(uint minEvent, uint maxEvent)
     {
         if (_winEventDelegate is null) return;
         var h = NativeMethods.SetWinEventHook(
@@ -129,12 +151,22 @@ public sealed class WindowTrackerService : IWindowTracker
         uint dwEventThread,
         uint dwmsEventTime)
     {
-        if (_disposed || hwnd == 0 || idObject != 0)
+        if (_disposed || hwnd == 0 || idObject != 0 || idChild != 0)
             return;
 
         // Immediately discard any event targeting our own process or explicitly registered Dock/Box windows
         if (_excludedHandles.ContainsKey(hwnd))
             return;
+
+        // Ignore child control name/create/show churn so background widgets do not trigger full EnumWindows scans
+        if (eventType is NativeMethods.EVENT_OBJECT_CREATE
+            or NativeMethods.EVENT_OBJECT_SHOW
+            or NativeMethods.EVENT_OBJECT_NAMECHANGE)
+        {
+            var root = NativeMethods.GetAncestor(hwnd, NativeMethods.GA_ROOT);
+            if (root != 0 && root != hwnd)
+                return;
+        }
 
         NativeMethods.GetWindowThreadProcessId(hwnd, out var pid);
         if (pid == 0 || pid == _ownProcessId)
@@ -175,12 +207,15 @@ public sealed class WindowTrackerService : IWindowTracker
                     return;
 
                 var foreground = NativeMethods.GetForegroundWindow();
-                var windows = new List<RunningWindowInfo>();
-                var activePids = new HashSet<uint>();
-                var activeHwnds = new HashSet<nint>();
-                var excludedSnapshot = _excludedHandles.IsEmpty
+                var windows = new List<RunningWindowInfo>(16);
+                _scratchActivePids.Clear();
+                _scratchActiveHwnds.Clear();
+                _scratchExcludedSnapshot.Clear();
+                foreach (var excluded in _excludedHandles.Keys)
+                    _scratchExcludedSnapshot.Add(excluded);
+                IReadOnlySet<nint>? excludedSnapshot = _scratchExcludedSnapshot.Count == 0
                     ? null
-                    : new HashSet<nint>(_excludedHandles.Keys);
+                    : _scratchExcludedSnapshot;
 
                 using var virtualDesktopQuery = new LazyVirtualDesktopQuery();
 
@@ -189,8 +224,8 @@ public sealed class WindowTrackerService : IWindowTracker
                     if (!IsTrackableAppWindow(hwnd, excludedSnapshot, virtualDesktopQuery, out var pid, out var title, out var preResolvedExePath))
                         return true;
 
-                    activePids.Add(pid);
-                    activeHwnds.Add(hwnd);
+                    _scratchActivePids.Add(pid);
+                    _scratchActiveHwnds.Add(hwnd);
                     var exePath = preResolvedExePath ?? ResolveProcessExecutablePath(pid);
                     var procName = !string.IsNullOrEmpty(exePath)
                         ? Path.GetFileNameWithoutExtension(exePath)
@@ -205,15 +240,21 @@ public sealed class WindowTrackerService : IWindowTracker
                     if (UwpAppIdentity.IsApplicationFrameHostPath(exePath) ||
                         UwpAppIdentity.IsApplicationFrameHostKey(appKey))
                     {
-                        var resolvedAumid = UwpAppResolver.TryResolveWindowAumid(hwnd, pid);
-                        if (!string.IsNullOrEmpty(resolvedAumid))
-                        {
-                            appUserModelId = resolvedAumid;
-                            _windowAumidCache[hwnd] = (pid, resolvedAumid);
-                        }
-                        else if (_windowAumidCache.TryGetValue(hwnd, out var cached) && cached.Pid == pid)
+                        // Check per-HWND cache FIRST to avoid repeated COM IPropertyStore / OpenProcess churn on every title/focus change.
+                        if (_windowAumidCache.TryGetValue(hwnd, out var cached) &&
+                            cached.Pid == pid &&
+                            !string.IsNullOrEmpty(cached.Aumid))
                         {
                             appUserModelId = cached.Aumid;
+                        }
+                        else
+                        {
+                            var resolvedAumid = UwpAppResolver.TryResolveWindowAumid(hwnd, pid);
+                            if (!string.IsNullOrEmpty(resolvedAumid))
+                            {
+                                appUserModelId = resolvedAumid;
+                                _windowAumidCache[hwnd] = (pid, resolvedAumid);
+                            }
                         }
 
                         appKey = !string.IsNullOrEmpty(appUserModelId)
@@ -241,16 +282,16 @@ public sealed class WindowTrackerService : IWindowTracker
                 // Prune closed windows from AUMID cache so recycled HWNDs never inherit stale AUMIDs
                 foreach (var cachedHwnd in _windowAumidCache.Keys)
                 {
-                    if (!activeHwnds.Contains(cachedHwnd))
+                    if (!_scratchActiveHwnds.Contains(cachedHwnd))
                         _windowAumidCache.TryRemove(cachedHwnd, out _);
                 }
 
                 // Trim dead PIDs from cache
-                if (_processPathCache.Count > 128)
+                if (_processPathCache.Count > 64)
                 {
                     foreach (var key in _processPathCache.Keys)
                     {
-                        if (!activePids.Contains(key))
+                        if (!_scratchActivePids.Contains(key))
                             _processPathCache.TryRemove(key, out _);
                     }
                 }
@@ -412,9 +453,8 @@ public sealed class WindowTrackerService : IWindowTracker
                 _initialized = true;
                 try
                 {
-                    var type = Type.GetTypeFromCLSID(NativeMethods.CLSID_VirtualDesktopManager);
-                    if (type is not null)
-                        _manager = Activator.CreateInstance(type) as NativeMethods.IVirtualDesktopManager;
+                    if (VirtualDesktopManagerType is not null)
+                        _manager = Activator.CreateInstance(VirtualDesktopManagerType) as NativeMethods.IVirtualDesktopManager;
                 }
                 catch
                 {
@@ -497,5 +537,11 @@ public sealed class WindowTrackerService : IWindowTracker
         if (_disposed) return;
         _disposed = true;
         Stop();
+        WindowsChanged = null;
+        _processPathCache.Clear();
+        _windowAumidCache.Clear();
+        _excludedHandles.Clear();
+        lock (_lock)
+            _snapshot = [];
     }
 }

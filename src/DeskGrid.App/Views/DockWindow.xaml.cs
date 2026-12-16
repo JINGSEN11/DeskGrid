@@ -20,6 +20,7 @@ namespace DeskGrid.App.Views;
 public partial class DockWindow : Window
 {
     private static readonly SolidColorBrush DangerMenuBrush = CreateFrozenBrush(Color.FromRgb(0xFF, 0x8A, 0x8A));
+    private static readonly FontFamily IconFontFamily = new("Segoe Fluent Icons, Segoe MDL2 Assets");
 
     private readonly AppConfig _appConfig;
     private readonly DockManager _dockManager;
@@ -37,7 +38,9 @@ public partial class DockWindow : Window
     private readonly Action<FrameworkElement, FrameworkElement, DisplayMonitorInfo>? _onToggleControlCenter;
     private readonly Action? _onHideControlCenter;
     private readonly Func<Window, bool>? _isControlCenterOpenOnDock;
-    private readonly Action<FrameworkElement>? _onToggleSystemTray;
+    private readonly Func<bool>? _isSystemTrayPopupOpen;
+    private readonly Action<FrameworkElement, DisplayMonitorInfo>? _onToggleSystemTray;
+    private readonly Action? _onFileDialogClosed;
 
     private readonly DispatcherTimer _clockTimer;
     private readonly DispatcherTimer _hoverPreviewOpenTimer;
@@ -46,11 +49,13 @@ public partial class DockWindow : Window
     private readonly DockEdgeRevealStateMachine _desktopLayerRevealStateMachine = new();
     private readonly DockPositionGuard _positionGuard = new();
     private readonly List<(ContentControl IconHost, DockSlotItem Slot, int RequestPx, string RequestTag)> _deferredIconRequests = [];
-    private CancellationTokenSource _iconLoadCts = new();
+    private CancellationTokenSource? _iconLoadCts = new();
+    private bool _cleanedUp;
     private DisplayMonitorInfo _targetMonitor;
     private DockLayoutMetrics _layoutMetrics;
     private double _effectiveMaxMagnificationScale = 1.42;
     private PhysicalRect? _cachedWindowPhysicalRect;
+    private PhysicalRect? _cachedDockPillPhysicalRect;
     private nint _registeredHwnd;
     private bool _isFullscreenOnMonitor;
     private bool _hasRenderedFirstFrame;
@@ -67,6 +72,12 @@ public partial class DockWindow : Window
     private string _lastClockTimeText = string.Empty;
     private string _lastClockDateText = string.Empty;
     private string _lastClockTooltipText = string.Empty;
+    private int _lastClockMinuteStamp = -1;
+    private int _lastClockDayStamp = -1;
+    private bool? _lastQuickToolsShowNative;
+    private bool? _lastQuickToolsNativeVisible;
+    private bool? _lastQuickToolsBoxesVisible;
+    private ThemePreference? _lastQuickToolsTheme;
 
     private WindowListPopup? _activePopup;
     private string? _activePopupSlotId;
@@ -82,6 +93,8 @@ public partial class DockWindow : Window
     private bool _pendingRefreshAfterDrag;
     private int _dragSourcePinnedIndex = -1;
     private bool _reorderCommittedDuringDrag;
+
+    public event EventHandler? DockZoneChanged;
 
     public DisplayMonitorInfo TargetMonitor => _targetMonitor;
     public bool IsClosed => _isClosed;
@@ -108,6 +121,7 @@ public partial class DockWindow : Window
         (_activeContextMenu is { IsOpen: true }) ||
         HasActiveWindowPreviewPopup ||
         (_isControlCenterOpenOnDock?.Invoke(this) == true) ||
+        (_isSystemTrayPopupOpen?.Invoke() == true) ||
         _isTrayPeekDodging ||
         _isDragging;
 
@@ -128,7 +142,9 @@ public partial class DockWindow : Window
         Action<FrameworkElement, FrameworkElement, DisplayMonitorInfo>? onToggleControlCenter = null,
         Action? onHideControlCenter = null,
         Func<Window, bool>? isControlCenterOpenOnDock = null,
-        Action<FrameworkElement>? onToggleSystemTray = null)
+        Action<FrameworkElement, DisplayMonitorInfo>? onToggleSystemTray = null,
+        Func<bool>? isSystemTrayPopupOpen = null,
+        Action? onFileDialogClosed = null)
     {
         InitializeComponent();
 
@@ -148,6 +164,8 @@ public partial class DockWindow : Window
         _onHideControlCenter = onHideControlCenter;
         _isControlCenterOpenOnDock = isControlCenterOpenOnDock;
         _onToggleSystemTray = onToggleSystemTray;
+        _isSystemTrayPopupOpen = isSystemTrayPopupOpen;
+        _onFileDialogClosed = onFileDialogClosed;
         _targetMonitor = targetMonitor ?? DisplayMonitorService.GetPrimaryMonitor();
         Topmost = _appConfig.Dock.LayerMode != DockLayerMode.DesktopOnly;
         WindowStartupLocation = WindowStartupLocation.Manual;
@@ -177,7 +195,7 @@ public partial class DockWindow : Window
         {
             Interval = TimeSpan.FromSeconds(1)
         };
-        _clockTimer.Tick += (_, _) => UpdateClockDisplay(force: false);
+        _clockTimer.Tick += OnClockTimerTick;
 
         _hoverPreviewOpenTimer = new DispatcherTimer
         {
@@ -276,12 +294,17 @@ public partial class DockWindow : Window
         });
     }
 
+    private void OnClockTimerTick(object? sender, EventArgs e) => UpdateClockDisplay(force: false);
+
     /// <summary>
     /// Detaches all timers, CompositionTarget.Rendering hooks, window tracker registration,
     /// async icon callbacks, and overlays immediately so old Dock instances can be closed safely.
     /// </summary>
     public void CleanupBeforeClose()
     {
+        if (_cleanedUp)
+            return;
+        _cleanedUp = true;
         _isClosed = true;
         _repositionScheduled = false;
         _dpiRefreshScheduled = false;
@@ -290,9 +313,13 @@ public partial class DockWindow : Window
         UnsubscribeGlobalMouseDismiss();
         DesktopHostService.DetachDockLayerHook(this);
 
-        try { _iconLoadCts.Cancel(); } catch { }
-        try { _iconLoadCts.Dispose(); } catch { }
-        _iconLoadCts = new CancellationTokenSource();
+        var cts = _iconLoadCts;
+        _iconLoadCts = null;
+        if (cts is not null)
+        {
+            try { cts.Cancel(); } catch { }
+            try { cts.Dispose(); } catch { }
+        }
 
         if (_registeredHwnd != 0)
         {
@@ -301,8 +328,14 @@ public partial class DockWindow : Window
         }
 
         _clockTimer.Stop();
-        PinnedPanel.StopAndCleanup();
-        RunningPanel.StopAndCleanup();
+        _clockTimer.Tick -= OnClockTimerTick;
+        _hoverPreviewOpenTimer.Stop();
+        _hoverPreviewOpenTimer.Tick -= OnHoverPreviewOpenTimerTick;
+        _hoverPreviewCloseTimer.Stop();
+        _hoverPreviewCloseTimer.Tick -= OnHoverPreviewCloseTimerTick;
+
+        PinnedPanel.DisposeResources();
+        RunningPanel.DisposeResources();
         CancelFadeAnimation();
         if (_isTrayPeekDodging)
         {
@@ -315,6 +348,13 @@ public partial class DockWindow : Window
         DismissActiveWindowPopup();
         if (_isControlCenterOpenOnDock?.Invoke(this) == true)
             _onHideControlCenter?.Invoke();
+
+        _dragCandidate = null;
+        _dragCandidateTile = null;
+        _pendingHoverPreviewTile = null;
+        _pendingHoverPreviewSlotId = null;
+        _activePopupAnchorTile = null;
+        DockZoneChanged = null;
     }
 
     public void SetTargetMonitor(DisplayMonitorInfo monitor, bool smoothTransition = false)
@@ -334,6 +374,9 @@ public partial class DockWindow : Window
         _targetMonitor = monitor;
         if (!monitorChanged)
             return;
+
+        _cachedWindowPhysicalRect = null;
+        _cachedDockPillPhysicalRect = null;
 
         var refreshedMetrics = ComputeCurrentLayoutMetrics(
             pinnedCount: PinnedPanel.Children.Count,
@@ -356,6 +399,8 @@ public partial class DockWindow : Window
         {
             RepositionDock();
         }
+
+        DockZoneChanged?.Invoke(this, EventArgs.Empty);
 
         if (smoothTransition && IsVisible && !IsFullscreenHidden)
         {
@@ -557,6 +602,8 @@ public partial class DockWindow : Window
         DockRootGrid.Margin = new Thickness(buffers.Left, buffers.Top, buffers.Right, buffers.Bottom);
 
         var pillCorner = new CornerRadius(m.PillCornerRadius);
+        DockOuterShadowRim.CornerRadius = new CornerRadius(m.PillCornerRadius + 3.0);
+        DockInnerShadowRim.CornerRadius = new CornerRadius(m.PillCornerRadius + 1.0);
         DockShadowBackdrop.CornerRadius = pillCorner;
         DockPill.CornerRadius = pillCorner;
         DockSheenBorder.CornerRadius = new CornerRadius(Math.Max(1.0, m.PillCornerRadius - 1.0));
@@ -774,6 +821,18 @@ public partial class DockWindow : Window
             return;
 
         var now = DateTime.Now;
+        var minuteStamp = (now.Hour * 60) + now.Minute;
+        var dayStamp = (now.Year * 400) + now.DayOfYear;
+        if (!force && !_appConfig.Dock.ClockShowSeconds &&
+            minuteStamp == _lastClockMinuteStamp &&
+            dayStamp == _lastClockDayStamp)
+        {
+            return;
+        }
+
+        _lastClockMinuteStamp = minuteStamp;
+        _lastClockDayStamp = dayStamp;
+
         var isVertical = DockMagnificationCalculator.IsVerticalEdge(_appConfig.Dock.DockEdge);
         var timeText = isVertical
             ? DockClockFormatter.FormatVerticalTime(now, _appConfig.Dock.ClockUse24Hour, _appConfig.Dock.ClockShowSeconds)
@@ -803,9 +862,25 @@ public partial class DockWindow : Window
     public void UpdateQuickToolStates()
     {
         var showNativeIconsBtn = _appConfig.Dock.ShowDesktopIconsToggleButton;
+        var nativeVisible = _nativeIcons.AreIconsVisible();
+        var boxesVisible = _appConfig.Behavior.BoxesVisible;
+        var currentTheme = _appConfig.Appearance.Theme;
+
+        if (_lastQuickToolsShowNative == showNativeIconsBtn &&
+            _lastQuickToolsNativeVisible == nativeVisible &&
+            _lastQuickToolsBoxesVisible == boxesVisible &&
+            _lastQuickToolsTheme == currentTheme)
+        {
+            return;
+        }
+
+        _lastQuickToolsShowNative = showNativeIconsBtn;
+        _lastQuickToolsNativeVisible = nativeVisible;
+        _lastQuickToolsBoxesVisible = boxesVisible;
+        _lastQuickToolsTheme = currentTheme;
+
         ToggleNativeIconsButton.Visibility = showNativeIconsBtn ? Visibility.Visible : Visibility.Collapsed;
 
-        var nativeVisible = _nativeIcons.AreIconsVisible();
         var nativeGeometryKey = nativeVisible ? "DgIconDesktopIconsVisible" : "DgIconDesktopIconsHidden";
         if (TryFindResource(nativeGeometryKey) is Geometry nativeGeometry)
             ToggleNativeIconsPath.Data = nativeGeometry;
@@ -817,10 +892,10 @@ public partial class DockWindow : Window
             ? "点击隐藏系统原生桌面图标"
             : "原生桌面图标已隐藏（点击恢复显示）";
 
-        ToggleBoxesButton.Foreground = _appConfig.Behavior.BoxesVisible
+        ToggleBoxesButton.Foreground = boxesVisible
             ? (Brush)FindResource("DgTextPrimaryBrush")
             : (Brush)FindResource("DgAccentBrush");
-        ToggleBoxesButton.ToolTip = _appConfig.Behavior.BoxesVisible
+        ToggleBoxesButton.ToolTip = boxesVisible
             ? "点击隐藏所有桌面盒子"
             : "桌面盒子已隐藏（点击恢复显示）";
     }
@@ -1024,6 +1099,63 @@ public partial class DockWindow : Window
             Left = placement.DipLeft;
             Top = placement.DipTop;
         });
+
+        UpdateCachedDockPillZone(dipWidth, dipHeight);
+    }
+
+    public DockMonitorZone GetIntellihideDockZone()
+    {
+        if (!_isClosed && IsVisible && IsLoaded && TryGetElementPhysicalBounds(DockPill, out var livePillRect))
+        {
+            _cachedDockPillPhysicalRect = livePillRect;
+            return new DockMonitorZone(_targetMonitor.Handle, _targetMonitor.BoundsPx, livePillRect);
+        }
+
+        if (_cachedDockPillPhysicalRect is { IsEmpty: false } cachedPillRect)
+            return new DockMonitorZone(_targetMonitor.Handle, _targetMonitor.BoundsPx, cachedPillRect);
+
+        var isVertical = DockMagnificationCalculator.IsVerticalEdge(_appConfig.Dock.DockEdge);
+        var dipW = double.IsFinite(ActualWidth) && ActualWidth > 0 ? ActualWidth : (isVertical ? 110.0 : 420.0);
+        var dipH = double.IsFinite(ActualHeight) && ActualHeight > 0 ? ActualHeight : (isVertical ? 420.0 : 110.0);
+
+        var estimatedPill = DockPositionCalculator.CalculateDockPillBounds(
+            _targetMonitor,
+            _layoutMetrics,
+            dipW,
+            dipH,
+            _appConfig.Dock.AutoHideSystemTaskbar,
+            _appConfig.Dock.DockEdge,
+            _appConfig.Dock.DockOffsetX,
+            _appConfig.Dock.DockOffsetY);
+
+        return new DockMonitorZone(_targetMonitor.Handle, _targetMonitor.BoundsPx, estimatedPill);
+    }
+
+    private void UpdateCachedDockPillZone(double dipWidth, double dipHeight)
+    {
+        PhysicalRect nextPillRect;
+        if (IsVisible && IsLoaded && TryGetElementPhysicalBounds(DockPill, out var livePillRect))
+        {
+            nextPillRect = livePillRect;
+        }
+        else
+        {
+            nextPillRect = DockPositionCalculator.CalculateDockPillBounds(
+                _targetMonitor,
+                _layoutMetrics,
+                dipWidth,
+                dipHeight,
+                _appConfig.Dock.AutoHideSystemTaskbar,
+                _appConfig.Dock.DockEdge,
+                _appConfig.Dock.DockOffsetX,
+                _appConfig.Dock.DockOffsetY);
+        }
+
+        if (_cachedDockPillPhysicalRect != nextPillRect)
+        {
+            _cachedDockPillPhysicalRect = nextPillRect;
+            DockZoneChanged?.Invoke(this, EventArgs.Empty);
+        }
     }
 
     public void SetFullscreenHidden(bool isFullscreenOnMonitor)
@@ -1052,7 +1184,19 @@ public partial class DockWindow : Window
             return;
         }
 
-        // Fullscreen auto-hide is active on this monitor
+        // Fullscreen/intellihide auto-hide is active on this monitor.
+        // Never hide the Dock out from under an open interactive overlay (e.g., Control Center
+        // when the user toggles Smart Auto-Hide ON); hold visible until the overlay dismisses.
+        if (SmartAutoHideCoordinator.ShouldDeferHideForActiveOverlay(shouldHideForFullscreen, HasActiveOverlay))
+        {
+            if (_appConfig.Dock.RevealDockOnBottomEdge &&
+                _edgeRevealStateMachine.State == DockEdgeRevealVisualState.Normal)
+            {
+                _edgeRevealStateMachine.HoldTemporarilyRevealed();
+            }
+            return;
+        }
+
         if (!_appConfig.Dock.RevealDockOnBottomEdge ||
             _edgeRevealStateMachine.State == DockEdgeRevealVisualState.Normal)
         {
@@ -1078,15 +1222,32 @@ public partial class DockWindow : Window
         var isInsideDock = false;
         if (IsVisible)
         {
-            if (_cachedWindowPhysicalRect.HasValue)
+            PhysicalRect dockVisibleRect;
+            if (TryGetElementPhysicalBounds(DockPill, out var livePillRect))
             {
-                isInsideDock = _cachedWindowPhysicalRect.Value.Contains(cursorX, cursorY);
+                _cachedDockPillPhysicalRect = livePillRect;
+                dockVisibleRect = livePillRect;
             }
-            else if (DisplayMonitorService.TryGetWindowPhysicalRect(this, out var winRect))
+            else if (_cachedDockPillPhysicalRect is { IsEmpty: false } cachedPillRect)
             {
-                _cachedWindowPhysicalRect = winRect;
-                isInsideDock = winRect.Contains(cursorX, cursorY);
+                dockVisibleRect = cachedPillRect;
             }
+            else
+            {
+                dockVisibleRect = GetIntellihideDockZone().DockBoundsPx;
+            }
+
+            var dpiScale = Math.Max(_targetMonitor.SafeDpiScaleX, _targetMonitor.SafeDpiScaleY);
+            var hitBufferPx = Math.Clamp(
+                (int)Math.Round(DockEdgeRevealStateMachine.DefaultDockHitBufferPx * dpiScale),
+                8,
+                12);
+
+            isInsideDock = DockEdgeRevealStateMachine.IsCursorInsideDockArea(
+                dockVisibleRect,
+                cursorX,
+                cursorY,
+                hitBufferPx);
         }
 
         // Branch 1: Fullscreen auto-hide reveal (temporary show + topmost above fullscreen app)
@@ -1316,9 +1477,8 @@ public partial class DockWindow : Window
         var effectiveDpi = Math.Max(
             Math.Max(dpi.DpiScaleX, dpi.DpiScaleY),
             Math.Max(_targetMonitor.SafeDpiScaleX, _targetMonitor.SafeDpiScaleY));
-        var maxScale = _appConfig.Dock.EnableMagnification ? Math.Max(1.0, _appConfig.Dock.MagnificationScale) : 1.0;
-        var baseRequestSize = Math.Max(iconSize, DockLayoutMetrics.ReferenceIconSize * DockLayoutMetrics.MaxScale);
-        return ShellIconService.ComputePhysicalIconPixels(baseRequestSize * maxScale, effectiveDpi);
+        var maxScale = _appConfig.Dock.EnableMagnification ? Math.Clamp(_appConfig.Dock.MagnificationScale, 1.0, 1.45) : 1.0;
+        return ShellIconService.ComputePhysicalIconPixels(iconSize * maxScale, effectiveDpi);
     }
 
     private Border BuildDockSlotElement(DockSlotItem slot, DockLayoutMetrics metrics)
@@ -1564,7 +1724,11 @@ public partial class DockWindow : Window
 
     private void QueueSlotIconExtraction(ContentControl iconHost, DockSlotItem slot, int requestPx, string requestTag)
     {
-        var ct = _iconLoadCts.Token;
+        var cts = _iconLoadCts;
+        if (_isClosed || cts is null)
+            return;
+
+        var ct = cts.Token;
         var slotIsRunning = slot.IsRunning;
         var hwnd = slot.PrimaryWindowHandle;
         var targetPath = slot.TargetPath;
@@ -1625,7 +1789,7 @@ public partial class DockWindow : Window
         return new TextBlock
         {
             Text = glyph,
-            FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+            FontFamily = IconFontFamily,
             FontSize = Math.Round(metrics.IconSize * 0.56, 1),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
@@ -2091,17 +2255,24 @@ public partial class DockWindow : Window
             DereferenceLinks = false
         };
 
-        if (dlg.ShowDialog() == true)
+        try
         {
-            var pinnedAny = false;
-            foreach (var file in dlg.FileNames)
+            if (dlg.ShowDialog() == true)
             {
-                if (PinDroppedOrSelectedPath(file, displayName: null))
-                    pinnedAny = true;
-            }
+                var pinnedAny = false;
+                foreach (var file in dlg.FileNames)
+                {
+                    if (PinDroppedOrSelectedPath(file, displayName: null))
+                        pinnedAny = true;
+                }
 
-            if (pinnedAny)
-                RefreshDock();
+                if (pinnedAny)
+                    RefreshDock();
+            }
+        }
+        finally
+        {
+            _onFileDialogClosed?.Invoke();
         }
     }
 
@@ -2574,7 +2745,7 @@ public partial class DockWindow : Window
         _onHideControlCenter?.Invoke();
         PinnedPanel.SmoothResetScales();
         RunningPanel.SmoothResetScales();
-        _onToggleSystemTray?.Invoke(SystemTrayButton);
+        _onToggleSystemTray?.Invoke(SystemTrayButton, _targetMonitor);
     }
 
     private void OnToggleBoxes(object sender, RoutedEventArgs e)

@@ -5,7 +5,7 @@
 **面向 Windows 11（兼顾 Windows 10）的开源轻量桌面整理助手与增强型 Fluent Dock 栏**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-v0.3.5-0A84FF)](https://github.com/JINGSEN11/DeskGrid/releases)
+[![Version](https://img.shields.io/badge/Version-v0.3.6-0A84FF)](https://github.com/JINGSEN11/DeskGrid/releases)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2011%20%7C%2010-0078D4?logo=windows)](https://www.microsoft.com/windows)
 [![.NET](https://img.shields.io/badge/.NET-10.0%20LTS-512BD4?logo=dotnet)](https://dotnet.microsoft.com/)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero%203rd--Party-success)](#技术特点)
@@ -51,6 +51,11 @@
 - **Win11 25H2 隐藏加固与安全退出恢复**：支持彻底隐藏 Windows 原生任务栏（适配 Win11 25H2 Build 26200 消除底部残影），通过系统托盘或设置页左下角「**安全退出**」关闭时自动恢复系统原生任务栏与桌面图标（同时保留用户的隐藏偏好供下次启动恢复），异常崩溃重启亦会自动检测并恢复。
 
 ## 版本更新日志
+
+### v0.3.6
+- **升级**：Dock **智能避让（Intellihide）** 全面升级为基于 `DWMWA_EXTENDED_FRAME_BOUNDS` 的同屏可见窗口区域重叠检测，全面覆盖左右分屏（Snap）、四分屏、窗口拖底与全屏/最大化；自动过滤桌面壳层、任务栏及 IDE 浮窗气泡，修复碰底临时呼出后 250ms 自动回落及弹出层关闭后鼠标静止不回落的问题。
+- **新增**：控制中心在「系统任务栏」下方新增同款 **「智能避让」快捷开关**，与设置页双向实时同步，并内置开启避让时的面板防误藏互锁。
+- **优化**：托管层与非托管层深度内存瘦身（静置常驻工作集从 **200MB+ 压降至 ~20MB，CPU 0%**）：全面移除全工程 12 处高开销软件 `DropShadowEffect`，改用零离屏 Shader 纹理的双层半透明描边环并收紧透明窗口留白；控制中心失焦后异步释放原生 HWND 与 DWM 合成表面；`ShellIconService` 引入像素级 Pbgra32 面积下采样与 128 条 LRU 上限并清理失效句柄；新增事件驱动工作集裁剪器 `ProcessMemoryTrimmer`（带防抖与 15 秒冷却保护），解决打开系统文件对话框后内存暴涨不回落的问题。
 
 ### v0.3.5
 - **新增**：Dock 栏右侧新增 **系统托盘（System Tray）入口**（`^` 图标，可在设置页 Dock 栏开关显隐），原生兼容 Windows 11 22H2+ XAML Islands 托盘；隐藏系统任务栏时点击可临时显现主屏任务栏 Peek 并同步展开溢出图标面板，底部 Dock 自动平滑淡出并穿透点击避让，失焦或点击外部区域即刻自动回收与复位，且绝不改动 `taskbar_hidden.flag` 与 `ABS_AUTOHIDE` 状态。

@@ -29,7 +29,8 @@
     <sys:String x:Key="StrSettingsDockWindowThumbnailPreview">Live window thumbnail previews (falls back to compact text list when disabled)</sys:String>
     <sys:String x:Key="StrSettingsDockShowDesktopIconsToggleButton">Show desktop files toggle button on Dock</sys:String>
     <sys:String x:Key="StrSettingsDockShowSystemTrayButton">Show System Tray button on Dock (quick-peek native tray while taskbar is hidden)</sys:String>
-    <sys:String x:Key="StrSettingsDockRevealOnBottomEdge">Temporarily reveal Dock on top at the docked screen edge while hidden in fullscreen or pinned to desktop</sys:String>
+    <sys:String x:Key="StrSettingsDockAutoHideIntellihide">Auto-hide Dock when overlapped by windows, split-screen, or fullscreen (Intellihide)</sys:String>
+    <sys:String x:Key="StrSettingsDockRevealOnBottomEdge">Temporarily reveal Dock on top at the docked screen edge while auto-hidden or pinned to desktop</sys:String>
 
     <!-- Multi-Window Preview Popup (English) -->
     <sys:String x:Key="StrPopupWindowMinimized">Minimized</sys:String>
@@ -106,5 +107,11 @@
     <sys:String x:Key="StrCreateBoxQuickFillUnavailableError">This system folder could not be found. Please click "Browse..." to select manually.</sys:String>
     <sys:String x:Key="StrCreateBoxCancelButton">Cancel</sys:String>
     <sys:String x:Key="StrCreateBoxConfirmButton">Create Box</sys:String>
+
+    <!-- Control Center (English) -->
+    <sys:String x:Key="StrCcSmartAutoHideTitle">Smart Auto-Hide</sys:String>
+    <sys:String x:Key="StrCcSmartAutoHideSubtitleOn">Hide on overlap or fullscreen</sys:String>
+    <sys:String x:Key="StrCcSmartAutoHideSubtitleOff">Always show Dock</sys:String>
+    <sys:String x:Key="StrCcSmartAutoHideTooltip">Auto-hide Dock when overlapped by windows, split-screen, or fullscreen</sys:String>
 
 </ResourceDictionary>

@@ -218,28 +218,32 @@
                                Focusable="False"
                                IsOpen="{Binding IsSubmenuOpen, RelativeSource={RelativeSource TemplatedParent}}"
                                Placement="Right"
-                               HorizontalOffset="-8"
-                               VerticalOffset="-14"
+                               HorizontalOffset="-3"
+                               VerticalOffset="-9"
                                PopupAnimation="Fade">
-                            <Grid Margin="10"
+                            <Grid Margin="5"
                                   UseLayoutRounding="True"
                                   SnapsToDevicePixels="True"
                                   TextElement.Foreground="{StaticResource DgMenuForegroundBrush}">
                                 <Grid.Resources>
                                     <Style x:Key="{x:Static MenuItem.SeparatorStyleKey}" TargetType="Separator" BasedOn="{StaticResource DgMenuSeparatorStyle}"/>
                                 </Grid.Resources>
-                                <!-- Sibling shadow layer (keeps foreground text razor sharp) -->
+                                <!-- Lightweight layered ambient shadow rims (zero software DropShadowEffect) -->
+                                <Border Margin="-3,-1,-3,-4"
+                                        Background="Transparent"
+                                        BorderBrush="#14000000"
+                                        BorderThickness="2,1,2,2.5"
+                                        CornerRadius="15"
+                                        IsHitTestVisible="False"/>
+                                <Border Margin="-1,-0.5,-1,-1.5"
+                                        Background="Transparent"
+                                        BorderBrush="#28000000"
+                                        BorderThickness="1,0.5,1,1.5"
+                                        CornerRadius="13"
+                                        IsHitTestVisible="False"/>
                                 <Border Background="{StaticResource DgMenuSurfaceBrush}"
                                         CornerRadius="12"
-                                        IsHitTestVisible="False">
-                                    <Border.Effect>
-                                        <DropShadowEffect BlurRadius="22"
-                                                          ShadowDepth="6"
-                                                          Direction="270"
-                                                          Opacity="0.42"
-                                                          Color="#000000"/>
-                                    </Border.Effect>
-                                </Border>
+                                        IsHitTestVisible="False"/>
 
                                 <Border Background="Transparent"
                                         BorderBrush="{StaticResource DgMenuBorderBrush}"
@@ -299,7 +303,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ContextMenu">
-                    <Grid Margin="10"
+                    <Grid Margin="5"
                           UseLayoutRounding="True"
                           SnapsToDevicePixels="True"
                           TextElement.Foreground="{StaticResource DgMenuForegroundBrush}">
@@ -307,18 +311,22 @@
                             <Style TargetType="MenuItem" BasedOn="{StaticResource DgMenuItemStyle}"/>
                             <Style x:Key="{x:Static MenuItem.SeparatorStyleKey}" TargetType="Separator" BasedOn="{StaticResource DgMenuSeparatorStyle}"/>
                         </Grid.Resources>
-                        <!-- Sibling shadow + frosted surface layer (prevents text rasterization blur) -->
+                        <!-- Lightweight layered ambient shadow rims + frosted surface layer -->
+                        <Border Margin="-3,-1,-3,-4"
+                                Background="Transparent"
+                                BorderBrush="#14000000"
+                                BorderThickness="2,1,2,2.5"
+                                CornerRadius="15"
+                                IsHitTestVisible="False"/>
+                        <Border Margin="-1,-0.5,-1,-1.5"
+                                Background="Transparent"
+                                BorderBrush="#28000000"
+                                BorderThickness="1,0.5,1,1.5"
+                                CornerRadius="13"
+                                IsHitTestVisible="False"/>
                         <Border Background="{StaticResource DgMenuSurfaceBrush}"
                                 CornerRadius="12"
-                                IsHitTestVisible="False">
-                            <Border.Effect>
-                                <DropShadowEffect BlurRadius="22"
-                                                  ShadowDepth="6"
-                                                  Direction="270"
-                                                  Opacity="0.42"
-                                                  Color="#000000"/>
-                            </Border.Effect>
-                        </Border>
+                                IsHitTestVisible="False"/>
 
                         <Border Background="Transparent"
                                 BorderBrush="{StaticResource DgMenuBorderBrush}"
@@ -809,28 +817,32 @@
                                Focusable="False"
                                IsOpen="{TemplateBinding IsDropDownOpen}"
                                Placement="Bottom"
-                               HorizontalOffset="-10"
+                               HorizontalOffset="-5"
                                VerticalOffset="2"
                                PopupAnimation="Fade">
-                            <Grid Margin="10,4,10,12"
+                            <Grid Margin="5,2,5,6"
                                   MaxHeight="{TemplateBinding MaxDropDownHeight}"
                                   UseLayoutRounding="True"
                                   SnapsToDevicePixels="True"
                                   TextOptions.TextFormattingMode="Ideal"
                                   TextOptions.TextRenderingMode="Grayscale">
                                 <Grid MinWidth="{TemplateBinding ActualWidth}">
-                                    <!-- Dedicated sibling shadow + frosted glass card (keeps text razor sharp) -->
+                                    <!-- Lightweight layered ambient shadow rims + frosted glass card -->
+                                    <Border Margin="-3,-1,-3,-4"
+                                            Background="Transparent"
+                                            BorderBrush="#14000000"
+                                            BorderThickness="2,1,2,2.5"
+                                            CornerRadius="14"
+                                            IsHitTestVisible="False"/>
+                                    <Border Margin="-1,-0.5,-1,-1.5"
+                                            Background="Transparent"
+                                            BorderBrush="#26000000"
+                                            BorderThickness="1,0.5,1,1.5"
+                                            CornerRadius="12"
+                                            IsHitTestVisible="False"/>
                                     <Border Background="{DynamicResource DgComboPopupSurfaceBrush}"
                                             CornerRadius="11"
-                                            IsHitTestVisible="False">
-                                        <Border.Effect>
-                                            <DropShadowEffect BlurRadius="20"
-                                                              ShadowDepth="6"
-                                                              Direction="270"
-                                                              Opacity="0.38"
-                                                              Color="#000000"/>
-                                        </Border.Effect>
-                                    </Border>
+                                            IsHitTestVisible="False"/>
 
                                     <Border Background="Transparent"
                                             BorderBrush="{DynamicResource DgComboPopupBorderBrush}"

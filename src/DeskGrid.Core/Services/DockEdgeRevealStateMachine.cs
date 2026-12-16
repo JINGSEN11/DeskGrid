@@ -17,13 +17,14 @@ public readonly record struct DockEdgeRevealStep(
     bool StateChanged);
 
 /// <summary>
-/// Deterministic per-monitor state machine governing bottom-edge hotzone reveal
-/// and delayed auto-hide when the Dock is hidden for fullscreen applications.
+/// Deterministic per-monitor state machine governing screen-edge hotzone reveal
+/// and debounced auto-retract when the Dock is auto-hidden by Intellihide or pinned to desktop.
 /// </summary>
 public sealed class DockEdgeRevealStateMachine
 {
     public const int DefaultRevealDwellMs = 135;
-    public const int DefaultHideDelayMs = 350;
+    public const int DefaultHideDelayMs = 250;
+    public const int DefaultDockHitBufferPx = 10;
 
     private readonly int _revealDwellMs;
     private readonly int _hideDelayMs;
@@ -47,6 +48,18 @@ public sealed class DockEdgeRevealStateMachine
         _hideDelayMs = Math.Max(0, hideDelayMs);
     }
 
+    public static bool IsCursorInsideDockArea(
+        PhysicalRect dockVisibleBoundsPx,
+        int cursorX,
+        int cursorY,
+        int bufferPx = DefaultDockHitBufferPx)
+    {
+        if (dockVisibleBoundsPx.IsEmpty)
+            return false;
+
+        return dockVisibleBoundsPx.Expand(bufferPx).Contains(cursorX, cursorY);
+    }
+
     public void Reset(bool isFullscreenHidden = false)
     {
         _edgeEnterTimestampMs = null;
@@ -54,6 +67,19 @@ public sealed class DockEdgeRevealStateMachine
         State = isFullscreenHidden
             ? DockEdgeRevealVisualState.FullscreenHidden
             : DockEdgeRevealVisualState.Normal;
+    }
+
+    /// <summary>
+    /// Enters <see cref="DockEdgeRevealVisualState.TemporarilyRevealed"/> directly when
+    /// Smart Auto-Hide becomes active while an interactive overlay (e.g., Control Center)
+    /// is currently open on the Dock, so the Dock remains visible until the overlay closes
+    /// and the cursor leaves the Dock area.
+    /// </summary>
+    public void HoldTemporarilyRevealed()
+    {
+        _edgeEnterTimestampMs = null;
+        _dockLeaveTimestampMs = null;
+        State = DockEdgeRevealVisualState.TemporarilyRevealed;
     }
 
     /// <summary>
