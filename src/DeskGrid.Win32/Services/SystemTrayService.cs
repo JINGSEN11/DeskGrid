@@ -9,9 +9,16 @@ namespace DeskGrid.Win32.Services;
 /// Interacts with Windows 11 22H2+ (XAML Islands) and Windows 10 native system tray overflow
 /// panels using built-in WPF UI Automation and Win32 P/Invoke (zero third-party NuGet dependencies).
 /// </summary>
-public sealed class SystemTrayService
+public sealed class SystemTrayService : IDisposable
 {
     private const int HitMarginPx = 10;
+
+    private readonly object _watchLock = new();
+    private readonly List<nint> _watchHooks = [];
+    private NativeMethods.WinEventDelegate? _watchDelegate;
+    private Action? _onOverflowStateChanged;
+    private volatile nint _trackedOverflowHwnd;
+    private bool _disposed;
 
     private static readonly string[] OverflowAndPopupClasses =
     [
@@ -46,6 +53,116 @@ public sealed class SystemTrayService
         "system tray overflow"
     ];
 
+    /// <summary>
+    /// Starts a short-lived WinEventHook watch (must be called on the UI message-loop thread)
+    /// for foreground focus changes and overflow window hide/destroy/cloak events.
+    /// Must be stopped via <see cref="StopOverflowWatch"/> as soon as the overflow closes.
+    /// </summary>
+    public void StartOverflowWatch(Action onOverflowStateChanged)
+    {
+        ArgumentNullException.ThrowIfNull(onOverflowStateChanged);
+
+        lock (_watchLock)
+        {
+            if (_disposed)
+                return;
+
+            StopOverflowWatchLocked();
+
+            _onOverflowStateChanged = onOverflowStateChanged;
+            _trackedOverflowHwnd = FindVisibleOverflowWindow();
+            _watchDelegate = OnOverflowWinEvent;
+
+            RegisterWatchHookLocked(NativeMethods.EVENT_SYSTEM_FOREGROUND, NativeMethods.EVENT_SYSTEM_FOREGROUND);
+            RegisterWatchHookLocked(NativeMethods.EVENT_OBJECT_DESTROY, NativeMethods.EVENT_OBJECT_HIDE);
+            RegisterWatchHookLocked(NativeMethods.EVENT_OBJECT_CLOAKED, NativeMethods.EVENT_OBJECT_CLOAKED);
+        }
+    }
+
+    /// <summary>
+    /// Immediately unhooks all short-lived overflow WinEventHooks so zero background hooks remain
+    /// once the native tray overflow panel closes.
+    /// </summary>
+    public void StopOverflowWatch()
+    {
+        lock (_watchLock)
+        {
+            StopOverflowWatchLocked();
+        }
+    }
+
+    private void RegisterWatchHookLocked(uint minEvent, uint maxEvent)
+    {
+        if (_watchDelegate is null)
+            return;
+
+        var hook = NativeMethods.SetWinEventHook(
+            minEvent,
+            maxEvent,
+            0,
+            _watchDelegate,
+            0,
+            0,
+            NativeMethods.WINEVENT_OUTOFCONTEXT | NativeMethods.WINEVENT_SKIPOWNPROCESS);
+        if (hook != 0)
+            _watchHooks.Add(hook);
+    }
+
+    private void StopOverflowWatchLocked()
+    {
+        foreach (var hook in _watchHooks)
+        {
+            if (hook != 0)
+                NativeMethods.UnhookWinEvent(hook);
+        }
+        _watchHooks.Clear();
+        _watchDelegate = null;
+        _onOverflowStateChanged = null;
+        _trackedOverflowHwnd = 0;
+    }
+
+    private void OnOverflowWinEvent(
+        nint hWinEventHook,
+        uint eventType,
+        nint hwnd,
+        int idObject,
+        int idChild,
+        uint dwEventThread,
+        uint dwmsEventTime)
+    {
+        if (_disposed || hwnd == 0 || idObject != 0 || idChild != 0)
+            return;
+
+        var callback = _onOverflowStateChanged;
+        if (callback is null)
+            return;
+
+        if (eventType == NativeMethods.EVENT_SYSTEM_FOREGROUND)
+        {
+            callback();
+            return;
+        }
+
+        // For HIDE / DESTROY / CLOAKED events, only signal when the affected HWND is our
+        // tracked overflow flyout or a known native tray overflow/popup window class.
+        var tracked = _trackedOverflowHwnd;
+        if (tracked != 0 && hwnd == tracked)
+        {
+            callback();
+            return;
+        }
+
+        var cls = NativeMethods.GetWindowClassName(hwnd);
+        foreach (var popupClass in OverflowAndPopupClasses)
+        {
+            if (cls.Equals(popupClass, StringComparison.OrdinalIgnoreCase))
+            {
+                callback();
+                return;
+            }
+        }
+    }
+
     public bool IsOverflowWindowVisible() => FindVisibleOverflowWindow() != 0;
 
     public nint FindVisibleOverflowWindow()
@@ -53,12 +170,18 @@ public sealed class SystemTrayService
         // Win11 22H2+ XAML Islands overflow flyout
         var win11 = NativeMethods.FindWindow("TopLevelWindowForOverflowXamlIsland", null);
         if (IsWindowVisiblyShown(win11))
+        {
+            _trackedOverflowHwnd = win11;
             return win11;
+        }
 
         // Win10 / legacy overflow flyout
         var win10 = NativeMethods.FindWindow("NotifyIconOverflowWindow", null);
         if (IsWindowVisiblyShown(win10))
+        {
+            _trackedOverflowHwnd = win10;
             return win10;
+        }
 
         return 0;
     }
@@ -66,12 +189,13 @@ public sealed class SystemTrayService
     /// <summary>
     /// Asynchronously triggers the Windows native hidden-icons overflow flyout on a background thread
     /// so UI Automation COM calls never block the WPF UI dispatcher, then repositions it to the
-    /// clicked Dock's monitor/button coordinates.
+    /// clicked Dock's monitor/button coordinates when supported by Explorer.
     /// </summary>
     public Task<bool> TryOpenOverflowAsync(
         int initialDelayMs = 0,
         SystemTrayOverflowAnchor? anchor = null,
-        Func<bool>? onNeedSilentTaskbarWake = null)
+        Func<bool>? onNeedSilentTaskbarWake = null,
+        Func<bool>? isSessionStillActive = null)
     {
         return Task.Run(async () =>
         {
@@ -79,6 +203,9 @@ public sealed class SystemTrayService
             {
                 if (initialDelayMs > 0)
                     await Task.Delay(initialDelayMs).ConfigureAwait(false);
+
+                if (isSessionStillActive is not null && !isSessionStillActive())
+                    return false;
 
                 var overflowHwnd = FindVisibleOverflowWindow();
                 if (overflowHwnd != 0)
@@ -91,6 +218,8 @@ public sealed class SystemTrayService
                 if (TryInvokeChevronButton(requireVisibleShellTray: false))
                 {
                     overflowHwnd = await WaitForOverflowWindowAsync(timeoutMs: 160).ConfigureAwait(false);
+                    if (isSessionStillActive is not null && !isSessionStillActive())
+                        return false;
                     if (overflowHwnd != 0)
                     {
                         await RepositionOverflowWindowAsync(overflowHwnd, anchor).ConfigureAwait(false);
@@ -98,14 +227,22 @@ public sealed class SystemTrayService
                     }
                 }
 
+                if (isSessionStillActive is not null && !isSessionStillActive())
+                    return false;
+
                 // Attempt 2: some Win11 XAML builds require Shell_TrayWnd to be momentarily shown
                 // before the chevron InvokePattern or Win+B materializes the overflow flyout.
                 if (onNeedSilentTaskbarWake is not null && onNeedSilentTaskbarWake())
                 {
                     await Task.Delay(60).ConfigureAwait(false);
+                    if (isSessionStillActive is not null && !isSessionStillActive())
+                        return false;
+
                     if (TryInvokeChevronButton(requireVisibleShellTray: true) || TryOpenViaKeyboardFallback())
                     {
                         overflowHwnd = await WaitForOverflowWindowAsync(timeoutMs: 360).ConfigureAwait(false);
+                        if (isSessionStillActive is not null && !isSessionStillActive())
+                            return false;
                         if (overflowHwnd != 0)
                         {
                             await RepositionOverflowWindowAsync(overflowHwnd, anchor).ConfigureAwait(false);
@@ -115,6 +252,9 @@ public sealed class SystemTrayService
 
                     return false;
                 }
+
+                if (isSessionStillActive is not null && !isSessionStillActive())
+                    return false;
 
                 // Taskbar already visible: fall back to Win+B -> Space if UIA missed the chevron.
                 if (TryOpenViaKeyboardFallback())
@@ -152,12 +292,24 @@ public sealed class SystemTrayService
         return FindVisibleOverflowWindow();
     }
 
+    /// <summary>
+    /// Attempts to anchor the native overflow flyout near the clicked Dock button (including on
+    /// secondary monitors).
+    /// Note on Windows 11 XAML Island constraints: <c>TopLevelWindowForOverflowXamlIsland</c> is
+    /// owned/anchored by Explorer's primary <c>Shell_TrayWnd</c>. On multi-monitor or mixed-DPI
+    /// setups, Explorer's XAML Island layout pass may reject cross-monitor <c>SetWindowPos</c> or
+    /// snap the flyout back to the primary taskbar. To avoid visible flicker, spurious dismissal,
+    /// or abnormal occlusion, we check whether the first move took effect and perform at most one
+    /// 60ms post-animation settle correction (never looping against Explorer).
+    /// </summary>
     private static async Task RepositionOverflowWindowAsync(nint overflowHwnd, SystemTrayOverflowAnchor? anchor)
     {
         if (overflowHwnd == 0 || anchor is null)
             return;
 
-        ApplyOverflowPosition(overflowHwnd, anchor.Value);
+        var firstMoveAccepted = ApplyOverflowPosition(overflowHwnd, anchor.Value);
+        if (!firstMoveAccepted)
+            return;
 
         // Explorer's Win11 XAML flyout entrance can snap back to the primary taskbar on frame 1;
         // verify once after a short settle delay without looping (avoiding flicker).
@@ -173,13 +325,16 @@ public sealed class SystemTrayService
         }
     }
 
-    private static void ApplyOverflowPosition(nint overflowHwnd, SystemTrayOverflowAnchor anchor)
+    private static bool ApplyOverflowPosition(nint overflowHwnd, SystemTrayOverflowAnchor anchor)
     {
-        if (!NativeMethods.GetWindowRect(overflowHwnd, out var rc) || rc.Width <= 10 || rc.Height <= 10)
-            return;
+        if (!NativeMethods.GetWindowRect(overflowHwnd, out var beforeRc) || beforeRc.Width <= 10 || beforeRc.Height <= 10)
+            return false;
 
-        var target = SystemTrayPeekStateMachine.CalculateOverflowPlacement(anchor, rc.Width, rc.Height);
-        NativeMethods.SetWindowPos(
+        var target = SystemTrayPeekStateMachine.CalculateOverflowPlacement(anchor, beforeRc.Width, beforeRc.Height);
+        if (Math.Abs(beforeRc.Left - target.X) <= 4 && Math.Abs(beforeRc.Top - target.Y) <= 4)
+            return true;
+
+        var moved = NativeMethods.SetWindowPos(
             overflowHwnd,
             0,
             target.X,
@@ -187,14 +342,29 @@ public sealed class SystemTrayService
             0,
             0,
             NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+        if (!moved)
+            return false;
+
+        // If Explorer's Win11 XAML Island synchronously blocked the cross-monitor move (rect unchanged),
+        // do not retry and fight Explorer to avoid flicker or abnormal Z-order/occlusion artifacts.
+        if (NativeMethods.GetWindowRect(overflowHwnd, out var afterRc))
+        {
+            var stayedPut = Math.Abs(afterRc.Left - beforeRc.Left) <= 2 && Math.Abs(afterRc.Top - beforeRc.Top) <= 2;
+            if (stayedPut)
+                return false;
+        }
+
+        return true;
     }
 
     /// <summary>
     /// Safely dismisses the Windows native hidden-icons overflow flyout without destroying Explorer's host window.
+    /// Prefers VK_ESCAPE when the overflow already holds foreground focus so we avoid unnecessarily
+    /// re-invoking Shell_TrayWnd's chevron (which would wake the hidden taskbar on Windows 11).
     /// </summary>
     public Task TryCloseOverflowAsync()
     {
-        return Task.Run(() =>
+        return Task.Run(async () =>
         {
             try
             {
@@ -202,16 +372,21 @@ public sealed class SystemTrayService
                 if (overflowHwnd == 0)
                     return;
 
-                // Prefer invoking the native chevron toggle cleanly first
-                if (TryInvokeChevronButton(requireVisibleShellTray: false))
-                    return;
-
-                // Safe fallback: if overflow currently holds focus, send Escape to collapse it cleanly
-                if (NativeMethods.GetForegroundWindow() == overflowHwnd)
+                var fg = NativeMethods.GetForegroundWindow();
+                var fgRoot = fg != 0 ? NativeMethods.GetAncestor(fg, NativeMethods.GA_ROOT) : 0;
+                if (fg == overflowHwnd || fgRoot == overflowHwnd)
                 {
                     NativeMethods.keybd_event(NativeMethods.VK_ESCAPE, 0, 0, 0);
                     NativeMethods.keybd_event(NativeMethods.VK_ESCAPE, 0, NativeMethods.KEYEVENTF_KEYUP, 0);
+
+                    await Task.Delay(50).ConfigureAwait(false);
+                    if (!IsWindowVisiblyShown(overflowHwnd))
+                        return;
                 }
+
+                // Fallback: invoke the native chevron toggle cleanly if Escape did not collapse it
+                if (TryInvokeChevronButton(requireVisibleShellTray: false))
+                    return;
             }
             catch (Exception ex)
             {
@@ -227,14 +402,25 @@ public sealed class SystemTrayService
         var shellTrayHwnd = includeShellTaskbar ? NativeMethods.FindWindow("Shell_TrayWnd", null) : 0;
 
         var isContextMenuOpen = DetectOpenContextMenu();
-        var isForegroundInTray = IsForegroundWindowInTrayOrPopup(shellTrayHwnd, overflowHwnd, includeShellTaskbar);
+        var fg = NativeMethods.GetForegroundWindow();
+        var isForegroundInTray = fg != 0 && IsTrayOrPopupWindow(fg, shellTrayHwnd, overflowHwnd, includeShellTaskbar);
         var isCursorOverTray = IsCursorOverTaskbarOrOverflow(shellTrayHwnd, overflowHwnd);
+        var isForegroundExternal = false;
+
+        if (fg != 0 && !isForegroundInTray && !isContextMenuOpen && !IsOwnProcessWindow(fg))
+        {
+            var isFgShellTaskbar = IsShellTaskbarWindow(fg);
+            // Focus moved to desktop (Progman/WorkerW) or another app window, OR in hidden-taskbar
+            // mode the overflow closed and Explorer bounced focus back onto the woken Shell_TrayWnd.
+            isForegroundExternal = !isFgShellTaskbar || (!includeShellTaskbar && !isOverflowVisible);
+        }
 
         return new SystemTrayPeekObservation(
             IsOverflowVisible: isOverflowVisible,
             IsForegroundInTrayOrPopup: isForegroundInTray,
             IsContextMenuOpen: isContextMenuOpen,
-            IsCursorOverTaskbarOrOverflow: isCursorOverTray);
+            IsCursorOverTaskbarOrOverflow: isCursorOverTray,
+            IsForegroundExternalWindow: isForegroundExternal);
     }
 
     public bool IsPointInsideTrayOrPopup(int screenX, int screenY, bool includeShellTaskbar = true)
@@ -449,13 +635,35 @@ public sealed class SystemTrayService
         return false;
     }
 
-    private static bool IsForegroundWindowInTrayOrPopup(nint shellTrayHwnd, nint overflowHwnd, bool includeShellTaskbar)
+    private static bool IsOwnProcessWindow(nint hwnd)
     {
-        var fg = NativeMethods.GetForegroundWindow();
-        if (fg == 0)
+        if (hwnd == 0)
             return false;
 
-        return IsTrayOrPopupWindow(fg, shellTrayHwnd, overflowHwnd, includeShellTaskbar);
+        NativeMethods.GetWindowThreadProcessId(hwnd, out var pid);
+        return pid == (uint)Environment.ProcessId;
+    }
+
+    private static bool IsShellTaskbarWindow(nint hwnd)
+    {
+        if (hwnd == 0)
+            return false;
+
+        if (MatchesShellTaskbarClass(NativeMethods.GetWindowClassName(hwnd)))
+            return true;
+
+        var root = NativeMethods.GetAncestor(hwnd, NativeMethods.GA_ROOT);
+        return root != 0 && root != hwnd && MatchesShellTaskbarClass(NativeMethods.GetWindowClassName(root));
+    }
+
+    private static bool MatchesShellTaskbarClass(string cls)
+    {
+        foreach (var taskbarClass in ShellTaskbarClasses)
+        {
+            if (cls.Equals(taskbarClass, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
     }
 
     private static bool IsTrayOrPopupWindow(nint hwnd, nint shellTrayHwnd, nint overflowHwnd, bool includeShellTaskbar)
@@ -479,9 +687,24 @@ public sealed class SystemTrayService
         }
 
         // Never treat DeskGrid's own windows (DockWindow / DesktopBoxWindow) as native tray popups.
-        NativeMethods.GetWindowThreadProcessId(hwnd, out var pid);
-        if (pid == (uint)Environment.ProcessId)
+        if (IsOwnProcessWindow(hwnd))
             return false;
+
+        // Check root window class BEFORE generic substring heuristics so child windows of
+        // Shell_TrayWnd (e.g. TrayNotifyWnd / XAML input hosts) never falsely keep a hidden-taskbar
+        // Peek session alive via the "Tray" substring match.
+        if (root != 0 && root != hwnd)
+        {
+            var rootCls = NativeMethods.GetWindowClassName(root);
+            if (MatchesShellTaskbarClass(rootCls))
+                return includeShellTaskbar;
+
+            foreach (var nonTrayClass in NonTrayWindowClasses)
+            {
+                if (rootCls.Equals(nonTrayClass, StringComparison.OrdinalIgnoreCase))
+                    return false;
+            }
+        }
 
         var cls = NativeMethods.GetWindowClassName(hwnd);
         foreach (var nonTrayClass in NonTrayWindowClasses)
@@ -496,11 +719,8 @@ public sealed class SystemTrayService
                 return true;
         }
 
-        foreach (var taskbarClass in ShellTaskbarClasses)
-        {
-            if (cls.Equals(taskbarClass, StringComparison.OrdinalIgnoreCase))
-                return includeShellTaskbar;
-        }
+        if (MatchesShellTaskbarClass(cls))
+            return includeShellTaskbar;
 
         // Recognize custom-drawn tray context menus & flyouts (WeChat, QQ, Steam, Electron, Qt, WinUI)
         if (cls.Contains("Menu", StringComparison.OrdinalIgnoreCase) ||
@@ -547,5 +767,17 @@ public sealed class SystemTrayService
                x <= rc.Right + marginPx &&
                y >= rc.Top - marginPx &&
                y <= rc.Bottom + marginPx;
+    }
+
+    public void Dispose()
+    {
+        lock (_watchLock)
+        {
+            if (_disposed)
+                return;
+
+            _disposed = true;
+            StopOverflowWatchLocked();
+        }
     }
 }

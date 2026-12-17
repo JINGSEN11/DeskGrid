@@ -5,7 +5,7 @@
 **面向 Windows 11（兼顾 Windows 10）的开源轻量桌面整理助手与增强型 Fluent Dock 栏**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-v0.3.6-0A84FF)](https://github.com/JINGSEN11/DeskGrid/releases)
+[![Version](https://img.shields.io/badge/Version-v0.3.7-0A84FF)](https://github.com/JINGSEN11/DeskGrid/releases)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2011%20%7C%2010-0078D4?logo=windows)](https://www.microsoft.com/windows)
 [![.NET](https://img.shields.io/badge/.NET-10.0%20LTS-512BD4?logo=dotnet)](https://dotnet.microsoft.com/)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero%203rd--Party-success)](#技术特点)
@@ -51,6 +51,12 @@
 - **Win11 25H2 隐藏加固与安全退出恢复**：支持彻底隐藏 Windows 原生任务栏（适配 Win11 25H2 Build 26200 消除底部残影），通过系统托盘或设置页左下角「**安全退出**」关闭时自动恢复系统原生任务栏与桌面图标（同时保留用户的隐藏偏好供下次启动恢复），异常崩溃重启亦会自动检测并恢复。
 
 ## 版本更新日志
+
+### v0.3.7
+- **新增**：全新自绘毛玻璃系统托盘弹窗（`SystemTrayPopupWindow`），通过后台按需扫描 `Shell_TrayWnd` 与 `TopLevelWindowForOverflowXamlIsland` 双 `DesktopWindowContentBridge` 实现零唤醒枚举与多屏/混合 DPI 精准锚定；支持结合 `NotifyIconSettings`、`KnownFolder`、进程元数据与 48 项有界 LRU `IconSnapshot` 解码渲染高清图标，并为百度网盘等动态纯状态 Tooltip（如「同步成功」）补充存在性校验兜底；提供冷启动降级展示与右上角「原生托盘」逃生舱，失焦即异步销毁原生 HWND 与亚克力表面严守 ~20MB 静置内存。
+- **新增**：自绘托盘支持左键零唤醒单击 / 180ms 区分双击激活主窗口、自绘毛玻璃右键菜单（激活主窗口、触发原生右键菜单、打开程序所在位置、带系统安全守卫的结束进程），并在 480ms 短窗口内自动捕获与单次无闪烁拉回飞偏的原生右键菜单（独立 60ms 光标复位、排除 `SysShadow`、动态吸纳合法外部前台 PID、UIPI `ERROR_ACCESS_DENIED` 静默安全退出），DeskGrid 自身托盘项直接在鼠标处原地直出。
+- **新增**：多屏副屏 Win（开始菜单）按钮定向弹出——新增 `StartMenuTaskbarMatcher` 按目标显示器 `HMONITOR` / 物理重叠匹配对应任务栏并直接调用副屏 `StartButton` 的 `TogglePattern.Toggle()`，在隐藏原生任务栏状态下无闪烁定向弹出在副屏，无副屏任务栏时平滑降级回 `VK_LWIN`。
+- **修复**：原生托盘关闭防反弹隐藏修复，引入 `SystemTrayTaskbarRecoveryCoordinator` 与短生命周期 `SetWinEventHook`，关闭后立即及 150ms / 400ms 分段补刀重隐藏原生任务栏并恢复主屏 Dock 置顶。
 
 ### v0.3.6
 - **升级**：Dock **智能避让（Intellihide）** 全面升级为基于 `DWMWA_EXTENDED_FRAME_BOUNDS` 的同屏可见窗口区域重叠检测，全面覆盖左右分屏（Snap）、四分屏、窗口拖底与全屏/最大化；自动过滤桌面壳层、任务栏及 IDE 浮窗气泡，修复碰底临时呼出后 250ms 自动回落及弹出层关闭后鼠标静止不回落的问题。

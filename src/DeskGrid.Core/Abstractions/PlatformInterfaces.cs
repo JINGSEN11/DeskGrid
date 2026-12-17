@@ -32,6 +32,8 @@ public interface ITaskbarService : IDisposable
     void SetTaskbarHidden(bool hidden);
     bool BeginTemporaryTrayPeek();
     void EndTemporaryTrayPeek();
+    bool RehideTaskbarIfHidden();
+    bool RehideVisibleTaskbarsIfHidden();
     void RestoreTaskbar();
     void RestoreIfHidden();
     void RecoverFromCrashIfNeeded();

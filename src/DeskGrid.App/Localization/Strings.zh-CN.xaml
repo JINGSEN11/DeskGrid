@@ -114,4 +114,17 @@
     <sys:String x:Key="StrCcSmartAutoHideSubtitleOff">始终显示底部 Dock</sys:String>
     <sys:String x:Key="StrCcSmartAutoHideTooltip">窗口重叠、分屏或全屏时自动隐藏底部 Dock 栏</sys:String>
 
+    <!-- 自绘毛玻璃系统托盘弹窗（简体中文） -->
+    <sys:String x:Key="StrTrayPopupTitle">系统托盘</sys:String>
+    <sys:String x:Key="StrTrayPopupNativeButton">原生托盘</sys:String>
+    <sys:String x:Key="StrTrayPopupNativeTooltip">展开 Windows 系统原生托盘溢出面板</sys:String>
+    <sys:String x:Key="StrTrayPopupLoading">正在加载托盘图标...</sys:String>
+    <sys:String x:Key="StrTrayPopupEmpty">当前暂无后台托盘图标</sys:String>
+    <sys:String x:Key="StrTrayPopupColdStartHint">系统溢出区尚未初始化，点击右上角「原生托盘」展开一次即可获取完整列表</sys:String>
+    <sys:String x:Key="StrTrayMenuActivateWindow">打开 / 激活主窗口</sys:String>
+    <sys:String x:Key="StrTrayMenuNativeContextMenu">触发原生右键菜单</sys:String>
+    <sys:String x:Key="StrTrayMenuOpenFileLocation">打开程序所在位置</sys:String>
+    <sys:String x:Key="StrTrayMenuEndProcess">结束进程</sys:String>
+    <sys:String x:Key="StrTrayFallbackItemName">后台托盘项</sys:String>
+
 </ResourceDictionary>

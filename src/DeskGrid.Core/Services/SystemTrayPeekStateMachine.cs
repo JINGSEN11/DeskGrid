@@ -23,7 +23,12 @@ public readonly record struct SystemTrayPeekObservation(
     bool IsOverflowVisible,
     bool IsForegroundInTrayOrPopup,
     bool IsContextMenuOpen,
-    bool IsCursorOverTaskbarOrOverflow);
+    bool IsCursorOverTaskbarOrOverflow,
+    bool IsForegroundExternalWindow = false);
+
+public readonly record struct SystemTrayToggleDecision(
+    SystemTrayPeekAction Action,
+    long SessionGeneration);
 
 public readonly record struct PhysicalPoint(int X, int Y);
 
@@ -51,6 +56,8 @@ public sealed class SystemTrayPeekStateMachine
     private DateTime _openedUtc = DateTime.MinValue;
     private DateTime _lastDismissedUtc = DateTime.MinValue;
     private DateTime? _outsideSinceUtc;
+    private bool _hasObservedOverflowVisible;
+    private bool _hasObservedTrayFocus;
 
     public SystemTrayPeekStateMachine(
         double debounceMs = DefaultDebounceMs,
@@ -96,6 +103,8 @@ public sealed class SystemTrayPeekStateMachine
 
         _openedUtc = nowUtc;
         _outsideSinceUtc = null;
+        _hasObservedOverflowVisible = false;
+        _hasObservedTrayFocus = false;
 
         if (isTaskbarHiddenByApp)
         {
@@ -108,7 +117,7 @@ public sealed class SystemTrayPeekStateMachine
     }
 
     /// <summary>
-    /// Evaluates periodic tray/focus observations while Peek or OverflowOnly is active.
+    /// Evaluates periodic or WinEvent-driven tray/focus observations while Peek or OverflowOnly is active.
     /// Returns true when the active session should terminate (and re-hide taskbar / restore Dock if peeking).
     /// </summary>
     public bool EvaluateTick(SystemTrayPeekObservation observation, DateTime nowUtc)
@@ -116,8 +125,17 @@ public sealed class SystemTrayPeekStateMachine
         if (State == SystemTrayPeekState.Idle)
             return false;
 
+        if (observation.IsOverflowVisible)
+            _hasObservedOverflowVisible = true;
+        if (observation.IsForegroundInTrayOrPopup)
+            _hasObservedTrayFocus = true;
+
+        var hasObservedSessionReady = _hasObservedOverflowVisible || _hasObservedTrayFocus;
+
         // Allow native taskbar and Win11 XAML overflow flyout time to appear & acquire focus.
-        if (_openedUtc != DateTime.MinValue)
+        // Once the overflow has already materialized and then closed/lost focus, do not stall for
+        // the remainder of the open grace window.
+        if (!hasObservedSessionReady && _openedUtc != DateTime.MinValue)
         {
             var sinceOpenMs = (nowUtc - _openedUtc).TotalMilliseconds;
             if (sinceOpenMs >= 0.0 && sinceOpenMs < _openGraceMs)
@@ -129,7 +147,14 @@ public sealed class SystemTrayPeekStateMachine
 
         if (State == SystemTrayPeekState.OverflowOnly)
         {
-            if (observation.IsOverflowVisible || observation.IsContextMenuOpen)
+            if (observation.IsContextMenuOpen)
+            {
+                _outsideSinceUtc = null;
+                return false;
+            }
+
+            if (observation.IsOverflowVisible &&
+                !(hasObservedSessionReady && observation.IsForegroundExternalWindow && !observation.IsForegroundInTrayOrPopup))
             {
                 _outsideSinceUtc = null;
                 return false;
@@ -139,11 +164,32 @@ public sealed class SystemTrayPeekStateMachine
             return true;
         }
 
-        // PeekingTaskbar: remain visible while overflow is open, a tray menu/popup is open,
-        // focus is on taskbar/tray popup, or cursor hovers over taskbar/overflow so the user can
-        // freely move between overflow icons and pinned taskbar tray icons.
+        // PeekingTaskbar: if the overflow already appeared/focused and has now closed while focus
+        // moved away to desktop/another app (or back to hidden Shell_TrayWnd), dismiss immediately
+        // so Explorer's woken Shell_TrayWnd can be re-hidden with zero lag.
+        if (hasObservedSessionReady &&
+            !observation.IsOverflowVisible &&
+            !observation.IsContextMenuOpen &&
+            !observation.IsForegroundInTrayOrPopup &&
+            !observation.IsCursorOverTaskbarOrOverflow &&
+            observation.IsForegroundExternalWindow)
+        {
+            TransitionToIdle(nowUtc);
+            return true;
+        }
+
+        // If the user explicitly focused an external window/desktop after the overflow opened
+        // (even if Win11 XAML Island leaves TopLevelWindowForOverflowXamlIsland transiently visible/uncloaked),
+        // treat the session as unfocused so it exits after externalBlurDelayMs instead of leaking forever.
+        var overflowStillEngaged =
+            observation.IsOverflowVisible &&
+            !(hasObservedSessionReady &&
+              observation.IsForegroundExternalWindow &&
+              !observation.IsForegroundInTrayOrPopup &&
+              !observation.IsContextMenuOpen);
+
         var isEngaged =
-            observation.IsOverflowVisible ||
+            overflowStillEngaged ||
             observation.IsContextMenuOpen ||
             observation.IsForegroundInTrayOrPopup ||
             observation.IsCursorOverTaskbarOrOverflow;
@@ -277,6 +323,232 @@ public sealed class SystemTrayPeekStateMachine
     {
         State = SystemTrayPeekState.Idle;
         _outsideSinceUtc = null;
+        _hasObservedOverflowVisible = false;
+        _hasObservedTrayFocus = false;
         _lastDismissedUtc = nowUtc;
+    }
+}
+
+/// <summary>
+/// Deterministic coordinator governing the full lifecycle of Dock System Tray invocation:
+/// short-lived overflow monitoring (stopped immediately on dismissal, never resident),
+/// race-safe session generations, immediate Shell_TrayWnd re-hiding + 150ms/400ms anti-rebound
+/// follow-ups, and primary Dock Topmost Z-order restoration when taskbar auto-hide is enabled.
+/// Never hides the taskbar when the user has enabled showing the system taskbar.
+/// </summary>
+public sealed class SystemTrayTaskbarRecoveryCoordinator
+{
+    public static readonly int[] DefaultAntiReboundDelaysMs = [150, 400];
+
+    private readonly SystemTrayPeekStateMachine _stateMachine;
+    private readonly Func<bool> _isTaskbarHiddenByApp;
+    private readonly Action _startMonitoring;
+    private readonly Action _stopMonitoring;
+    private readonly Action _rehideTaskbar;
+    private readonly Action _restorePrimaryDockTopmost;
+    private readonly Action<int, Action> _scheduleDelayed;
+    private readonly int[] _antiReboundDelaysMs;
+
+    private long _sessionGeneration;
+    private long _recoveryGeneration;
+    private bool _isMonitoringActive;
+
+    public SystemTrayTaskbarRecoveryCoordinator(
+        SystemTrayPeekStateMachine stateMachine,
+        Func<bool> isTaskbarHiddenByApp,
+        Action startMonitoring,
+        Action stopMonitoring,
+        Action rehideTaskbar,
+        Action restorePrimaryDockTopmost,
+        Action<int, Action> scheduleDelayed,
+        int[]? antiReboundDelaysMs = null)
+    {
+        _stateMachine = stateMachine ?? throw new ArgumentNullException(nameof(stateMachine));
+        _isTaskbarHiddenByApp = isTaskbarHiddenByApp ?? throw new ArgumentNullException(nameof(isTaskbarHiddenByApp));
+        _startMonitoring = startMonitoring ?? throw new ArgumentNullException(nameof(startMonitoring));
+        _stopMonitoring = stopMonitoring ?? throw new ArgumentNullException(nameof(stopMonitoring));
+        _rehideTaskbar = rehideTaskbar ?? throw new ArgumentNullException(nameof(rehideTaskbar));
+        _restorePrimaryDockTopmost = restorePrimaryDockTopmost ?? throw new ArgumentNullException(nameof(restorePrimaryDockTopmost));
+        _scheduleDelayed = scheduleDelayed ?? throw new ArgumentNullException(nameof(scheduleDelayed));
+        _antiReboundDelaysMs = antiReboundDelaysMs is { Length: > 0 }
+            ? (int[])antiReboundDelaysMs.Clone()
+            : DefaultAntiReboundDelaysMs;
+    }
+
+    public SystemTrayPeekStateMachine StateMachine => _stateMachine;
+    public SystemTrayPeekState State => _stateMachine.State;
+    public bool IsActive => _stateMachine.IsActive;
+    public bool IsPeekingTaskbar => _stateMachine.IsPeekingTaskbar;
+    public bool IsMonitoringActive => _isMonitoringActive;
+    public long CurrentSessionGeneration => _sessionGeneration;
+
+    public SystemTrayToggleDecision HandleToggleClicked(bool isNativeOverflowVisible, DateTime nowUtc)
+    {
+        var isTaskbarHiddenByApp = _isTaskbarHiddenByApp();
+        var action = _stateMachine.DecideToggle(
+            isTaskbarHiddenByApp: isTaskbarHiddenByApp,
+            isNativeOverflowVisible: isNativeOverflowVisible,
+            nowUtc: nowUtc);
+
+        switch (action)
+        {
+            case SystemTrayPeekAction.BeginTaskbarPeekAndOverflow:
+            case SystemTrayPeekAction.OpenOverflowOnly:
+                _recoveryGeneration++;
+                _sessionGeneration++;
+                EnsureMonitoringStarted();
+                return new SystemTrayToggleDecision(action, _sessionGeneration);
+
+            case SystemTrayPeekAction.EndTaskbarPeek:
+            case SystemTrayPeekAction.CloseOverflowOnly:
+                _sessionGeneration++;
+                EnsureMonitoringStopped();
+                return new SystemTrayToggleDecision(action, _sessionGeneration);
+
+            case SystemTrayPeekAction.IgnoreDebounced:
+            case SystemTrayPeekAction.None:
+            default:
+                return new SystemTrayToggleDecision(action, _sessionGeneration);
+        }
+    }
+
+    /// <summary>
+    /// Guards asynchronous silent taskbar wake callbacks so a stale open attempt cannot wake
+    /// Shell_TrayWnd after the tray session has already been dismissed or taskbar settings changed.
+    /// </summary>
+    public bool CanWakeTaskbarForSession(long sessionGeneration) =>
+        sessionGeneration == _sessionGeneration &&
+        _stateMachine.IsPeekingTaskbar &&
+        _isTaskbarHiddenByApp();
+
+    /// <summary>
+    /// Evaluates a WinEvent or short-lived poll observation. When the overflow closes or loses
+    /// focus, immediately stops monitoring and triggers taskbar re-hide + Dock Z-order recovery
+    /// (only when taskbar is configured hidden).
+    /// </summary>
+    public bool HandleObservation(SystemTrayPeekObservation observation, DateTime nowUtc)
+    {
+        if (!_stateMachine.IsActive)
+        {
+            EnsureMonitoringStopped();
+            return false;
+        }
+
+        if (!_stateMachine.EvaluateTick(observation, nowUtc))
+            return false;
+
+        _sessionGeneration++;
+        EnsureMonitoringStopped();
+        ExecuteRecoveryIfTaskbarHidden();
+        return true;
+    }
+
+    /// <summary>
+    /// Handles a global mouse down event outside the overflow/popup and trigger button.
+    /// </summary>
+    public bool HandleExternalClick(
+        DateTime nowUtc,
+        bool isClickInsideTrayOrPopup,
+        bool isClickOnTriggerButton)
+    {
+        if (!_stateMachine.IsActive)
+            return false;
+
+        if (!_stateMachine.NotifyExternalClick(nowUtc, isClickInsideTrayOrPopup, isClickOnTriggerButton))
+            return false;
+
+        _sessionGeneration++;
+        EnsureMonitoringStopped();
+        ExecuteRecoveryIfTaskbarHidden();
+        return true;
+    }
+
+    /// <summary>
+    /// Ends the current session cleanly. Pass <paramref name="suppressTaskbarRehide"/> = true when
+    /// the user is explicitly restoring/showing the system taskbar or during shutdown.
+    /// </summary>
+    public void EndSession(DateTime nowUtc, bool suppressTaskbarRehide = false)
+    {
+        _sessionGeneration++;
+        EnsureMonitoringStopped();
+
+        if (_stateMachine.IsActive)
+            _stateMachine.ForceReset(nowUtc);
+
+        if (suppressTaskbarRehide)
+        {
+            CancelPendingRecovery();
+            return;
+        }
+
+        ExecuteRecoveryIfTaskbarHidden();
+    }
+
+    /// <summary>
+    /// Runs immediate + 150ms/400ms anti-rebound recovery after an asynchronous native overflow close
+    /// finishes, guarded by session generation so rapid re-opens are never disturbed.
+    /// </summary>
+    public void TriggerPostCloseRecovery(long expectedSessionGeneration)
+    {
+        if (expectedSessionGeneration != _sessionGeneration || _stateMachine.IsActive)
+            return;
+
+        ExecuteRecoveryIfTaskbarHidden();
+    }
+
+    /// <summary>
+    /// Cancels any pending 150ms/400ms anti-rebound follow-up checks (e.g. when the user enables
+    /// "Show System Taskbar" or during app shutdown).
+    /// </summary>
+    public void CancelPendingRecovery()
+    {
+        _recoveryGeneration++;
+    }
+
+    private void EnsureMonitoringStarted()
+    {
+        if (_isMonitoringActive)
+            return;
+
+        _isMonitoringActive = true;
+        _startMonitoring();
+    }
+
+    private void EnsureMonitoringStopped()
+    {
+        if (!_isMonitoringActive)
+            return;
+
+        _isMonitoringActive = false;
+        _stopMonitoring();
+    }
+
+    private void ExecuteRecoveryIfTaskbarHidden()
+    {
+        var recoveryGen = ++_recoveryGeneration;
+        if (!_isTaskbarHiddenByApp())
+            return;
+
+        // Immediate pass (0ms): re-hide Shell_TrayWnd / Shell_SecondaryTrayWnd and promote primary Dock
+        _rehideTaskbar();
+        _restorePrimaryDockTopmost();
+
+        // Anti-rebound follow-up passes (150ms, 400ms): counter Explorer's asynchronous taskbar re-show
+        foreach (var delayMs in _antiReboundDelaysMs)
+        {
+            var capturedDelay = Math.Max(1, delayMs);
+            _scheduleDelayed(capturedDelay, () =>
+            {
+                if (recoveryGen != _recoveryGeneration ||
+                    _stateMachine.IsActive ||
+                    !_isTaskbarHiddenByApp())
+                {
+                    return;
+                }
+
+                _rehideTaskbar();
+                _restorePrimaryDockTopmost();
+            });
+        }
     }
 }

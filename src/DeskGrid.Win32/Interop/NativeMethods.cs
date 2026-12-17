@@ -72,6 +72,7 @@ internal static partial class NativeMethods
     public const uint SMTO_ABORTIFHUNG = 0x0002;
 
     public const int SC_MINIMIZE = 0xF020;
+    public const int SC_TASKLIST = 0xF130;
     public const int ICON_SMALL = 0;
     public const int ICON_BIG = 1;
     public const int ICON_SMALL2 = 2;
@@ -108,8 +109,10 @@ internal static partial class NativeMethods
     public const byte VK_SPACE = 0x20;
     public const byte VK_B = 0x42;
     public const byte VK_LWIN = 0x5B;
+    public const byte VK_APPS = 0x5D;
     public const byte VK_D = 0x44;
     public const uint KEYEVENTF_KEYUP = 0x0002;
+    public const int ASFW_ANY = -1;
 
     public const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
     public const int DWMWA_CLOAKED = 14;
@@ -554,6 +557,10 @@ internal static partial class NativeMethods
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool AllowSetForegroundWindow(int dwProcessId);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool IsIconic(nint hWnd);
 
     [DllImport("user32.dll")]
@@ -631,7 +638,7 @@ internal static partial class NativeMethods
     [DllImport("user32.dll")]
     public static extern nint GetAncestor(nint hwnd, uint gaFlags);
 
-    [DllImport("user32.dll")]
+    [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool GetWindowRect(nint hWnd, out RECT lpRect);
 
@@ -689,6 +696,10 @@ internal static partial class NativeMethods
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool GetCursorPos(out POINT lpPoint);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool SetCursorPos(int X, int Y);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -979,6 +990,14 @@ internal static partial class NativeMethods
     public static extern int SHQueryRecycleBin(
         [MarshalAs(UnmanagedType.LPWStr)] string? pszRootPath,
         ref SHQUERYRBINFO pSHQueryRBInfo);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "ExtractIconExW")]
+    public static extern uint ExtractIconEx(
+        string lpszFile,
+        int nIconIndex,
+        nint phiconLarge,
+        nint phiconSmall,
+        uint nIcons);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

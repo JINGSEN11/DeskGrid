@@ -167,21 +167,66 @@ public sealed class TaskbarService : ITaskbarService
 
     /// <summary>
     /// Ends an active temporary tray Peek session and immediately re-hides the Windows taskbar
-    /// along with resuming the hidden enforcement timer.
+    /// (both Shell_TrayWnd and Shell_SecondaryTrayWnd) whenever DeskGrid is hiding the taskbar,
+    /// even if Explorer woke Shell_TrayWnd on its own without BeginTemporaryTrayPeek().
+    /// Never hides the taskbar when the user configured "Show System Taskbar".
     /// </summary>
     public void EndTemporaryTrayPeek()
     {
         lock (_lock)
         {
-            if (!_isTemporaryPeekActive)
+            var wasPeeking = _isTemporaryPeekActive;
+            _isTemporaryPeekActive = false;
+
+            if (!_isHiddenByApp || _disposed)
                 return;
 
-            _isTemporaryPeekActive = false;
-            if (_isHiddenByApp && !_disposed)
+            HideAllTaskbars();
+            if (wasPeeking || _enforceHiddenTimer is null)
+                StartEnforceTimerLocked(initialDelayMs: 400);
+        }
+    }
+
+    /// <summary>
+    /// Immediately re-hides Shell_TrayWnd and Shell_SecondaryTrayWnd when DeskGrid is hiding
+    /// the system taskbar and no temporary tray Peek is currently active (used by 150ms/400ms
+    /// anti-rebound passes after native overflow dismissal).
+    /// </summary>
+    public bool RehideTaskbarIfHidden()
+    {
+        lock (_lock)
+        {
+            if (_disposed || !_isHiddenByApp || _isTemporaryPeekActive)
+                return false;
+
+            HideAllTaskbars();
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Re-hides only currently visible Shell_TrayWnd / Shell_SecondaryTrayWnd windows when
+    /// DeskGrid is hiding the system taskbar and no temporary tray Peek is active.
+    /// Avoids redundant ShowWindow/SetWindowPos churn when all native taskbars remain hidden.
+    /// </summary>
+    public bool RehideVisibleTaskbarsIfHidden()
+    {
+        lock (_lock)
+        {
+            if (_disposed || !_isHiddenByApp || _isTemporaryPeekActive)
+                return false;
+
+            var rehidAny = false;
+            foreach (var hwnd in FindTaskbarWindows())
             {
-                HideAllTaskbars();
-                StartEnforceTimerLocked(initialDelayMs: 150);
+                if (NativeMethods.IsWindowVisible(hwnd))
+                {
+                    HideTaskbarWindow(hwnd);
+                    rehidAny = true;
+                }
             }
+
+            return rehidAny;
         }
     }
 

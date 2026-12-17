@@ -249,6 +249,40 @@ public sealed class DesktopHostService : IDisposable
         }
     }
 
+    /// <summary>
+    /// Re-asserts HWND_TOPMOST (with SWP_SHOWWINDOW | SWP_NOACTIVATE) on a floating DockWindow
+    /// without stealing foreground focus, ensuring it remains visible at the very front of the
+    /// Z-order after Explorer's native system tray overflow closes and wakes/hides Shell_TrayWnd.
+    /// </summary>
+    public static void PromoteDockToTopmost(Window window)
+    {
+        var hwnd = new WindowInteropHelper(window).Handle;
+        if (hwnd == 0 || !NativeMethods.IsWindow(hwnd))
+        {
+            window.Topmost = true;
+            return;
+        }
+
+        DesktopPinnedDockHwnds.TryRemove(hwnd, out _);
+        ConfigureFloatingDockWindow(window);
+
+        var currentOwner = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GWLP_HWNDPARENT);
+        if (currentOwner != 0)
+            NativeMethods.SetWindowLongPtr(hwnd, NativeMethods.GWLP_HWNDPARENT, 0);
+
+        if (!window.Topmost)
+            window.Topmost = true;
+
+        NativeMethods.SetWindowPos(
+            hwnd,
+            NativeMethods.HWND_TOPMOST,
+            0, 0, 0, 0,
+            NativeMethods.SWP_NOMOVE |
+            NativeMethods.SWP_NOSIZE |
+            NativeMethods.SWP_NOACTIVATE |
+            NativeMethods.SWP_SHOWWINDOW);
+    }
+
     public static void DetachDockLayerHook(Window window)
     {
         var hwnd = new WindowInteropHelper(window).Handle;

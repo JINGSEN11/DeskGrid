@@ -481,6 +481,194 @@ public sealed class ControlCenterAndFocusModeTests
     }
 
     [TestFact]
+    public void SystemTrayRecoveryCoordinator_HiddenTaskbar_OverflowCloseAndBlur_RehidesImmediatelyAndAt150ms400msAndRestoresDockTopmost()
+    {
+        var isTaskbarHidden = true;
+        var monitorStarts = 0;
+        var monitorStops = 0;
+        var rehideCalls = 0;
+        var restoreDockCalls = 0;
+        var scheduled = new List<(int DelayMs, Action Callback)>();
+
+        var sm = new SystemTrayPeekStateMachine(debounceMs: 250, openGraceMs: 700, externalBlurDelayMs: 220);
+        var coordinator = new SystemTrayTaskbarRecoveryCoordinator(
+            sm,
+            isTaskbarHiddenByApp: () => isTaskbarHidden,
+            startMonitoring: () => monitorStarts++,
+            stopMonitoring: () => monitorStops++,
+            rehideTaskbar: () => rehideCalls++,
+            restorePrimaryDockTopmost: () => restoreDockCalls++,
+            scheduleDelayed: (delayMs, cb) => scheduled.Add((delayMs, cb)));
+
+        var t0 = new DateTime(2026, 12, 17, 10, 0, 0, DateTimeKind.Utc);
+
+        // 1. Taskbar hidden -> click Dock tray button -> enters PeekingTaskbar & starts short-lived monitor
+        var openDecision = coordinator.HandleToggleClicked(isNativeOverflowVisible: false, t0);
+        AssertEx.Equal(SystemTrayPeekAction.BeginTaskbarPeekAndOverflow, openDecision.Action);
+        AssertEx.Equal(SystemTrayPeekState.PeekingTaskbar, coordinator.State);
+        AssertEx.True(coordinator.IsMonitoringActive);
+        AssertEx.Equal(1, monitorStarts);
+        AssertEx.Equal(0, monitorStops);
+        AssertEx.True(coordinator.CanWakeTaskbarForSession(openDecision.SessionGeneration));
+
+        // 2. Overflow opens & gains focus -> stays active, no premature re-hide
+        AssertEx.False(coordinator.HandleObservation(
+            new SystemTrayPeekObservation(
+                IsOverflowVisible: true,
+                IsForegroundInTrayOrPopup: true,
+                IsContextMenuOpen: false,
+                IsCursorOverTaskbarOrOverflow: true,
+                IsForegroundExternalWindow: false),
+            t0.AddMilliseconds(80)));
+        AssertEx.Equal(0, rehideCalls);
+        AssertEx.Equal(0, restoreDockCalls);
+
+        // 3. Overflow closes & focus moves to desktop/external window (even within 700ms grace period)
+        //    -> immediately stops monitoring, re-hides taskbar + restores Dock Topmost at 0ms, and schedules 150ms & 400ms checks
+        AssertEx.True(coordinator.HandleObservation(
+            new SystemTrayPeekObservation(
+                IsOverflowVisible: false,
+                IsForegroundInTrayOrPopup: false,
+                IsContextMenuOpen: false,
+                IsCursorOverTaskbarOrOverflow: false,
+                IsForegroundExternalWindow: true),
+            t0.AddMilliseconds(320)));
+
+        AssertEx.Equal(SystemTrayPeekState.Idle, coordinator.State);
+        AssertEx.False(coordinator.IsMonitoringActive, "Short-lived monitor must stop immediately once overflow closes.");
+        AssertEx.Equal(1, monitorStops);
+        AssertEx.False(coordinator.CanWakeTaskbarForSession(openDecision.SessionGeneration), "Stale open session must not wake taskbar after dismissal.");
+        AssertEx.Equal(1, rehideCalls, "Taskbar must re-hide immediately (0ms) on overflow dismissal.");
+        AssertEx.Equal(1, restoreDockCalls, "Primary Dock Topmost Z-order must restore immediately (0ms).");
+        AssertEx.Equal(2, scheduled.Count, "Must schedule exactly two anti-rebound follow-ups (150ms and 400ms).");
+        AssertEx.Equal(150, scheduled[0].DelayMs);
+        AssertEx.Equal(400, scheduled[1].DelayMs);
+
+        // Execute 150ms and 400ms anti-rebound follow-ups
+        scheduled[0].Callback();
+        AssertEx.Equal(2, rehideCalls);
+        AssertEx.Equal(2, restoreDockCalls);
+        scheduled[1].Callback();
+        AssertEx.Equal(3, rehideCalls);
+        AssertEx.Equal(3, restoreDockCalls);
+        scheduled.Clear();
+
+        // 4. Win11 lingering overflow visible while focus moves to external window -> auto-dismisses after externalBlurDelayMs
+        var secondOpen = coordinator.HandleToggleClicked(isNativeOverflowVisible: false, t0.AddMilliseconds(1000));
+        AssertEx.Equal(SystemTrayPeekAction.BeginTaskbarPeekAndOverflow, secondOpen.Action);
+        AssertEx.False(coordinator.HandleObservation(
+            new SystemTrayPeekObservation(true, true, false, false, IsForegroundExternalWindow: false),
+            t0.AddMilliseconds(1060)));
+        AssertEx.False(coordinator.HandleObservation(
+            new SystemTrayPeekObservation(true, false, false, false, IsForegroundExternalWindow: true),
+            t0.AddMilliseconds(1200)));
+        AssertEx.True(coordinator.HandleObservation(
+            new SystemTrayPeekObservation(true, false, false, false, IsForegroundExternalWindow: true),
+            t0.AddMilliseconds(1420)));
+        AssertEx.False(coordinator.IsMonitoringActive);
+        AssertEx.Equal(4, rehideCalls);
+        AssertEx.Equal(4, restoreDockCalls);
+        AssertEx.Equal(2, scheduled.Count);
+
+        // 5. If user turns "Show System Taskbar" ON between 150ms and 400ms, the 400ms follow-up MUST NOT hide taskbar
+        scheduled[0].Callback(); // 150ms fires while still hidden
+        AssertEx.Equal(5, rehideCalls);
+        isTaskbarHidden = false;
+        coordinator.CancelPendingRecovery();
+        scheduled[1].Callback(); // 400ms must be a no-op
+        AssertEx.Equal(5, rehideCalls, "Pending 400ms anti-rebound check must not hide taskbar once user enabled showing it.");
+        scheduled.Clear();
+
+        // 6. External click dismissal when taskbar is hidden again triggers immediate + 150ms + 400ms recovery
+        isTaskbarHidden = true;
+        var thirdOpen = coordinator.HandleToggleClicked(isNativeOverflowVisible: false, t0.AddMilliseconds(2000));
+        AssertEx.Equal(SystemTrayPeekAction.BeginTaskbarPeekAndOverflow, thirdOpen.Action);
+        AssertEx.True(coordinator.HandleExternalClick(t0.AddMilliseconds(2250), isClickInsideTrayOrPopup: false, isClickOnTriggerButton: false));
+        AssertEx.False(coordinator.IsMonitoringActive);
+        AssertEx.Equal(6, rehideCalls);
+        AssertEx.Equal(6, restoreDockCalls);
+        AssertEx.Equal(2, scheduled.Count);
+
+        // Opening tray again before 150ms cancels old anti-rebound callbacks
+        var fourthOpen = coordinator.HandleToggleClicked(isNativeOverflowVisible: false, t0.AddMilliseconds(2600));
+        AssertEx.Equal(SystemTrayPeekAction.BeginTaskbarPeekAndOverflow, fourthOpen.Action);
+        scheduled[0].Callback();
+        scheduled[1].Callback();
+        AssertEx.Equal(6, rehideCalls, "Re-opening tray must invalidate prior session's pending anti-rebound checks.");
+
+        // Second click toggle close -> TriggerPostCloseRecovery fires immediate + 150ms + 400ms
+        scheduled.Clear();
+        var closeDecision = coordinator.HandleToggleClicked(isNativeOverflowVisible: true, t0.AddMilliseconds(3000));
+        AssertEx.Equal(SystemTrayPeekAction.EndTaskbarPeek, closeDecision.Action);
+        AssertEx.False(coordinator.IsMonitoringActive);
+        coordinator.TriggerPostCloseRecovery(closeDecision.SessionGeneration);
+        AssertEx.Equal(7, rehideCalls);
+        AssertEx.Equal(7, restoreDockCalls);
+        AssertEx.Equal(2, scheduled.Count);
+    }
+
+    [TestFact]
+    public void SystemTrayRecoveryCoordinator_VisibleTaskbar_NeverHidesTaskbarOrSchedulesAntiRebound()
+    {
+        var isTaskbarHidden = false;
+        var monitorStarts = 0;
+        var monitorStops = 0;
+        var rehideCalls = 0;
+        var restoreDockCalls = 0;
+        var scheduled = new List<(int DelayMs, Action Callback)>();
+
+        var sm = new SystemTrayPeekStateMachine(debounceMs: 250, openGraceMs: 700, externalBlurDelayMs: 220);
+        var coordinator = new SystemTrayTaskbarRecoveryCoordinator(
+            sm,
+            isTaskbarHiddenByApp: () => isTaskbarHidden,
+            startMonitoring: () => monitorStarts++,
+            stopMonitoring: () => monitorStops++,
+            rehideTaskbar: () => rehideCalls++,
+            restorePrimaryDockTopmost: () => restoreDockCalls++,
+            scheduleDelayed: (delayMs, cb) => scheduled.Add((delayMs, cb)));
+
+        var t0 = new DateTime(2026, 12, 17, 11, 0, 0, DateTimeKind.Utc);
+
+        // 1. User configured "Show System Taskbar" -> open tray enters OverflowOnly
+        var openDecision = coordinator.HandleToggleClicked(isNativeOverflowVisible: false, t0);
+        AssertEx.Equal(SystemTrayPeekAction.OpenOverflowOnly, openDecision.Action);
+        AssertEx.Equal(SystemTrayPeekState.OverflowOnly, coordinator.State);
+        AssertEx.True(coordinator.IsMonitoringActive);
+        AssertEx.False(coordinator.CanWakeTaskbarForSession(openDecision.SessionGeneration));
+
+        // 2. Overflow opens, then closes -> monitor stops cleanly, NEVER hides taskbar
+        AssertEx.False(coordinator.HandleObservation(
+            new SystemTrayPeekObservation(true, true, false, false, IsForegroundExternalWindow: false),
+            t0.AddMilliseconds(60)));
+        AssertEx.True(coordinator.HandleObservation(
+            new SystemTrayPeekObservation(false, false, false, false, IsForegroundExternalWindow: true),
+            t0.AddMilliseconds(260)));
+
+        AssertEx.Equal(SystemTrayPeekState.Idle, coordinator.State);
+        AssertEx.False(coordinator.IsMonitoringActive);
+        AssertEx.Equal(1, monitorStarts);
+        AssertEx.Equal(1, monitorStops);
+        AssertEx.Equal(0, rehideCalls, "Visible taskbar mode must NEVER hide the native taskbar.");
+        AssertEx.Equal(0, restoreDockCalls);
+        AssertEx.Equal(0, scheduled.Count, "Visible taskbar mode must NOT schedule anti-rebound hide timers.");
+
+        // 3. External click & second-click toggle close in visible taskbar mode also never hide taskbar
+        var secondOpen = coordinator.HandleToggleClicked(isNativeOverflowVisible: false, t0.AddMilliseconds(700));
+        AssertEx.Equal(SystemTrayPeekAction.OpenOverflowOnly, secondOpen.Action);
+        AssertEx.True(coordinator.HandleExternalClick(t0.AddMilliseconds(950), isClickInsideTrayOrPopup: false, isClickOnTriggerButton: false));
+        AssertEx.Equal(0, rehideCalls);
+        AssertEx.Equal(0, scheduled.Count);
+
+        var thirdOpen = coordinator.HandleToggleClicked(isNativeOverflowVisible: false, t0.AddMilliseconds(1400));
+        AssertEx.Equal(SystemTrayPeekAction.OpenOverflowOnly, thirdOpen.Action);
+        var closeDecision = coordinator.HandleToggleClicked(isNativeOverflowVisible: true, t0.AddMilliseconds(1600));
+        AssertEx.Equal(SystemTrayPeekAction.CloseOverflowOnly, closeDecision.Action);
+        coordinator.TriggerPostCloseRecovery(closeDecision.SessionGeneration);
+        AssertEx.Equal(0, rehideCalls);
+        AssertEx.Equal(0, scheduled.Count);
+    }
+
+    [TestFact]
     public void SystemTrayOverflowPlacement_AnchorsToClickedMonitorAcrossMixedDpiAndNegativeCoords()
     {
         var rightSecondary = new DisplayMonitorInfo(

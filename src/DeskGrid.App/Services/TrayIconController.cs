@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Interop;
 using DeskGrid.App.Helpers;
 using DeskGrid.Core.Abstractions;
 using DeskGrid.Win32.Services;
@@ -57,6 +58,16 @@ public sealed class TrayIconController : IDisposable
 
     private void OnTrayRightClicked(object? sender, EventArgs e) => ShowFluentTrayMenu();
 
+    /// <summary>
+    /// Opens DeskGrid's own Fluent tray context menu directly at the specified physical screen
+    /// coordinate, clamped inside the target monitor's working area.
+    /// </summary>
+    public void ShowTrayMenuAt(int physicalScreenX, int physicalScreenY)
+    {
+        _trayIcon.FocusHostWindow();
+        ShowFluentTrayMenu((physicalScreenX, physicalScreenY));
+    }
+
     private static byte[]? LoadAppIconBytes()
     {
         try
@@ -76,7 +87,7 @@ public sealed class TrayIconController : IDisposable
         }
     }
 
-    private void ShowFluentTrayMenu()
+    private void ShowFluentTrayMenu((int X, int Y)? anchorScreenPx = null)
     {
         if (_activeContextMenu is not null)
         {
@@ -86,6 +97,17 @@ public sealed class TrayIconController : IDisposable
 
         var menu = ThemePalette.CreateThemedContextMenu();
         menu.Placement = PlacementMode.MousePoint;
+        if (anchorScreenPx.HasValue)
+        {
+            var anchor = anchorScreenPx.Value;
+            menu.Opened += (_, _) =>
+            {
+                if (PresentationSource.FromVisual(menu) is HwndSource source && source.Handle != 0)
+                {
+                    CustomSystemTrayService.PositionOwnPopupMenuAt(source.Handle, anchor.X, anchor.Y);
+                }
+            };
+        }
         menu.Closed += (_, _) =>
         {
             if (ReferenceEquals(_activeContextMenu, menu))

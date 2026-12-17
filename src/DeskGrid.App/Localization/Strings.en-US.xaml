@@ -114,4 +114,17 @@
     <sys:String x:Key="StrCcSmartAutoHideSubtitleOff">Always show Dock</sys:String>
     <sys:String x:Key="StrCcSmartAutoHideTooltip">Auto-hide Dock when overlapped by windows, split-screen, or fullscreen</sys:String>
 
+    <!-- Custom Acrylic System Tray Popup (English) -->
+    <sys:String x:Key="StrTrayPopupTitle">System Tray</sys:String>
+    <sys:String x:Key="StrTrayPopupNativeButton">Native Tray</sys:String>
+    <sys:String x:Key="StrTrayPopupNativeTooltip">Open the native Windows system tray overflow panel</sys:String>
+    <sys:String x:Key="StrTrayPopupLoading">Loading tray icons...</sys:String>
+    <sys:String x:Key="StrTrayPopupEmpty">No active background tray icons</sys:String>
+    <sys:String x:Key="StrTrayPopupColdStartHint">Overflow area is not initialized yet. Click "Native Tray" once to load all overflow icons.</sys:String>
+    <sys:String x:Key="StrTrayMenuActivateWindow">Open / Activate Window</sys:String>
+    <sys:String x:Key="StrTrayMenuNativeContextMenu">Trigger Native Context Menu</sys:String>
+    <sys:String x:Key="StrTrayMenuOpenFileLocation">Open File Location</sys:String>
+    <sys:String x:Key="StrTrayMenuEndProcess">End Process</sys:String>
+    <sys:String x:Key="StrTrayFallbackItemName">Tray Icon</sys:String>
+
 </ResourceDictionary>

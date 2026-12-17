@@ -166,6 +166,14 @@ public sealed class NativeTrayIcon : IDisposable
         }
     }
 
+    public void FocusHostWindow()
+    {
+        if (_disposed || _messageWindow is null || _messageWindow.Handle == 0)
+            return;
+
+        NativeMethods.SetForegroundWindow(_messageWindow.Handle);
+    }
+
     public void Remove()
     {
         if (!_added || _messageWindow is null) return;
