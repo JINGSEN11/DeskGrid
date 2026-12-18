@@ -62,6 +62,7 @@ public partial class App : Application
     private DispatcherTimer? _edgeRevealTimer;
     private DispatcherTimer? _trayPeekMonitorTimer;
     private DispatcherTimer? _startMenuWatchTimer;
+    private DispatcherTimer? _idleMemoryTrimTimer;
     private readonly List<DispatcherTimer> _trayRecoveryTimers = [];
     private readonly List<DispatcherTimer> _startMenuGuardTimers = [];
     private FrameworkElement? _activeTrayTriggerButton;
@@ -470,9 +471,31 @@ public partial class App : Application
 
         // Trigger a single debounced working-set trim 4 seconds after startup settles
         _memoryTrimmer.RequestTrim(TimeSpan.FromSeconds(4));
+        StartIdleMemoryTrimTimer();
     }
 
     private void RequestMemoryTrim() => _memoryTrimmer.RequestTrim();
+
+    private void StartIdleMemoryTrimTimer()
+    {
+        if (_idleMemoryTrimTimer is not null)
+            return;
+
+        _idleMemoryTrimTimer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromSeconds(30)
+        };
+        _idleMemoryTrimTimer.Tick += OnIdleMemoryTrimTimerTick;
+        _idleMemoryTrimTimer.Start();
+    }
+
+    private void OnIdleMemoryTrimTimerTick(object? sender, EventArgs e)
+    {
+        // Only trim after a short pause in user input so hover/drag interactions never take
+        // page-fault jank; the trimmer's own cooldown/debounce still applies.
+        if (ProcessMemoryTrimmer.IsSystemIdleFor(TimeSpan.FromSeconds(10)))
+            _memoryTrimmer.RequestTrim(TimeSpan.FromSeconds(1));
+    }
 
     private void SpawnBoxWindow(BoxConfig box)
     {
@@ -2222,6 +2245,13 @@ public partial class App : Application
             _startMenuWatchTimer.Stop();
             _startMenuWatchTimer.Tick -= OnStartMenuWatchTimerTick;
             _startMenuWatchTimer = null;
+        }
+
+        if (_idleMemoryTrimTimer is not null)
+        {
+            _idleMemoryTrimTimer.Stop();
+            _idleMemoryTrimTimer.Tick -= OnIdleMemoryTrimTimerTick;
+            _idleMemoryTrimTimer = null;
         }
 
         DetachManagers();
