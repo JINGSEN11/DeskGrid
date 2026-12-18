@@ -742,7 +742,10 @@ public partial class App : Application
     private bool IsControlCenterOpenOnDock(Window dockWindow) =>
         _controlCenterWindow?.IsOpenOnDock(dockWindow) == true;
 
-    private void ToggleStartPanel(FrameworkElement anchorButton, DisplayMonitorInfo monitor)
+    private void ToggleStartPanel(
+        FrameworkElement anchorButton,
+        FrameworkElement anchorDockPill,
+        DisplayMonitorInfo monitor)
     {
         if (_config.StartMenu is { UseCustomStartPanel: false })
         {
@@ -787,7 +790,7 @@ public partial class App : Application
             _startPanelWindow = sp;
         }
 
-        _startPanelWindow.OpenAnchored(anchorButton, monitor, _config.Dock.DockEdge);
+        _startPanelWindow.OpenAnchored(anchorButton, monitor, _config.Dock.DockEdge, anchorDockPill);
     }
 
     private void HideStartPanel()
@@ -1595,12 +1598,12 @@ public partial class App : Application
                 var isFs = _fullscreenMonitor.IsMonitorFullscreen(dock.TargetMonitor.Handle);
                 if (isFs && _config.Dock.AutoHideOnFullscreen)
                 {
+                    // Pre-enter Intellihide soft-hidden state (Opacity=0 + WS_EX_TRANSPARENT) before
+                    // the single initial Show() so later Intellihide restores never call Window.Show().
                     dock.SetFullscreenHidden(true);
                 }
-                else
-                {
-                    dock.Show();
-                }
+
+                dock.Show();
             }
 
             UpdateDockMonitorTimers();

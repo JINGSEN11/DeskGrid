@@ -4,6 +4,7 @@
         Title="DeskGrid 开始面板"
         Width="600"
         Height="500"
+        WindowStartupLocation="Manual"
         WindowStyle="None"
         AllowsTransparency="False"
         ResizeMode="NoResize"

@@ -42,7 +42,7 @@ public partial class DockWindow : Window
     private readonly Action<FrameworkElement, FrameworkElement, DisplayMonitorInfo>? _onToggleSystemTray;
     private readonly Action<DisplayMonitorInfo>? _onOpenStartMenu;
     private readonly Action? _onFileDialogClosed;
-    private readonly Action<FrameworkElement, DisplayMonitorInfo>? _onToggleStartPanel;
+    private readonly Action<FrameworkElement, FrameworkElement, DisplayMonitorInfo>? _onToggleStartPanel;
     private readonly Func<Window, bool>? _isStartPanelOpenOnDock;
     private readonly Action? _onHideStartPanel;
 
@@ -72,6 +72,7 @@ public partial class DockWindow : Window
     private long _suppressClockToggleUntilTick;
     private int _fadeAnimationGeneration;
     private bool _isTrayPeekDodging;
+    private bool _isIntellihideSoftHidden;
 
     private string _lastClockTimeText = string.Empty;
     private string _lastClockDateText = string.Empty;
@@ -103,6 +104,7 @@ public partial class DockWindow : Window
     public DisplayMonitorInfo TargetMonitor => _targetMonitor;
     public bool IsClosed => _isClosed;
     public bool IsFullscreenHidden => _isFullscreenOnMonitor && _appConfig.Dock.AutoHideOnFullscreen;
+    private bool IsDockVisuallyShown => IsVisible && !_isIntellihideSoftHidden;
     public bool IsTemporarilyRevealed =>
         _edgeRevealStateMachine.State == DockEdgeRevealVisualState.TemporarilyRevealed ||
         _desktopLayerRevealStateMachine.State == DockEdgeRevealVisualState.TemporarilyRevealed;
@@ -151,7 +153,7 @@ public partial class DockWindow : Window
         Func<bool>? isSystemTrayPopupOpen = null,
         Action? onFileDialogClosed = null,
         Action<DisplayMonitorInfo>? onOpenStartMenu = null,
-        Action<FrameworkElement, DisplayMonitorInfo>? onToggleStartPanel = null,
+        Action<FrameworkElement, FrameworkElement, DisplayMonitorInfo>? onToggleStartPanel = null,
         Func<Window, bool>? isStartPanelOpenOnDock = null,
         Action? onHideStartPanel = null)
     {
@@ -228,6 +230,7 @@ public partial class DockWindow : Window
                 return;
 
             DesktopHostService.ConfigureFloatingDockWindow(this);
+            SyncClickThroughState();
             ApplyEffectiveLayerMode();
             _registeredHwnd = new WindowInteropHelper(this).Handle;
             if (_registeredHwnd != 0)
@@ -350,11 +353,11 @@ public partial class DockWindow : Window
         PinnedPanel.DisposeResources();
         RunningPanel.DisposeResources();
         CancelFadeAnimation();
-        if (_isTrayPeekDodging)
+        if (_isTrayPeekDodging || _isIntellihideSoftHidden)
         {
             _isTrayPeekDodging = false;
-            IsHitTestVisible = true;
-            DesktopHostService.SetWindowClickThrough(this, clickThrough: false);
+            _isIntellihideSoftHidden = false;
+            SyncClickThroughState();
         }
         ClosePowerMenuPopup(resetClockHighlight: true);
         CloseActiveContextMenu();
@@ -417,7 +420,7 @@ public partial class DockWindow : Window
 
         DockZoneChanged?.Invoke(this, EventArgs.Empty);
 
-        if (smoothTransition && IsVisible && !IsFullscreenHidden)
+        if (smoothTransition && IsDockVisuallyShown && !IsFullscreenHidden)
         {
             _fadeAnimationGeneration++;
             var anim = new DoubleAnimation(0.80, 1.0, TimeSpan.FromMilliseconds(120))
@@ -569,11 +572,11 @@ public partial class DockWindow : Window
         if (IsFullscreenHidden && !IsTemporarilyRevealed)
             return;
 
-        if (_isTrayPeekDodging)
+        if (_isTrayPeekDodging || _isIntellihideSoftHidden)
         {
             _isTrayPeekDodging = false;
-            IsHitTestVisible = true;
-            DesktopHostService.SetWindowClickThrough(this, clickThrough: false);
+            _isIntellihideSoftHidden = false;
+            SyncClickThroughState();
         }
 
         if (!IsVisible)
@@ -625,17 +628,19 @@ public partial class DockWindow : Window
         UpdateQuickToolStates();
         if (IsFullscreenHidden && !_appConfig.Dock.RevealDockOnBottomEdge)
         {
+            var wasTemporarilyRevealed = IsTemporarilyRevealed;
             _edgeRevealStateMachine.Reset(isFullscreenHidden: true);
             CancelFadeAnimation();
-            RestoreBaselineTopmost();
-            HideDock();
+            RestoreDesktopLayerIfNeededBeforeHide(wasTemporarilyRevealed);
+            SoftHideDockForIntellihide();
         }
         else if (!_appConfig.Dock.RevealDockOnBottomEdge)
         {
             _desktopLayerRevealStateMachine.Reset(isFullscreenHidden: false);
         }
 
-        ApplyEffectiveLayerMode();
+        if (!_isIntellihideSoftHidden || _appConfig.Dock.LayerMode == DockLayerMode.DesktopOnly)
+            ApplyEffectiveLayerMode();
         DismissActiveWindowPopup();
 
         // Wait for WPF layout pass so edge/orientation switches reposition with accurate post-layout dimensions
@@ -855,7 +860,7 @@ public partial class DockWindow : Window
         {
             ClockDateText.Visibility = _appConfig.Dock.ClockShowDate ? Visibility.Visible : Visibility.Collapsed;
             UpdateClockDisplay(force: true);
-            if (!_clockTimer.IsEnabled)
+            if (!_isIntellihideSoftHidden && !_clockTimer.IsEnabled)
                 _clockTimer.Start();
         }
         else
@@ -1226,7 +1231,7 @@ public partial class DockWindow : Window
         var shouldHideForFullscreen = isFullscreenOnMonitor && _appConfig.Dock.AutoHideOnFullscreen;
         if (!shouldHideForFullscreen)
         {
-            if (!previousFullscreen && IsVisible && _edgeRevealStateMachine.State == DockEdgeRevealVisualState.Normal)
+            if (!previousFullscreen && IsDockVisuallyShown && _edgeRevealStateMachine.State == DockEdgeRevealVisualState.Normal)
                 return;
 
             _edgeRevealStateMachine.Reset(isFullscreenHidden: false);
@@ -1250,10 +1255,11 @@ public partial class DockWindow : Window
         if (!_appConfig.Dock.RevealDockOnBottomEdge ||
             _edgeRevealStateMachine.State == DockEdgeRevealVisualState.Normal)
         {
+            var wasTemporarilyRevealed = IsTemporarilyRevealed;
             _edgeRevealStateMachine.Reset(isFullscreenHidden: true);
             CancelFadeAnimation();
-            RestoreBaselineTopmost();
-            HideDock();
+            RestoreDesktopLayerIfNeededBeforeHide(wasTemporarilyRevealed);
+            SoftHideDockForIntellihide();
         }
     }
 
@@ -1270,7 +1276,7 @@ public partial class DockWindow : Window
             edgeTolerancePx: 2);
 
         var isInsideDock = false;
-        if (IsVisible)
+        if (IsDockVisuallyShown)
         {
             PhysicalRect dockVisibleRect;
             if (TryGetElementPhysicalBounds(DockPill, out var livePillRect))
@@ -1354,16 +1360,19 @@ public partial class DockWindow : Window
     private void RevealTemporarilyOverFullscreen()
     {
         CancelFadeAnimation();
-        var wasVisible = IsVisible;
+        var wasShown = IsDockVisuallyShown;
 
-        DesktopHostService.ApplyDockLayerMode(
-            this,
-            desktopOnly: _appConfig.Dock.LayerMode == DockLayerMode.DesktopOnly,
-            temporarilyTopmost: true);
-        if (!wasVisible)
+        _isIntellihideSoftHidden = false;
+        SyncClickThroughState();
+
+        if (!IsVisible)
         {
             Opacity = 0.0;
             Show();
+        }
+        else if (!wasShown)
+        {
+            Opacity = 0.0;
         }
 
         ApplyClockSettings();
@@ -1382,9 +1391,9 @@ public partial class DockWindow : Window
 
     private void HideBackToFullscreenQuietly()
     {
-        if (!IsVisible)
+        if (!IsDockVisuallyShown)
         {
-            RestoreBaselineTopmost();
+            RestoreDesktopLayerIfNeededBeforeHide(wasTemporarilyRevealed: true);
             return;
         }
 
@@ -1401,9 +1410,8 @@ public partial class DockWindow : Window
             if (_edgeRevealStateMachine.State == DockEdgeRevealVisualState.FullscreenHidden)
             {
                 BeginAnimation(OpacityProperty, null);
-                RestoreBaselineTopmost();
-                HideDock();
-                Opacity = 1.0;
+                RestoreDesktopLayerIfNeededBeforeHide(wasTemporarilyRevealed: true);
+                SoftHideDockForIntellihide();
             }
         };
         BeginAnimation(OpacityProperty, anim);
@@ -1432,10 +1440,9 @@ public partial class DockWindow : Window
         {
             PinnedPanel.SmoothResetScales();
             RunningPanel.SmoothResetScales();
-            IsHitTestVisible = false;
-            DesktopHostService.SetWindowClickThrough(this, clickThrough: true);
+            SyncClickThroughState();
 
-            if (!IsVisible)
+            if (!IsDockVisuallyShown)
                 return;
 
             var generation = ++_fadeAnimationGeneration;
@@ -1457,10 +1464,9 @@ public partial class DockWindow : Window
         }
         else
         {
-            IsHitTestVisible = true;
-            DesktopHostService.SetWindowClickThrough(this, clickThrough: false);
+            SyncClickThroughState();
 
-            if (!IsVisible || (IsFullscreenHidden && !IsTemporarilyRevealed))
+            if (!IsDockVisuallyShown || (IsFullscreenHidden && !IsTemporarilyRevealed))
                 return;
 
             var generation = ++_fadeAnimationGeneration;
@@ -1472,7 +1478,7 @@ public partial class DockWindow : Window
             {
                 if (_isClosed || generation != _fadeAnimationGeneration)
                     return;
-                if (!_isTrayPeekDodging)
+                if (!_isTrayPeekDodging && !_isIntellihideSoftHidden)
                 {
                     BeginAnimation(OpacityProperty, null);
                     Opacity = 1.0;
@@ -1485,11 +1491,21 @@ public partial class DockWindow : Window
     private void RestoreNormalVisibility()
     {
         CancelFadeAnimation();
-        RestoreBaselineTopmost();
-        Opacity = 1.0;
+        _isIntellihideSoftHidden = false;
+        SyncClickThroughState();
 
         if (!IsVisible)
             Show();
+
+        Opacity = _isTrayPeekDodging ? 0.0 : 1.0;
+
+        var desktopOnly = _appConfig.Dock.LayerMode == DockLayerMode.DesktopOnly;
+        var isPinnedToDesktop = DesktopHostService.IsDockPinnedToDesktop(this);
+        var needsLayerSync = desktopOnly
+            ? (!isPinnedToDesktop || Topmost)
+            : (isPinnedToDesktop || !Topmost);
+        if (needsLayerSync)
+            ApplyEffectiveLayerMode();
 
         ApplyClockSettings();
         RepositionDock();
@@ -1501,9 +1517,42 @@ public partial class DockWindow : Window
         BeginAnimation(OpacityProperty, null);
     }
 
-    private void RestoreBaselineTopmost()
+    private void RestoreDesktopLayerIfNeededBeforeHide(bool wasTemporarilyRevealed)
     {
-        ApplyEffectiveLayerMode();
+        if (_appConfig.Dock.LayerMode == DockLayerMode.DesktopOnly && (wasTemporarilyRevealed || Topmost))
+            ApplyEffectiveLayerMode();
+    }
+
+    private void SyncClickThroughState()
+    {
+        var shouldClickThrough = DesktopHostService.ShouldDockBeClickThrough(_isIntellihideSoftHidden, _isTrayPeekDodging);
+        IsHitTestVisible = !shouldClickThrough;
+        DesktopHostService.SetWindowClickThrough(this, clickThrough: shouldClickThrough);
+    }
+
+    /// <summary>
+    /// Hides the Dock for Intellihide/fullscreen auto-hide without calling <see cref="Window.Hide"/>
+    /// or <see cref="Window.Show"/> later: preserves the HWND while setting Opacity = 0 and
+    /// WS_EX_TRANSPARENT so clicks pass straight through and DWM Topmost Z-order for third-party
+    /// floating overlays is never perturbed.
+    /// </summary>
+    private void SoftHideDockForIntellihide()
+    {
+        CancelFadeAnimation();
+        _clockTimer.Stop();
+        PinnedPanel.StopAndCleanup();
+        RunningPanel.StopAndCleanup();
+        PowerMenuPopup.IsOpen = false;
+        CloseActiveContextMenu();
+        DismissActiveWindowPopup();
+        if (_isControlCenterOpenOnDock?.Invoke(this) == true)
+            _onHideControlCenter?.Invoke();
+        if (_isStartPanelOpenOnDock?.Invoke(this) == true)
+            _onHideStartPanel?.Invoke();
+
+        _isIntellihideSoftHidden = true;
+        Opacity = 0.0;
+        SyncClickThroughState();
     }
 
     public void HideDock()
@@ -1519,6 +1568,11 @@ public partial class DockWindow : Window
             _onHideControlCenter?.Invoke();
         if (_isStartPanelOpenOnDock?.Invoke(this) == true)
             _onHideStartPanel?.Invoke();
+        if (_isIntellihideSoftHidden)
+        {
+            _isIntellihideSoftHidden = false;
+            SyncClickThroughState();
+        }
         if (IsVisible)
             Hide();
     }
@@ -2774,7 +2828,7 @@ public partial class DockWindow : Window
         RunningPanel.SmoothResetScales();
         var targetMonitor = ResolveLiveTargetMonitor();
         if (_onToggleStartPanel is not null)
-            _onToggleStartPanel(StartMenuButton, targetMonitor);
+            _onToggleStartPanel(StartMenuButton, DockPill, targetMonitor);
         else if (_onOpenStartMenu is not null)
             _onOpenStartMenu(targetMonitor);
         else

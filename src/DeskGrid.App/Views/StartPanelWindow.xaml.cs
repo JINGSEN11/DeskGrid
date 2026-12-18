@@ -274,12 +274,15 @@ public partial class StartPanelWindow : Window
 
     private CancellationTokenSource? _iconCts;
     private CancellationTokenSource? _pickerIconCts;
+    private readonly DockPositionGuard _positionGuard = new();
     private FrameworkElement? _anchorButton;
+    private FrameworkElement? _anchorDockPill;
     private DisplayMonitorInfo? _anchorMonitor;
     private DockEdge _anchorDockEdge = DockEdge.Bottom;
     private nint _registeredHwnd;
     private bool _isClosingPermanently;
     private bool _releaseScheduled;
+    private bool _dpiRepositionScheduled;
     private bool? _lastAppliedDarkTheme;
     private bool _contextMenuOpen;
     private bool _isModalOpen;
@@ -350,12 +353,17 @@ public partial class StartPanelWindow : Window
         _anchorButton is not null &&
         ReferenceEquals(Window.GetWindow(_anchorButton), dockWindow);
 
-    public void OpenAnchored(FrameworkElement anchorButton, DisplayMonitorInfo monitor, DockEdge dockEdge)
+    public void OpenAnchored(
+        FrameworkElement anchorButton,
+        DisplayMonitorInfo monitor,
+        DockEdge dockEdge,
+        FrameworkElement? anchorDockPill = null)
     {
         if (_isClosingPermanently)
             return;
 
         _anchorButton = anchorButton;
+        _anchorDockPill = anchorDockPill;
         _anchorMonitor = monitor;
         _anchorDockEdge = dockEdge;
 
@@ -390,6 +398,7 @@ public partial class StartPanelWindow : Window
         if (wasVisible)
             Hide();
         _anchorButton = null;
+        _anchorDockPill = null;
         _anchorMonitor = null;
         if (wasVisible)
             _onDismissed?.Invoke();
@@ -473,6 +482,9 @@ public partial class StartPanelWindow : Window
             _registeredHwnd = hwnd;
             _registerExcludedHwnd(hwnd);
         }
+
+        if (!_isClosingPermanently && _anchorMonitor is not null)
+            PositionNearDock();
     }
 
     private void ApplyDwmAcrylicChrome()
@@ -2140,7 +2152,7 @@ public partial class StartPanelWindow : Window
 
     private void OnWindowSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        if (!_isClosingPermanently && IsVisible && _anchorButton is not null)
+        if (!_isClosingPermanently && IsVisible && _anchorMonitor is not null)
             PositionNearDock();
     }
 
@@ -2156,6 +2168,7 @@ public partial class StartPanelWindow : Window
         SizeChanged -= OnWindowSizeChanged;
         Closed -= OnWindowClosed;
         _anchorButton = null;
+        _anchorDockPill = null;
         _anchorMonitor = null;
         if (_registeredHwnd != 0)
         {
@@ -2167,61 +2180,108 @@ public partial class StartPanelWindow : Window
     protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
     {
         base.OnDpiChanged(oldDpi, newDpi);
-        if (!_isClosingPermanently && IsVisible)
-            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, PositionNearDock);
+        if (_isClosingPermanently || _anchorMonitor is null || _dpiRepositionScheduled)
+            return;
+
+        _dpiRepositionScheduled = true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+        {
+            _dpiRepositionScheduled = false;
+            if (_isClosingPermanently || !IsVisible || _anchorMonitor is null)
+                return;
+
+            UpdateLayout();
+            PositionNearDock();
+        });
     }
 
     /// <summary>
-    /// Centres the panel horizontally on the Dock's monitor and sits it above the bottom edge
-    /// (below the top edge when the Dock is docked at the top).
+    /// Positions the Start panel in physical screen pixels on the target monitor using
+    /// <see cref="DockPositionCalculator.CalculateStartPanelPlacement"/> (via <see cref="DockPositionCalculator.ClampPopupForDockEdge"/>)
+    /// and <see cref="DisplayMonitorService.MoveWindowPhysical"/>, supporting all four dock edges
+    /// and mixed-DPI multi-monitor layouts without cross-DPI flying or hardcoded dock clearance.
     /// </summary>
     private void PositionNearDock()
     {
-        if (_anchorMonitor is null)
+        if (_isClosingPermanently || _anchorMonitor is null)
             return;
 
-        var source = PresentationSource.FromVisual(_anchorButton ?? (Visual)this) ?? PresentationSource.FromVisual(this);
-        var transformFromDevice = source?.CompositionTarget?.TransformFromDevice ?? Matrix.Identity;
-
-        var monitor = _anchorMonitor;
-        if (monitor.Handle != 0 && DisplayMonitorService.TryGetMonitorInfoByHandle(monitor.Handle, out var refreshed))
+        _positionGuard.TryExecute(() =>
         {
-            monitor = refreshed;
-            _anchorMonitor = refreshed;
+            var monitor = _anchorMonitor;
+            if (monitor is null)
+                return;
+
+            if (monitor.Handle != 0 && DisplayMonitorService.TryGetMonitorInfoByHandle(monitor.Handle, out var refreshed))
+            {
+                monitor = refreshed;
+                _anchorMonitor = refreshed;
+            }
+            else if (monitor.Handle == 0 &&
+                     (_anchorDockPill ?? _anchorButton) is { } anchorVisual &&
+                     Window.GetWindow(anchorVisual) is { } anchorWindow &&
+                     DisplayMonitorService.TryGetMonitorInfoForWindow(anchorWindow, out var windowMonitor))
+            {
+                monitor = windowMonitor;
+                _anchorMonitor = windowMonitor;
+            }
+
+            PhysicalRect? anchorRectPx = null;
+            if (TryGetElementPhysicalBounds(_anchorDockPill, out var pillRect))
+                anchorRectPx = pillRect;
+            else if (TryGetElementPhysicalBounds(_anchorButton, out var buttonRect))
+                anchorRectPx = buttonRect;
+
+            var panelWidthDip = ActualWidth > 0 ? ActualWidth : Width;
+            var panelHeightDip = ActualHeight > 0 ? ActualHeight : Height;
+
+            var placement = DockPositionCalculator.CalculateStartPanelPlacement(
+                monitor,
+                _anchorDockEdge,
+                panelWidthDip,
+                panelHeightDip,
+                anchorRectPx);
+
+            if (DisplayMonitorService.TryGetWindowPhysicalRect(this, out var currentRect) &&
+                !DockPositionGuard.ShouldUpdatePhysicalPosition(currentRect, placement.PhysicalLeft, placement.PhysicalTop, thresholdPx: 0))
+            {
+                return;
+            }
+
+            if (!DisplayMonitorService.MoveWindowPhysical(this, placement.PhysicalLeft, placement.PhysicalTop))
+            {
+                Left = placement.DipLeft;
+                Top = placement.DipTop;
+            }
+        });
+    }
+
+    private static bool TryGetElementPhysicalBounds(FrameworkElement? element, out PhysicalRect rect)
+    {
+        rect = default;
+        if (element is null || !element.IsVisible || element.ActualWidth <= 0 || element.ActualHeight <= 0)
+            return false;
+        if (PresentationSource.FromVisual(element) is null)
+            return false;
+
+        try
+        {
+            var topLeft = element.PointToScreen(new Point(0, 0));
+            var bottomRight = element.PointToScreen(new Point(element.ActualWidth, element.ActualHeight));
+            var left = (int)Math.Floor(Math.Min(topLeft.X, bottomRight.X));
+            var top = (int)Math.Floor(Math.Min(topLeft.Y, bottomRight.Y));
+            var right = (int)Math.Ceiling(Math.Max(topLeft.X, bottomRight.X));
+            var bottom = (int)Math.Ceiling(Math.Max(topLeft.Y, bottomRight.Y));
+            if (right <= left || bottom <= top)
+                return false;
+
+            rect = new PhysicalRect(left, top, right, bottom);
+            return true;
         }
-
-        var areaPx = monitor.WorkingAreaPx.Width > 0 && monitor.WorkingAreaPx.Height > 0
-            ? monitor.WorkingAreaPx
-            : monitor.BoundsPx;
-
-        var topLeft = transformFromDevice.Transform(new Point(areaPx.Left, areaPx.Top));
-        var bottomRight = transformFromDevice.Transform(new Point(areaPx.Right, areaPx.Bottom));
-
-        var areaLeft = Math.Min(topLeft.X, bottomRight.X);
-        var areaTop = Math.Min(topLeft.Y, bottomRight.Y);
-        var areaRight = Math.Max(topLeft.X, bottomRight.X);
-        var areaBottom = Math.Max(topLeft.Y, bottomRight.Y);
-
-        var panelWidth = ActualWidth > 0 ? ActualWidth : Width;
-        var panelHeight = ActualHeight > 0 ? ActualHeight : Height;
-        if (!double.IsFinite(panelWidth) || panelWidth <= 0)
-            panelWidth = 600;
-        if (!double.IsFinite(panelHeight) || panelHeight <= 0)
-            panelHeight = 500;
-
-        const double edgeMargin = 8.0;
-        const double dockClearance = 72.0;
-
-        var left = areaLeft + (areaRight - areaLeft - panelWidth) / 2.0;
-        left = Math.Clamp(left, areaLeft + edgeMargin, Math.Max(areaLeft + edgeMargin, areaRight - panelWidth - edgeMargin));
-
-        var top = _anchorDockEdge == DockEdge.Top
-            ? areaTop + dockClearance
-            : areaBottom - panelHeight - dockClearance;
-        top = Math.Clamp(top, areaTop + edgeMargin, Math.Max(areaTop + edgeMargin, areaBottom - panelHeight - edgeMargin));
-
-        Left = left;
-        Top = top;
+        catch
+        {
+            return false;
+        }
     }
 
     // ===================================================================== Footer actions

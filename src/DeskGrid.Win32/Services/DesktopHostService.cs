@@ -144,9 +144,17 @@ public sealed class DesktopHostService : IDisposable
             NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
     }
 
+    internal static nint ComputeClickThroughExStyle(nint currentExStyle, bool clickThrough) =>
+        clickThrough
+            ? (currentExStyle | NativeMethods.WS_EX_TRANSPARENT)
+            : (currentExStyle & ~NativeMethods.WS_EX_TRANSPARENT);
+
+    public static bool ShouldDockBeClickThrough(bool isIntellihideSoftHidden, bool isTrayPeekDodging) =>
+        isIntellihideSoftHidden || isTrayPeekDodging;
+
     /// <summary>
     /// Toggles WS_EX_TRANSPARENT on a top-level WPF window so clicks pass through cleanly
-    /// while the Dock is temporarily faded out (e.g. during System Tray taskbar Peek).
+    /// while the Dock is soft-hidden (Intellihide auto-hide or System Tray taskbar Peek).
     /// </summary>
     public static void SetWindowClickThrough(Window window, bool clickThrough)
     {
@@ -155,12 +163,32 @@ public sealed class DesktopHostService : IDisposable
             return;
 
         var exStyle = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE);
-        var updated = clickThrough
-            ? (exStyle | NativeMethods.WS_EX_TRANSPARENT)
-            : (exStyle & ~NativeMethods.WS_EX_TRANSPARENT);
+        var updated = ComputeClickThroughExStyle(exStyle, clickThrough);
 
         if (updated != exStyle)
             NativeMethods.SetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE, updated);
+    }
+
+    internal static nint ComputeFloatingDockExStyle(nint currentExStyle) =>
+        (currentExStyle | NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE) & ~NativeMethods.WS_EX_APPWINDOW;
+
+    internal static bool ShouldPromoteDockToTopmost(
+        bool isWindowVisible,
+        bool isAlreadyTopmost,
+        bool hadOwner,
+        bool wasDesktopPinned,
+        bool temporarilyTopmost)
+    {
+        if (!isWindowVisible)
+            return false;
+
+        return !isAlreadyTopmost || hadOwner || wasDesktopPinned || temporarilyTopmost;
+    }
+
+    public static bool IsDockPinnedToDesktop(Window window)
+    {
+        var hwnd = new WindowInteropHelper(window).Handle;
+        return hwnd != 0 && DesktopPinnedDockHwnds.ContainsKey(hwnd);
     }
 
     public static void ConfigureFloatingDockWindow(Window window)
@@ -169,8 +197,9 @@ public sealed class DesktopHostService : IDisposable
         if (hwnd == 0) return;
 
         var exStyle = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE);
-        exStyle = (exStyle | NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE) & ~NativeMethods.WS_EX_APPWINDOW;
-        NativeMethods.SetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE, exStyle);
+        var updated = ComputeFloatingDockExStyle(exStyle);
+        if (updated != exStyle)
+            NativeMethods.SetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE, updated);
 
         if (HookedDockHwnds.TryAdd(hwnd, 0))
         {
@@ -231,21 +260,37 @@ public sealed class DesktopHostService : IDisposable
         }
         else
         {
-            DesktopPinnedDockHwnds.TryRemove(hwnd, out _);
+            var wasDesktopPinned = DesktopPinnedDockHwnds.TryRemove(hwnd, out _);
 
             // Clear desktop owner so HWND_TOPMOST elevates freely above regular and fullscreen windows
             var currentOwner = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GWLP_HWNDPARENT);
-            if (currentOwner != 0)
+            var hadOwner = currentOwner != 0;
+            if (hadOwner)
                 NativeMethods.SetWindowLongPtr(hwnd, NativeMethods.GWLP_HWNDPARENT, 0);
+
+            var isWindowVisible = NativeMethods.IsWindowVisible(hwnd);
+            if (!isWindowVisible)
+                return;
+
+            var exStyle = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE);
+            var isAlreadyTopmost = (exStyle & NativeMethods.WS_EX_TOPMOST) != 0;
 
             if (!window.Topmost)
                 window.Topmost = true;
 
-            NativeMethods.SetWindowPos(
-                hwnd,
-                NativeMethods.HWND_TOPMOST,
-                0, 0, 0, 0,
-                NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
+            if (ShouldPromoteDockToTopmost(
+                    isWindowVisible,
+                    isAlreadyTopmost,
+                    hadOwner,
+                    wasDesktopPinned,
+                    temporarilyTopmost))
+            {
+                NativeMethods.SetWindowPos(
+                    hwnd,
+                    NativeMethods.HWND_TOPMOST,
+                    0, 0, 0, 0,
+                    NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
+            }
         }
     }
 

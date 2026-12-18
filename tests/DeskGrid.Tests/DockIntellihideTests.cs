@@ -1,5 +1,7 @@
 using DeskGrid.Core.Models;
 using DeskGrid.Core.Services;
+using DeskGrid.Win32.Interop;
+using DeskGrid.Win32.Services;
 
 namespace DeskGrid.Tests;
 
@@ -312,5 +314,87 @@ public sealed class DockIntellihideTests
             if (Directory.Exists(tempDir))
                 Directory.Delete(tempDir, recursive: true);
         }
+    }
+
+    [TestFact]
+    public void DockLayerMode_SkipsRedundantExStyleAndTopmostPromotion()
+    {
+        // Floating Dock extended style is idempotent once WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE is set and WS_EX_APPWINDOW cleared.
+        var initialStyle = (nint)(NativeMethods.WS_EX_LAYERED | NativeMethods.WS_EX_APPWINDOW);
+        var computed = DesktopHostService.ComputeFloatingDockExStyle(initialStyle);
+        AssertEx.True((computed & NativeMethods.WS_EX_TOOLWINDOW) != 0);
+        AssertEx.True((computed & NativeMethods.WS_EX_NOACTIVATE) != 0);
+        AssertEx.True((computed & NativeMethods.WS_EX_APPWINDOW) == 0);
+        AssertEx.True((computed & NativeMethods.WS_EX_LAYERED) != 0);
+        AssertEx.Equal(computed, DesktopHostService.ComputeFloatingDockExStyle(computed),
+            "Recomputing floating dock ex-style on an already-configured HWND must be a no-op.");
+
+        // Hidden windows must NEVER force HWND_TOPMOST promotion.
+        AssertEx.False(DesktopHostService.ShouldPromoteDockToTopmost(
+            isWindowVisible: false,
+            isAlreadyTopmost: false,
+            hadOwner: true,
+            wasDesktopPinned: true,
+            temporarilyTopmost: true));
+
+        // Visible AlwaysOnTop Dock already topmost with no desktop owner skips redundant HWND_TOPMOST restacking.
+        AssertEx.False(DesktopHostService.ShouldPromoteDockToTopmost(
+            isWindowVisible: true,
+            isAlreadyTopmost: true,
+            hadOwner: false,
+            wasDesktopPinned: false,
+            temporarilyTopmost: false));
+
+        // Visible Dock losing topmost, detaching desktop owner/DesktopOnly pin, or temporarily elevating over fullscreen still promotes.
+        AssertEx.True(DesktopHostService.ShouldPromoteDockToTopmost(
+            isWindowVisible: true,
+            isAlreadyTopmost: false,
+            hadOwner: false,
+            wasDesktopPinned: false,
+            temporarilyTopmost: false));
+        AssertEx.True(DesktopHostService.ShouldPromoteDockToTopmost(
+            isWindowVisible: true,
+            isAlreadyTopmost: true,
+            hadOwner: true,
+            wasDesktopPinned: false,
+            temporarilyTopmost: false));
+        AssertEx.True(DesktopHostService.ShouldPromoteDockToTopmost(
+            isWindowVisible: true,
+            isAlreadyTopmost: true,
+            hadOwner: false,
+            wasDesktopPinned: true,
+            temporarilyTopmost: false));
+        AssertEx.True(DesktopHostService.ShouldPromoteDockToTopmost(
+            isWindowVisible: true,
+            isAlreadyTopmost: true,
+            hadOwner: false,
+            wasDesktopPinned: false,
+            temporarilyTopmost: true));
+    }
+
+    [TestFact]
+    public void DockSoftHide_TogglesClickThroughExStyleCleanlyAndCombinesWithTrayPeek()
+    {
+        var baseStyle = DesktopHostService.ComputeFloatingDockExStyle(NativeMethods.WS_EX_LAYERED);
+        AssertEx.True((baseStyle & NativeMethods.WS_EX_TRANSPARENT) == 0);
+
+        // Enabling click-through adds WS_EX_TRANSPARENT while preserving WS_EX_LAYERED/TOOLWINDOW/NOACTIVATE.
+        var hiddenStyle = DesktopHostService.ComputeClickThroughExStyle(baseStyle, clickThrough: true);
+        AssertEx.True((hiddenStyle & NativeMethods.WS_EX_TRANSPARENT) != 0);
+        AssertEx.True((hiddenStyle & NativeMethods.WS_EX_LAYERED) != 0);
+        AssertEx.True((hiddenStyle & NativeMethods.WS_EX_TOOLWINDOW) != 0);
+        AssertEx.True((hiddenStyle & NativeMethods.WS_EX_NOACTIVATE) != 0);
+        AssertEx.Equal(hiddenStyle, DesktopHostService.ComputeClickThroughExStyle(hiddenStyle, clickThrough: true),
+            "Re-enabling click-through on an already click-through HWND must be a no-op.");
+
+        // Disabling click-through strips only WS_EX_TRANSPARENT and restores exact base style.
+        var restoredStyle = DesktopHostService.ComputeClickThroughExStyle(hiddenStyle, clickThrough: false);
+        AssertEx.Equal(baseStyle, restoredStyle);
+
+        // Click-through stays active whenever EITHER Intellihide soft-hide OR tray-peek dodging is active.
+        AssertEx.False(DesktopHostService.ShouldDockBeClickThrough(isIntellihideSoftHidden: false, isTrayPeekDodging: false));
+        AssertEx.True(DesktopHostService.ShouldDockBeClickThrough(isIntellihideSoftHidden: true, isTrayPeekDodging: false));
+        AssertEx.True(DesktopHostService.ShouldDockBeClickThrough(isIntellihideSoftHidden: false, isTrayPeekDodging: true));
+        AssertEx.True(DesktopHostService.ShouldDockBeClickThrough(isIntellihideSoftHidden: true, isTrayPeekDodging: true));
     }
 }

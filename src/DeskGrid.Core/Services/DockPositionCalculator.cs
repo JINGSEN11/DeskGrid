@@ -387,6 +387,79 @@ public static class DockPositionCalculator
             offsetY: 0);
 
     /// <summary>
+    /// Computes physical pixel placement (for PerMonitorV2 MoveWindowPhysical) and DIP fallback coordinates
+    /// for StartPanelWindow anchored to the Dock across all four screen edges and mixed-DPI multi-monitor layouts.
+    /// Reuses <see cref="ClampPopupForDockEdge"/> so no hardcoded dock clearance is needed.
+    /// </summary>
+    public static DockWindowPlacement CalculateStartPanelPlacement(
+        DisplayMonitorInfo monitor,
+        DockEdge dockEdge,
+        double panelDipWidth,
+        double panelDipHeight,
+        PhysicalRect? anchorRectPx = null,
+        double edgeMarginDip = 8.0,
+        double dockGapDip = 10.0)
+    {
+        ArgumentNullException.ThrowIfNull(monitor);
+
+        var scaleX = monitor.SafeDpiScaleX;
+        var scaleY = monitor.SafeDpiScaleY;
+
+        var safeDipW = double.IsFinite(panelDipWidth) && panelDipWidth > 0 ? panelDipWidth : 600.0;
+        var safeDipH = double.IsFinite(panelDipHeight) && panelDipHeight > 0 ? panelDipHeight : 500.0;
+        var safeMarginDip = double.IsFinite(edgeMarginDip) && edgeMarginDip >= 0 ? edgeMarginDip : 8.0;
+        var safeGapDip = double.IsFinite(dockGapDip) && dockGapDip >= 0 ? dockGapDip : 10.0;
+
+        var popupPhysW = Math.Max(1, (int)Math.Round(safeDipW * scaleX));
+        var popupPhysH = Math.Max(1, (int)Math.Round(safeDipH * scaleY));
+
+        var isVerticalEdge = DockMagnificationCalculator.IsVerticalEdge(dockEdge);
+        var marginPx = (int)Math.Round(safeMarginDip * Math.Max(scaleX, scaleY));
+        var gapPx = (int)Math.Round(safeGapDip * (isVerticalEdge ? scaleX : scaleY));
+
+        var work = monitor.WorkingAreaPx.Width > 0 && monitor.WorkingAreaPx.Height > 0
+            ? monitor.WorkingAreaPx
+            : monitor.BoundsPx;
+
+        // Use the live Dock pill / Start button physical bounds when valid and on the target monitor;
+        // otherwise synthesize a zero-thickness anchor along the target monitor's active edge so
+        // ClampPopupForDockEdge still handles all four edges without any hardcoded dock clearance.
+        PhysicalRect effectiveAnchor;
+        if (anchorRectPx is { IsEmpty: false } liveAnchor &&
+            (monitor.BoundsPx.IsEmpty || liveAnchor.IntersectsWith(monitor.BoundsPx)))
+        {
+            effectiveAnchor = liveAnchor;
+        }
+        else
+        {
+            effectiveAnchor = dockEdge switch
+            {
+                DockEdge.Top => new PhysicalRect(work.Left, work.Top, work.Right, work.Top),
+                DockEdge.Left => new PhysicalRect(work.Left, work.Top, work.Left, work.Bottom),
+                DockEdge.Right => new PhysicalRect(work.Right, work.Top, work.Right, work.Bottom),
+                _ => new PhysicalRect(work.Left, work.Bottom, work.Right, work.Bottom)
+            };
+        }
+
+        var (physLeft, physTop) = ClampPopupForDockEdge(
+            monitor,
+            effectiveAnchor,
+            dockEdge,
+            popupPhysW,
+            popupPhysH,
+            marginPx: marginPx,
+            gapPx: gapPx);
+
+        return new DockWindowPlacement(
+            PhysicalLeft: physLeft,
+            PhysicalTop: physTop,
+            PhysicalWidth: popupPhysW,
+            PhysicalHeight: popupPhysH,
+            DipLeft: Math.Round(physLeft / scaleX, 2),
+            DipTop: Math.Round(physTop / scaleY, 2));
+    }
+
+    /// <summary>
     /// Clamps a popup position (in physical pixels) within the target monitor's working area,
     /// opening inward away from the Dock's active screen edge (Bottom -> above, Top -> below, Left -> right, Right -> left).
     /// </summary>
