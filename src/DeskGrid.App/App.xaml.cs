@@ -811,6 +811,9 @@ public partial class App : Application
         _trayPeekStateMachine.IsActive ||
         _systemTrayService.IsOverflowWindowVisible();
 
+    // Win10 19045 等旧系统没有 Win11 22H2+ 的 XAML 溢出岛与 NotifyIconSettings。
+    private static bool UsesNativeTrayOverflowFallback => Environment.OSVersion.Version.Build < 22621;
+
     private void OnSystemTrayPopupDismissed()
     {
         if (_config is not null && _config.Dock.AutoHideOnFullscreen)
@@ -918,7 +921,7 @@ public partial class App : Application
     {
         // v0.3.7 的自绘托盘弹窗依赖 Win11 22H2+ 的 XAML 溢出岛与 NotifyIconSettings 注册表；
         // Win10 上没有该结构会始终显示空列表，直接走原生溢出面板（与 v0.3.6 一致）。
-        if (Environment.OSVersion.Version.Build < 22621)
+        if (UsesNativeTrayOverflowFallback)
         {
             ToggleNativeSystemTrayOverflow(triggerButton, targetMonitor);
             return;
@@ -1179,6 +1182,7 @@ public partial class App : Application
         {
             SetBottomDocksTrayPeekDodging(false);
             _activeTrayTriggerButton = null;
+            CloseLegacyTrayOverflowOnDismiss(observation.IsOverflowVisible);
         }
     }
 
@@ -1194,7 +1198,21 @@ public partial class App : Application
         {
             SetBottomDocksTrayPeekDodging(false);
             _activeTrayTriggerButton = null;
+            CloseLegacyTrayOverflowOnDismiss(isOverflowVisible: true);
         }
+    }
+
+    /// <summary>
+    /// Win11 22H2+ 的 XAML 溢出面板在失焦时由 Explorer 自行收起；Win10 的
+    /// NotifyIconOverflowWindow 通过隐藏任务栏的 BM_CLICK 打开时不会自动关闭，
+    /// 因此会话结束时需要主动触发一次关闭。
+    /// </summary>
+    private void CloseLegacyTrayOverflowOnDismiss(bool isOverflowVisible)
+    {
+        if (!UsesNativeTrayOverflowFallback || !isOverflowVisible)
+            return;
+
+        _ = _systemTrayService.TryCloseOverflowAsync();
     }
 
     private void EndSystemTrayPeekSession(bool closeNativeOverflow, bool suppressTaskbarRehide = false)
