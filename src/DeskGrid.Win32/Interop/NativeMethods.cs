@@ -111,6 +111,7 @@ internal static partial class NativeMethods
     public const byte VK_LWIN = 0x5B;
     public const byte VK_APPS = 0x5D;
     public const byte VK_D = 0x44;
+    public const byte VK_R = 0x52;
     public const uint KEYEVENTF_KEYUP = 0x0002;
     public const int ASFW_ANY = -1;
 

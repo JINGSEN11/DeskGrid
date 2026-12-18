@@ -227,6 +227,19 @@ public sealed class ConfigService
         config.Dock ??= new DockConfig();
         config.Dock.Enabled = config.ShowDock;
         config.Dock.PinnedItems ??= [];
+        config.StartMenu ??= new StartMenuConfig();
+        config.StartMenu.Items ??= [];
+        config.StartMenu.Items.RemoveAll(item => item is null || string.IsNullOrWhiteSpace(item.TargetPath));
+        foreach (var item in config.StartMenu.Items)
+        {
+            item.Id = string.IsNullOrWhiteSpace(item.Id) ? Guid.NewGuid().ToString("N") : item.Id;
+            item.DisplayName = string.IsNullOrWhiteSpace(item.DisplayName)
+                ? BoxManager.DeriveDisplayName(item.TargetPath, item.Kind)
+                : item.DisplayName.Trim();
+            item.TargetPath = BoxManager.CleanTargetPath(item.TargetPath);
+            if (string.IsNullOrWhiteSpace(item.AppKey))
+                item.AppKey = DockManager.NormalizeAppKey(item.TargetPath);
+        }
         config.Boxes ??= [];
 
         // Smooth visual migration from Schema v1 (heavy 0.78 opacity) to v2 (Liquid Glass 0.35 + golden 340x260 layout)

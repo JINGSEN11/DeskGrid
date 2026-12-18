@@ -65,7 +65,26 @@ public sealed class AppConfig
     public AppearanceSettings Appearance { get; set; } = new();
     public BehaviorSettings Behavior { get; set; } = new();
     public DockConfig Dock { get; set; } = new();
+    public StartMenuConfig StartMenu { get; set; } = new();
     public List<BoxConfig> Boxes { get; set; } = [];
+}
+
+/// <summary>
+/// Applications shown in the Start panel. Independent from the Dock's pinned items.
+/// </summary>
+public sealed class StartMenuConfig
+{
+    public List<StartMenuItem> Items { get; set; } = [];
+}
+
+public sealed class StartMenuItem
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string DisplayName { get; set; } = string.Empty;
+    public string TargetPath { get; set; } = string.Empty;
+    public string? Arguments { get; set; }
+    public string? AppKey { get; set; }
+    public BoxItemKind Kind { get; set; } = BoxItemKind.Application;
 }
 
 public sealed class AppearanceSettings

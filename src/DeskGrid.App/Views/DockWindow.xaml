@@ -108,8 +108,21 @@
                             Orientation="Horizontal"
                             VerticalAlignment="Center"
                             Margin="12,8,12,8">
-                    <!-- 1. Leftmost: DeskGrid Quick Tools (Toggle Desktop Icons, Boxes, New Box, Settings) -->
+                    <!-- 1. Leftmost: Start menu button + DeskGrid Quick Tools (Toggle Desktop Icons, Boxes, New Box, Settings) -->
                     <StackPanel x:Name="QuickToolsPanel" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="StartMenuButton"
+                                Style="{StaticResource DgDockToolButtonStyle}"
+                                FocusVisualStyle="{x:Null}"
+                                ToolTip="开始菜单"
+                                Click="OnStartMenuClick">
+                            <Path x:Name="StartMenuIconPath"
+                                  Data="{StaticResource DgStartMenuIconGeometry}"
+                                  Width="15"
+                                  Height="15"
+                                  Stretch="Uniform"
+                                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  SnapsToDevicePixels="False"/>
+                        </Button>
                         <Button x:Name="ToggleNativeIconsButton"
                                 Style="{StaticResource DgDockToolButtonStyle}"
                                 FocusVisualStyle="{x:Null}"
@@ -207,26 +220,12 @@
                             VerticalAlignment="Center"
                             Background="{DynamicResource DgDividerBrush}"/>
 
-                    <!-- 4. Right System Control Group (Start Menu, Control Center) -->
+                    <!-- 4. Right System Control Group (Control Center, System Tray) -->
                     <StackPanel x:Name="SystemIconsPanel" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button x:Name="StartMenuButton"
-                                Style="{StaticResource DgDockToolButtonStyle}"
-                                FocusVisualStyle="{x:Null}"
-                                ToolTip="开始菜单"
-                                Click="OnStartMenuClick">
-                            <Path x:Name="StartMenuIconPath"
-                                  Data="{StaticResource DgStartMenuIconGeometry}"
-                                  Width="15"
-                                  Height="15"
-                                  Stretch="Uniform"
-                                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                  SnapsToDevicePixels="False"/>
-                        </Button>
                         <Button x:Name="ControlCenterButton"
                                 Style="{StaticResource DgDockToolButtonStyle}"
                                 FocusVisualStyle="{x:Null}"
                                 ToolTip="控制中心"
-                                Margin="3,0,0,0"
                                 Click="OnControlCenterClick">
                             <Path x:Name="ControlCenterIconPath"
                                   Data="{StaticResource DgControlCenterIconGeometry}"

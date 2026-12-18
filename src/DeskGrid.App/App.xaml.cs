@@ -23,6 +23,7 @@ public partial class App : Application
     private AppConfig _config = null!;
     private BoxManager _boxManager = null!;
     private DockManager _dockManager = null!;
+    private StartMenuManager _startMenuManager = null!;
 
     private readonly ShellIconService _shellService = new();
     private readonly NativeDesktopIconService _nativeIcons = new();
@@ -50,6 +51,8 @@ public partial class App : Application
     private readonly List<DockWindow> _dockWindows = [];
     private ControlCenterWindow? _controlCenterWindow;
     private DateTime _lastControlCenterDeactivatedUtc = DateTime.MinValue;
+    private StartPanelWindow? _startPanelWindow;
+    private DateTime _lastStartPanelDeactivatedUtc = DateTime.MinValue;
     private SystemTrayPopupWindow? _systemTrayPopupWindow;
     private DateTime _lastSystemTrayPopupDeactivatedUtc = DateTime.MinValue;
     private SettingsWindow? _settingsWindow;
@@ -190,6 +193,7 @@ public partial class App : Application
     {
         _boxManager = new BoxManager(_config, _configService);
         _dockManager = new DockManager(_config, _configService);
+        _startMenuManager = new StartMenuManager(_config, _configService);
 
         AttachManagers();
         _desktopWatcher.DesktopItemDetected += OnDesktopItemDetected;
@@ -526,6 +530,7 @@ public partial class App : Application
 
         UpdateAllDockQuickToolStates();
         _controlCenterWindow?.SyncLiveState();
+        _startPanelWindow?.SyncLiveState();
     }
 
     private void ToggleFocusMode()
@@ -571,6 +576,7 @@ public partial class App : Application
 
         UpdateAllDockQuickToolStates();
         _controlCenterWindow?.SyncLiveState();
+        _startPanelWindow?.SyncLiveState();
 
         if (_config.ShowDock)
         {
@@ -611,6 +617,7 @@ public partial class App : Application
         if (_settingsWindow is { IsClosed: false, IsLoaded: true })
             _settingsWindow.SyncFromConfig();
         _controlCenterWindow?.SyncLiveState();
+        _startPanelWindow?.SyncLiveState();
     }
 
     private void SetSmartAutoHideEnabledFromControlCenter(bool enabled)
@@ -631,6 +638,7 @@ public partial class App : Application
         if (_settingsWindow is { IsClosed: false, IsLoaded: true })
             _settingsWindow.SyncFromConfig();
         _controlCenterWindow?.SyncLiveState();
+        _startPanelWindow?.SyncLiveState();
     }
 
     private void OnControlCenterDismissed()
@@ -653,6 +661,7 @@ public partial class App : Application
         if (_settingsWindow is { IsClosed: false, IsLoaded: true })
             _settingsWindow.SyncFromConfig();
         _controlCenterWindow?.SyncLiveState();
+        _startPanelWindow?.SyncLiveState();
     }
 
     private void ToggleControlCenter(
@@ -709,6 +718,92 @@ public partial class App : Application
 
     private bool IsControlCenterOpenOnDock(Window dockWindow) =>
         _controlCenterWindow?.IsOpenOnDock(dockWindow) == true;
+
+    private void ToggleStartPanel(FrameworkElement anchorButton, DisplayMonitorInfo monitor)
+    {
+        var isCurrentlyVisible = _startPanelWindow is { IsPermanentlyClosed: false, IsVisible: true };
+        var action = ControlCenterToggleGuard.DecideToggle(
+            isCurrentlyVisible: isCurrentlyVisible,
+            lastDeactivatedUtc: _lastStartPanelDeactivatedUtc,
+            nowUtc: DateTime.UtcNow,
+            debounceMs: ControlCenterToggleGuard.DefaultDeactivateDebounceMs);
+
+        if (action == ControlCenterToggleAction.Close)
+        {
+            _startPanelWindow?.HidePanel();
+            return;
+        }
+
+        if (action == ControlCenterToggleAction.IgnoreDebounced)
+            return;
+
+        if (_startPanelWindow is null || _startPanelWindow.IsPermanentlyClosed)
+        {
+            var sp = new StartPanelWindow(
+                _config,
+                _startMenuManager,
+                _shellService,
+                hwnd => _windowTracker.RegisterExcludedWindow(hwnd),
+                hwnd => _windowTracker.UnregisterExcludedWindow(hwnd),
+                onDeactivatedUtc: utc => _lastStartPanelDeactivatedUtc = utc,
+                onDismissed: OnStartPanelDismissed);
+            sp.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(_startPanelWindow, sp))
+                    _startPanelWindow = null;
+                ScheduleOverlayCleanup();
+            };
+            _startPanelWindow = sp;
+        }
+
+        _startPanelWindow.OpenAnchored(anchorButton, monitor, _config.Dock.DockEdge);
+    }
+
+    private void HideStartPanel()
+    {
+        _startPanelWindow?.HidePanel();
+    }
+
+    private bool IsStartPanelOpenOnDock(Window dockWindow) =>
+        _startPanelWindow?.IsOpenOnDock(dockWindow) == true;
+
+    private void OnStartPanelDismissed()
+    {
+        if (_config is not null && _config.Dock.AutoHideOnFullscreen)
+            SyncFullscreenStateToDocks();
+    }
+
+    private DateTime _lastOverlayCleanupUtc = DateTime.MinValue;
+
+    /// <summary>
+    /// Closed overlay windows become unreachable, but WPF visuals hold native render resources
+    /// until a full GC runs (managed heap stays small, so the GC can wait a long time). Collect
+    /// once shortly after the Start panel closes and trim the working set.
+    /// </summary>
+    private void ScheduleOverlayCleanup()
+    {
+        var now = DateTime.UtcNow;
+        if ((now - _lastOverlayCleanupUtc).TotalMilliseconds < 1500)
+            return;
+        _lastOverlayCleanupUtc = now;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(300).ConfigureAwait(false);
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: false);
+                GC.WaitForPendingFinalizers();
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: false);
+            }
+            catch
+            {
+                // Best-effort cleanup
+            }
+
+            _memoryTrimmer.RequestTrim(TimeSpan.FromMilliseconds(200));
+        });
+    }
 
     private bool IsSystemTrayPopupOpen() =>
         (_systemTrayPopupWindow is { IsPermanentlyClosed: false } trayPopup &&
@@ -1246,6 +1341,7 @@ public partial class App : Application
         _configService.Save(_config);
         UpdateAllDockQuickToolStates();
         _controlCenterWindow?.SyncLiveState();
+        _startPanelWindow?.SyncLiveState();
         if (_settingsWindow is { IsClosed: false, IsLoaded: true })
             _settingsWindow.SyncFromConfig();
     }
@@ -1322,7 +1418,10 @@ public partial class App : Application
             ToggleSystemTrayFromDock,
             IsSystemTrayPopupOpen,
             RequestMemoryTrim,
-            OpenStartMenuFromDock);
+            OpenStartMenuFromDock,
+            ToggleStartPanel,
+            IsStartPanelOpenOnDock,
+            HideStartPanel);
         dock.DockZoneChanged += OnDockZoneChanged;
         return dock;
     }
@@ -1687,6 +1786,7 @@ public partial class App : Application
         if (_settingsWindow is { IsClosed: false, IsLoaded: true })
             _settingsWindow.SyncFromConfig();
         _controlCenterWindow?.SyncLiveState();
+        _startPanelWindow?.SyncLiveState();
     }
 
     private void OpenCreateBoxDialog()
@@ -1948,6 +2048,7 @@ public partial class App : Application
         ApplySystemSettings();
         SyncDesktopWatcherState();
         _controlCenterWindow?.SyncLiveState();
+        _startPanelWindow?.SyncLiveState();
         _systemTrayPopupWindow?.SyncThemeLive();
     }
 
@@ -2006,6 +2107,7 @@ public partial class App : Application
 
         _boxManager = new BoxManager(_config, _configService);
         _dockManager = new DockManager(_config, _configService);
+        _startMenuManager = new StartMenuManager(_config, _configService);
         AttachManagers();
 
         foreach (var box in _config.Boxes)
@@ -2030,6 +2132,7 @@ public partial class App : Application
         _configService.Save(_config);
         UpdateAllDockQuickToolStates();
         _controlCenterWindow?.SyncLiveState();
+        _startPanelWindow?.SyncLiveState();
         if (_settingsWindow is { IsClosed: false, IsLoaded: true })
             _settingsWindow.SyncFromConfig();
         RepositionAllDocks();
@@ -2107,6 +2210,8 @@ public partial class App : Application
 
         try { _controlCenterWindow?.ClosePermanently(); } catch { }
         _controlCenterWindow = null;
+        try { _startPanelWindow?.ClosePermanently(); } catch { }
+        _startPanelWindow = null;
         try { _systemTrayPopupWindow?.ClosePermanently(); } catch { }
         _systemTrayPopupWindow = null;
         try { _activeToast?.Close(); } catch { }
