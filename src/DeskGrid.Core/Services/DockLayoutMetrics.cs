@@ -101,7 +101,9 @@ public readonly record struct DockLayoutMetrics(
         // Icons scale from RenderTransformOrigin (0.5, 1.0) and lift upward by (s - 1) * liftPx.
         var upwardProtrusion = (effectiveMag - 1.0) * (tileHeight + liftPx);
         var minHeadroom = Math.Max(8.0, 10.0 * scale);
-        return Math.Ceiling(Math.Max(minHeadroom, upwardProtrusion + 8.0 * scale));
+        // Reserve room for the cursor-following glass bulge (plus its rim/shadow allowance) on the inward edge.
+        var glassBumpHeadroom = DockGlassWaveCalculator.ComputeHeadroom(scale);
+        return Math.Ceiling(Math.Max(Math.Max(minHeadroom, upwardProtrusion + 8.0 * scale), glassBumpHeadroom));
     }
 
     public DockRootBufferMargins GetRootBufferMargins(DockEdge edge) => edge switch
