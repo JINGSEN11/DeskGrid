@@ -916,6 +916,14 @@ public partial class App : Application
         FrameworkElement anchorDockPill,
         DisplayMonitorInfo targetMonitor)
     {
+        // v0.3.7 的自绘托盘弹窗依赖 Win11 22H2+ 的 XAML 溢出岛与 NotifyIconSettings 注册表；
+        // Win10 上没有该结构会始终显示空列表，直接走原生溢出面板（与 v0.3.6 一致）。
+        if (Environment.OSVersion.Version.Build < 22621)
+        {
+            ToggleNativeSystemTrayOverflow(triggerButton, targetMonitor);
+            return;
+        }
+
         if (_trayRecoveryCoordinator.IsActive || _systemTrayService.IsOverflowWindowVisible())
         {
             EndSystemTrayPeekSession(closeNativeOverflow: true);
