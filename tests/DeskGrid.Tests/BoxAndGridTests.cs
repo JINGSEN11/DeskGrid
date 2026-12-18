@@ -341,4 +341,78 @@ public sealed class BoxAndGridTests
                 Directory.Delete(tempDir, recursive: true);
         }
     }
+
+    [TestFact]
+    public void BoxManager_ToggleViewMode_PersistsPerBoxWithoutAffectingSiblings()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "DeskGridBoxViewToggle_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var cfgSvc = new ConfigService(tempDir);
+            var cfg = new AppConfig();
+            using var mgr = new BoxManager(cfg, cfgSvc);
+
+            var boxA = mgr.CreateBox("长文件名文档", BoxMode.Virtual);
+            var boxB = mgr.CreateBox("常用软件", BoxMode.Virtual);
+
+            AssertEx.Equal(BoxViewMode.Grid, boxA.ViewMode);
+            AssertEx.Equal(BoxViewMode.Grid, boxB.ViewMode);
+
+            boxA.ViewMode = BoxViewMode.List;
+            mgr.UpdateBox(boxA);
+
+            var reloaded = cfgSvc.LoadOrCreate(() => new AppConfig());
+            AssertEx.Equal(BoxViewMode.List, reloaded.Boxes.First(b => b.Id == boxA.Id).ViewMode);
+            AssertEx.Equal(BoxViewMode.Grid, reloaded.Boxes.First(b => b.Id == boxB.Id).ViewMode);
+
+            boxA.ViewMode = BoxViewMode.Grid;
+            mgr.UpdateBox(boxA);
+
+            var reloadedAgain = cfgSvc.LoadOrCreate(() => new AppConfig());
+            AssertEx.Equal(BoxViewMode.Grid, reloadedAgain.Boxes.First(b => b.Id == boxA.Id).ViewMode);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [TestFact]
+    public void DragReorderCalculator_VerticalListDropTargets_SupportsVirtualizedScrolledViewport()
+    {
+        // Simulate a 50-item virtualized ListBox scrolled so only backing indices 20..23 are materialized
+        var realized = new VerticalSlotBound[]
+        {
+            new(ItemIndex: 20, Top: 4, Height: 28),
+            new(ItemIndex: 21, Top: 34, Height: 28),
+            new(ItemIndex: 22, Top: 64, Height: 28),
+            new(ItemIndex: 23, Top: 94, Height: 28)
+        };
+
+        // Above center of first realized row (index 20, center=18) -> slot 20
+        var beforeFirst = DragReorderCalculator.ComputeVerticalListDropTarget(pointerY: 10, realized, totalItemCount: 50);
+        AssertEx.Equal(20, beforeFirst.InsertionSlot);
+        AssertEx.Near(3.0, beforeFirst.IndicatorY);
+
+        // Upper half of row 22 (top=64, center=78) -> slot 22, indicator between row 21 bottom (62) and row 22 top (64)
+        var between21And22 = DragReorderCalculator.ComputeVerticalListDropTarget(pointerY: 70, realized, totalItemCount: 50);
+        AssertEx.Equal(22, between21And22.InsertionSlot);
+        AssertEx.Near(63.0, between21And22.IndicatorY);
+
+        // Below last realized row (row 23 bottom=122) -> slot 24
+        var afterLast = DragReorderCalculator.ComputeVerticalListDropTarget(pointerY: 140, realized, totalItemCount: 50);
+        AssertEx.Equal(24, afterLast.InsertionSlot);
+        AssertEx.Near(123.0, afterLast.IndicatorY);
+
+        // ResolveTargetIndex maps realized slots accurately back to full backing list indices
+        AssertEx.Equal(22, DragReorderCalculator.ResolveTargetIndex(oldIndex: 20, insertionSlot: 23, itemCount: 50));
+        AssertEx.Equal(20, DragReorderCalculator.ResolveTargetIndex(oldIndex: 23, insertionSlot: 20, itemCount: 50));
+        AssertEx.Equal(21, DragReorderCalculator.ResolveTargetIndex(oldIndex: 21, insertionSlot: 22, itemCount: 50));
+
+        // Empty realized list degrades cleanly without throwing
+        var empty = DragReorderCalculator.ComputeVerticalListDropTarget(pointerY: 50, [], totalItemCount: 0);
+        AssertEx.Equal(0, empty.InsertionSlot);
+        AssertEx.Near(0.0, empty.IndicatorY);
+    }
 }

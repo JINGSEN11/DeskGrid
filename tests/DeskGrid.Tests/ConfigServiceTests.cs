@@ -313,4 +313,81 @@ public sealed class ConfigServiceTests
                 Directory.Delete(tempRoot, recursive: true);
         }
     }
+
+    [TestFact]
+    public void BoxViewMode_LegacyJsonDefaultsToGridAndListModePersistsAcrossSaveAndExportImport()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "DeskGridBoxViewModeTests_" + Guid.NewGuid().ToString("N"));
+        var cfgDir = Path.Combine(tempRoot, "cfg");
+        var exportPath = Path.Combine(tempRoot, "exported.json");
+        try
+        {
+            Directory.CreateDirectory(cfgDir);
+            var svc = new ConfigService(cfgDir);
+
+            // 1. Legacy config.json without viewMode property must deserialize cleanly and default to Grid
+            const string legacyJson = """
+            {
+              "schemaVersion": 2,
+              "showDock": true,
+              "boxes": [
+                {
+                  "id": "legacy-box-1",
+                  "title": "旧版盒子",
+                  "mode": "virtual",
+                  "left": 36,
+                  "top": 36,
+                  "width": 340,
+                  "height": 260,
+                  "iconSize": "medium",
+                  "opacity": 0.35,
+                  "sortMode": "manual",
+                  "virtualItems": []
+                }
+              ]
+            }
+            """;
+            File.WriteAllText(svc.ConfigFilePath, legacyJson);
+
+            var legacyLoaded = svc.LoadOrCreate(() => new AppConfig(), out var createdNew);
+            AssertEx.False(createdNew);
+            AssertEx.Equal(1, legacyLoaded.Boxes.Count);
+            AssertEx.Equal(BoxViewMode.Grid, legacyLoaded.Boxes[0].ViewMode, "Legacy box config without viewMode must default to Grid.");
+
+            // 2. Switching to List mode persists cleanly and survives Save -> Load & Export -> Import
+            legacyLoaded.Boxes[0].ViewMode = BoxViewMode.List;
+            legacyLoaded.Boxes.Add(new BoxConfig
+            {
+                Id = "grid-box-2",
+                Title = "图标盒子",
+                ViewMode = BoxViewMode.Grid
+            });
+            svc.Save(legacyLoaded);
+
+            var rawJson = File.ReadAllText(svc.ConfigFilePath);
+            AssertEx.True(rawJson.Contains("\"viewMode\": \"list\"", StringComparison.Ordinal));
+            AssertEx.True(rawJson.Contains("\"viewMode\": \"grid\"", StringComparison.Ordinal));
+
+            var reloaded = svc.LoadOrCreate(() => new AppConfig());
+            AssertEx.Equal(2, reloaded.Boxes.Count);
+            AssertEx.Equal(BoxViewMode.List, reloaded.Boxes[0].ViewMode);
+            AssertEx.Equal(BoxViewMode.Grid, reloaded.Boxes[1].ViewMode);
+
+            svc.ExportTo(exportPath, reloaded);
+            var imported = svc.ImportFrom(exportPath);
+            AssertEx.Equal(BoxViewMode.List, imported.Boxes[0].ViewMode);
+            AssertEx.Equal(BoxViewMode.Grid, imported.Boxes[1].ViewMode);
+
+            // 3. Invalid enum value is sanitized back to Grid
+            imported.Boxes[0].ViewMode = (BoxViewMode)99;
+            svc.Save(imported);
+            var sanitized = svc.LoadOrCreate(() => new AppConfig());
+            AssertEx.Equal(BoxViewMode.Grid, sanitized.Boxes[0].ViewMode);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
+        }
+    }
 }

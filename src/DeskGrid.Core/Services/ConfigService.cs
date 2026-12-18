@@ -293,6 +293,9 @@ public sealed class ConfigService
             box.Width = Math.Max(220, box.Width);
             box.Height = Math.Max(140, box.Height);
             box.Opacity = Math.Clamp(box.Opacity, 0.15, 0.90);
+            box.IconSize = Enum.IsDefined(box.IconSize) ? box.IconSize : BoxIconSize.Medium;
+            box.ViewMode = Enum.IsDefined(box.ViewMode) ? box.ViewMode : BoxViewMode.Grid;
+            box.SortMode = Enum.IsDefined(box.SortMode) ? box.SortMode : BoxSortMode.Manual;
             box.VirtualItems ??= [];
             box.CustomItemOrder ??= [];
 

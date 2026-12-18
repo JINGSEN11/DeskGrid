@@ -8,6 +8,14 @@ public readonly record struct HorizontalSlotBound(double Left, double Width)
 
 public readonly record struct HorizontalDropTarget(int InsertionSlot, double IndicatorX);
 
+public readonly record struct VerticalSlotBound(int ItemIndex, double Top, double Height)
+{
+    public double Bottom => Top + Height;
+    public double Center => Top + Height * 0.5;
+}
+
+public readonly record struct VerticalDropTarget(int InsertionSlot, double IndicatorY);
+
 public readonly record struct GridDropTarget(
     int InsertionSlot,
     double IndicatorX,
@@ -60,6 +68,37 @@ public static class DragReorderCalculator
 
         var last = items[^1];
         return new HorizontalDropTarget(items.Count, last.Right + 2.0);
+    }
+
+    /// <summary>
+    /// Computes the insertion slot (0..totalItemCount) and horizontal indicator Y coordinate
+    /// for a vertical list (including virtualized ListBox panels where only realized visible
+    /// containers are supplied with their true backing <see cref="VerticalSlotBound.ItemIndex"/>).
+    /// </summary>
+    public static VerticalDropTarget ComputeVerticalListDropTarget(
+        double pointerY,
+        IReadOnlyList<VerticalSlotBound> realizedItems,
+        int totalItemCount)
+    {
+        if (realizedItems.Count == 0 || totalItemCount <= 0)
+            return new VerticalDropTarget(0, 0);
+
+        for (var i = 0; i < realizedItems.Count; i++)
+        {
+            var slot = realizedItems[i];
+            if (pointerY < slot.Center)
+            {
+                var indicatorY = i == 0
+                    ? Math.Max(0.0, slot.Top - 1.0)
+                    : (realizedItems[i - 1].Bottom + slot.Top) * 0.5;
+                var clampedSlot = Math.Clamp(slot.ItemIndex, 0, totalItemCount);
+                return new VerticalDropTarget(clampedSlot, indicatorY);
+            }
+        }
+
+        var last = realizedItems[^1];
+        var endSlot = Math.Clamp(last.ItemIndex + 1, 0, totalItemCount);
+        return new VerticalDropTarget(endSlot, last.Bottom + 1.0);
     }
 
     /// <summary>

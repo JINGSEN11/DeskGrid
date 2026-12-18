@@ -1,10 +1,13 @@
+using System.ComponentModel;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using DeskGrid.App.Helpers;
 using DeskGrid.Core.Models;
@@ -17,10 +20,130 @@ public partial class DesktopBoxWindow : Window
 {
     public const double ShadowPadding = 5.0;
     private const double CollapsedCardHeight = 40.0;
+    private const int ListIconDipSize = 18;
+    private const int ListIconMaxPhysicalPx = 32;
     private static readonly SolidColorBrush DangerMenuBrush = CreateFrozenBrush(Color.FromRgb(0xFF, 0x8A, 0x8A));
     private static readonly SolidColorBrush DarkPulseBrush = CreateFrozenBrush(Color.FromRgb(0x6C, 0xD4, 0xFF));
     private static readonly SolidColorBrush LightPulseBrush = CreateFrozenBrush(Color.FromRgb(0x0A, 0x84, 0xFF));
     private static readonly FontFamily IconFontFamily = new("Segoe Fluent Icons, Segoe MDL2 Assets");
+
+    private sealed class DesktopBoxListItem : INotifyPropertyChanged
+    {
+        private BitmapSource? _icon;
+        private bool _isSelected;
+        private bool _isRenaming;
+        private string _editText = string.Empty;
+        private double _rowOpacity = 1.0;
+
+        public DesktopBoxListItem(BoxItem item, bool isSelected, BitmapSource? initialIcon)
+        {
+            Item = item;
+            _isSelected = isSelected;
+            _icon = initialIcon;
+            IconLoadRequested = initialIcon is not null;
+
+            var isSystemShellItem = SystemShellCatalog.IsShellClsidPath(item.TargetPath);
+            FallbackGlyph = isSystemShellItem
+                ? SystemShellCatalog.GetFallbackGlyph(item.TargetPath)
+                : (item.Kind == BoxItemKind.Folder ? "\uE8B7" : item.Kind == BoxItemKind.Url ? "\uE774" : "\uE8A5");
+
+            ToolTipText = item.IsMissing
+                ? $"{item.DisplayName}\n(目标已失效：{item.TargetPath})"
+                : (isSystemShellItem ? item.DisplayName : $"{item.DisplayName}\n{item.TargetPath}");
+        }
+
+        public event PropertyChangedEventHandler? PropertyChanged;
+
+        public BoxItem Item { get; }
+        public string Id => Item.Id;
+        public string DisplayName => Item.DisplayName;
+        public string TargetPath => Item.TargetPath;
+        public string ToolTipText { get; }
+        public string FallbackGlyph { get; }
+        public double IconOpacity => Item.IsMissing ? 0.42 : 1.0;
+        public double FallbackGlyphOpacity => Item.IsMissing ? 0.42 : 0.92;
+        public double LabelOpacity => Item.IsMissing ? 0.55 : 0.98;
+        public Visibility MissingBadgeVisibility => Item.IsMissing ? Visibility.Visible : Visibility.Collapsed;
+        public bool IconLoadRequested { get; set; }
+        public bool HasIcon => _icon is not null;
+        public Visibility IconVisibility => _icon is not null ? Visibility.Visible : Visibility.Collapsed;
+        public Visibility FallbackVisibility => _icon is null ? Visibility.Visible : Visibility.Collapsed;
+        public Visibility LabelVisibility => _isRenaming ? Visibility.Collapsed : Visibility.Visible;
+        public Visibility RenameBoxVisibility => _isRenaming ? Visibility.Visible : Visibility.Collapsed;
+
+        public BitmapSource? Icon
+        {
+            get => _icon;
+            set
+            {
+                if (ReferenceEquals(_icon, value))
+                    return;
+
+                _icon = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(HasIcon));
+                OnPropertyChanged(nameof(IconVisibility));
+                OnPropertyChanged(nameof(FallbackVisibility));
+            }
+        }
+
+        public bool IsSelected
+        {
+            get => _isSelected;
+            set
+            {
+                if (_isSelected == value)
+                    return;
+
+                _isSelected = value;
+                OnPropertyChanged();
+            }
+        }
+
+        public bool IsRenaming
+        {
+            get => _isRenaming;
+            set
+            {
+                if (_isRenaming == value)
+                    return;
+
+                _isRenaming = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(LabelVisibility));
+                OnPropertyChanged(nameof(RenameBoxVisibility));
+            }
+        }
+
+        public string EditText
+        {
+            get => _editText;
+            set
+            {
+                if (string.Equals(_editText, value, StringComparison.Ordinal))
+                    return;
+
+                _editText = value;
+                OnPropertyChanged();
+            }
+        }
+
+        public double RowOpacity
+        {
+            get => _rowOpacity;
+            set
+            {
+                if (Math.Abs(_rowOpacity - value) < 1e-6)
+                    return;
+
+                _rowOpacity = value;
+                OnPropertyChanged();
+            }
+        }
+
+        private void OnPropertyChanged([CallerMemberName] string? propertyName = null) =>
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+    }
 
     private readonly BoxConfig _box;
     private readonly AppConfig _appConfig;
@@ -34,8 +157,11 @@ public partial class DesktopBoxWindow : Window
     private readonly DispatcherTimer _hoverExpandTimer;
     private readonly DispatcherTimer _hoverCollapseTimer;
     private readonly List<(Grid IconContainer, TextBlock Placeholder, Image Img, string TargetPath, int RequestPx)> _deferredIconRequests = [];
+    private readonly List<(DesktopBoxListItem ItemVm, int RequestPx)> _deferredListIconRequests = [];
+    private readonly List<DesktopBoxListItem> _currentListItems = [];
     private CancellationTokenSource? _iconLoadCts = new();
     private ContextMenu? _activeContextMenu;
+    private ScrollViewer? _cachedListScrollViewer;
 
     private string? _currentSubfolderPath;
     private bool _hasRenderedFirstFrame;
@@ -48,6 +174,8 @@ public partial class DesktopBoxWindow : Window
     private Point _dragStartPoint;
     private BoxItem? _dragCandidate;
     private Border? _dragCandidateBorder;
+    private DesktopBoxListItem? _dragCandidateListItem;
+    private DesktopBoxListItem? _renamingListItem;
     private bool _isDraggingItem;
     private bool _pendingRefreshAfterDrag;
     private int _dragSourceItemIndex = -1;
@@ -150,7 +278,7 @@ public partial class DesktopBoxWindow : Window
             return;
 
         _hasRenderedFirstFrame = true;
-        if (_deferredIconRequests.Count > 0)
+        if (_deferredIconRequests.Count > 0 || _deferredListIconRequests.Count > 0)
             Dispatcher.BeginInvoke(DispatcherPriority.Background, FlushDeferredIconLoads);
     }
 
@@ -184,11 +312,17 @@ public partial class DesktopBoxWindow : Window
         HeaderActionsPanel.BeginAnimation(OpacityProperty, null);
         PulseHighlightBorder.BeginAnimation(OpacityProperty, null);
         _deferredIconRequests.Clear();
+        _deferredListIconRequests.Clear();
         ItemsWrapPanel.Children.Clear();
+        _currentListItems.Clear();
+        ItemsListBox.ItemsSource = null;
+        _cachedListScrollViewer = null;
         _selectedItemId = null;
         _selectedItem = null;
         _dragCandidate = null;
         _dragCandidateBorder = null;
+        _dragCandidateListItem = null;
+        _renamingListItem = null;
     }
 
     private void CancelAndDisposeIconLoads(bool recreate)
@@ -268,6 +402,12 @@ public partial class DesktopBoxWindow : Window
             : (_box.IsDefaultInbox
                 ? "虚拟盒子 · 桌面新图标默认接收盒（不移动磁盘原文件）"
                 : "虚拟盒子（不移动磁盘原文件）");
+
+        var isListMode = _box.ViewMode == BoxViewMode.List;
+        ViewModeButton.Content = isListMode ? "\uE80A" : "\uE8FD";
+        ViewModeButton.ToolTip = isListMode ? "切换到图标模式" : "切换到列表模式";
+        ItemsScrollViewer.Visibility = isListMode ? Visibility.Collapsed : Visibility.Visible;
+        ListViewHost.Visibility = isListMode ? Visibility.Visible : Visibility.Collapsed;
 
         LockButton.Content = _box.IsLocked ? "\uE72E" : "\uE785";
         LockButton.Foreground = _box.IsLocked
@@ -366,9 +506,23 @@ public partial class DesktopBoxWindow : Window
         }
 
         CancelAndDisposeIconLoads(recreate: true);
+        if (_renamingListItem is not null)
+        {
+            _renamingListItem.IsRenaming = false;
+            _renamingListItem = null;
+            _isRenaming = false;
+        }
+
         var items = LoadCurrentItems();
         _deferredIconRequests.Clear();
+        _deferredListIconRequests.Clear();
         ItemsWrapPanel.Children.Clear();
+        _currentListItems.Clear();
+        ItemsListBox.ItemsSource = null;
+
+        var isListMode = _box.ViewMode == BoxViewMode.List;
+        ItemsScrollViewer.Visibility = isListMode ? Visibility.Collapsed : Visibility.Visible;
+        ListViewHost.Visibility = isListMode ? Visibility.Visible : Visibility.Collapsed;
 
         if (_selectedItemId is not null &&
             !items.Any(i => string.Equals(i.Id, _selectedItemId, StringComparison.Ordinal)))
@@ -387,6 +541,21 @@ public partial class DesktopBoxWindow : Window
         }
 
         EmptyStatePanel.Visibility = Visibility.Collapsed;
+
+        if (isListMode)
+        {
+            var requestPx = GetListIconRequestPixels();
+            foreach (var item in items)
+            {
+                var isSelected = string.Equals(_selectedItemId, item.Id, StringComparison.Ordinal);
+                _shellService.TryGetCachedIconForPath(item.TargetPath, requestPx, out var cachedBitmap);
+                _currentListItems.Add(new DesktopBoxListItem(item, isSelected, cachedBitmap));
+            }
+
+            ItemsListBox.ItemsSource = _currentListItems.ToArray();
+            return;
+        }
+
         var (tileWidth, iconPx, fontSize) = GetIconMetrics(_box.IconSize);
 
         foreach (var item in items)
@@ -433,19 +602,126 @@ public partial class DesktopBoxWindow : Window
 
     private void FlushDeferredIconLoads()
     {
-        if (!IsLoaded || _deferredIconRequests.Count == 0)
+        if (!IsLoaded)
             return;
 
-        var pending = _deferredIconRequests.ToArray();
-        _deferredIconRequests.Clear();
-
-        foreach (var (iconContainer, placeholder, img, targetPath, requestPx) in pending)
+        if (_deferredIconRequests.Count > 0)
         {
-            if (!IsLoaded)
-                break;
+            var pending = _deferredIconRequests.ToArray();
+            _deferredIconRequests.Clear();
 
-            QueueItemIconExtraction(iconContainer, placeholder, img, targetPath, requestPx);
+            foreach (var (iconContainer, placeholder, img, targetPath, requestPx) in pending)
+            {
+                if (!IsLoaded)
+                    break;
+
+                QueueItemIconExtraction(iconContainer, placeholder, img, targetPath, requestPx);
+            }
         }
+
+        if (_deferredListIconRequests.Count > 0)
+        {
+            var pendingList = _deferredListIconRequests.ToArray();
+            _deferredListIconRequests.Clear();
+
+            foreach (var (itemVm, requestPx) in pendingList)
+            {
+                if (!IsLoaded)
+                    break;
+
+                QueueListItemIconExtraction(itemVm, requestPx);
+            }
+        }
+    }
+
+    private int GetListIconRequestPixels()
+    {
+        var dpi = VisualTreeHelper.GetDpi(this);
+        var effectiveDpi = Math.Max(dpi.DpiScaleX, dpi.DpiScaleY);
+        return Math.Min(
+            ListIconMaxPhysicalPx,
+            ShellIconService.ComputePhysicalIconPixels(ListIconDipSize, effectiveDpi));
+    }
+
+    private void EnsureListItemIconLoaded(DesktopBoxListItem vm)
+    {
+        if (_isClosed || _box.ViewMode != BoxViewMode.List || vm.HasIcon || vm.IconLoadRequested)
+            return;
+
+        var requestPx = GetListIconRequestPixels();
+        if (_shellService.TryGetCachedIconForPath(vm.TargetPath, requestPx, out var cachedBitmap) && cachedBitmap is not null)
+        {
+            vm.Icon = cachedBitmap;
+            vm.IconLoadRequested = true;
+            return;
+        }
+
+        vm.IconLoadRequested = true;
+        if (!_hasRenderedFirstFrame)
+            _deferredListIconRequests.Add((vm, requestPx));
+        else
+            QueueListItemIconExtraction(vm, requestPx);
+    }
+
+    private void QueueListItemIconExtraction(DesktopBoxListItem vm, int requestPx)
+    {
+        var cts = _iconLoadCts;
+        if (_isClosed || cts is null || _box.ViewMode != BoxViewMode.List)
+            return;
+
+        var ct = cts.Token;
+        var targetPath = vm.TargetPath;
+        var itemId = vm.Id;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var loaded = await _shellService.GetIconForPathAsync(targetPath, requestPx, ct).ConfigureAwait(false);
+                if (loaded is null || ct.IsCancellationRequested || _isClosed)
+                    return;
+
+                _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+                {
+                    if (_isClosed || !IsLoaded || ct.IsCancellationRequested || _box.ViewMode != BoxViewMode.List)
+                        return;
+
+                    // Guard against recycled/stale ViewModel references after RefreshItems or mode switch
+                    var liveVm = FindCurrentListItem(itemId);
+                    if (!ReferenceEquals(liveVm, vm) ||
+                        !string.Equals(vm.TargetPath, targetPath, StringComparison.Ordinal))
+                    {
+                        return;
+                    }
+
+                    vm.Icon = loaded;
+                });
+            }
+            catch
+            {
+                // Keep fallback glyph if extraction fails or is cancelled
+            }
+        }, ct);
+    }
+
+    private DesktopBoxListItem? FindCurrentListItem(string itemId)
+    {
+        for (var i = 0; i < _currentListItems.Count; i++)
+        {
+            if (string.Equals(_currentListItems[i].Id, itemId, StringComparison.Ordinal))
+                return _currentListItems[i];
+        }
+        return null;
+    }
+
+    private int FindCurrentListItemIndex(string itemId)
+    {
+        for (var i = 0; i < _currentListItems.Count; i++)
+        {
+            if (string.Equals(_currentListItems[i].Id, itemId, StringComparison.Ordinal))
+                return i;
+        }
+        return -1;
     }
 
     private void QueueItemIconExtraction(Grid iconContainer, TextBlock placeholder, Image img, string targetPath, int requestPx)
@@ -716,6 +992,139 @@ public partial class DesktopBoxWindow : Window
         }
     }
 
+    private void SelectListItem(DesktopBoxListItem selectedVm)
+    {
+        _selectedItemId = selectedVm.Id;
+        _selectedItem = selectedVm.Item;
+        for (var i = 0; i < _currentListItems.Count; i++)
+        {
+            _currentListItems[i].IsSelected = ReferenceEquals(_currentListItems[i], selectedVm);
+        }
+    }
+
+    private void OnListRowLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is Border { DataContext: DesktopBoxListItem vm })
+            EnsureListItemIconLoaded(vm);
+    }
+
+    private void OnListRowDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (e.NewValue is DesktopBoxListItem vm)
+            EnsureListItemIconLoaded(vm);
+    }
+
+    private void OnListBoxMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (!IsInsideItemTile(e.OriginalSource as DependencyObject))
+            UnselectAll();
+    }
+
+    private void OnListRowMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not Border { DataContext: DesktopBoxListItem vm } row)
+            return;
+
+        if (vm.IsRenaming)
+            return;
+
+        SelectListItem(vm);
+        if (e.ClickCount == 2)
+        {
+            _dragCandidate = null;
+            _dragCandidateBorder = null;
+            _dragCandidateListItem = null;
+            OpenBoxItem(vm.Item);
+            e.Handled = true;
+            return;
+        }
+
+        _dragStartPoint = e.GetPosition(this);
+        _dragCandidate = vm.Item;
+        _dragCandidateBorder = row;
+        _dragCandidateListItem = vm;
+        _isDraggingItem = false;
+    }
+
+    private void OnListRowMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (!_isDraggingItem)
+        {
+            _dragCandidate = null;
+            _dragCandidateBorder = null;
+            _dragCandidateListItem = null;
+        }
+    }
+
+    private void OnListRowMouseMove(object sender, MouseEventArgs e)
+    {
+        if (sender is not Border row ||
+            e.LeftButton != MouseButtonState.Pressed ||
+            _dragCandidate is null ||
+            _isDraggingItem ||
+            _isRenaming)
+        {
+            return;
+        }
+
+        var current = e.GetPosition(this);
+        var thresholdX = Math.Max(5.0, SystemParameters.MinimumHorizontalDragDistance);
+        var thresholdY = Math.Max(5.0, SystemParameters.MinimumVerticalDragDistance);
+        if (Math.Abs(current.X - _dragStartPoint.X) < thresholdX &&
+            Math.Abs(current.Y - _dragStartPoint.Y) < thresholdY)
+        {
+            return;
+        }
+
+        var candidate = _dragCandidate;
+        var draggedVm = _dragCandidateListItem;
+        _isDraggingItem = true;
+        _pendingRefreshAfterDrag = false;
+        _dragSourceItemIndex = FindCurrentListItemIndex(candidate.Id);
+
+        if (draggedVm is not null)
+            draggedVm.RowOpacity = 0.38;
+
+        try
+        {
+            var payload = new InternalDragPayload(
+                InternalDragSource.Box,
+                _box.Id,
+                candidate.Id,
+                candidate.TargetPath,
+                candidate.DisplayName);
+            var data = DragDropFormats.CreateDataObject(payload);
+            DragDrop.DoDragDrop(row, data, DragDropEffects.Copy | DragDropEffects.Move | DragDropEffects.Link);
+        }
+        finally
+        {
+            if (draggedVm is not null)
+                draggedVm.RowOpacity = 1.0;
+
+            HideReorderDropIndicator();
+            var needsRefresh = _pendingRefreshAfterDrag;
+            _dragCandidate = null;
+            _dragCandidateBorder = null;
+            _dragCandidateListItem = null;
+            _isDraggingItem = false;
+            _dragSourceItemIndex = -1;
+            _pendingRefreshAfterDrag = false;
+
+            if (needsRefresh)
+                RefreshItems();
+        }
+    }
+
+    private void OnListRowMouseRightButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not Border { DataContext: DesktopBoxListItem vm } row)
+            return;
+
+        SelectListItem(vm);
+        ShowItemContextMenu(vm.Item, row);
+        e.Handled = true;
+    }
+
     public void UnselectAll()
     {
         if (_selectedItemId is null && _selectedItem is null)
@@ -728,6 +1137,12 @@ public partial class DesktopBoxWindow : Window
             child.Background = Brushes.Transparent;
             child.BorderBrush = Brushes.Transparent;
         }
+
+        for (var i = 0; i < _currentListItems.Count; i++)
+            _currentListItems[i].IsSelected = false;
+
+        if (ItemsListBox.SelectedItem is not null)
+            ItemsListBox.SelectedItem = null;
     }
 
     private bool IsInsideItemTile(DependencyObject? source)
@@ -735,11 +1150,13 @@ public partial class DesktopBoxWindow : Window
         var current = source;
         while (current is not null && !ReferenceEquals(current, RootCard))
         {
-            if (current is Border border &&
-                border.Tag is BoxItem &&
-                ReferenceEquals(VisualTreeHelper.GetParent(border), ItemsWrapPanel))
+            if (current is Border border && border.Tag is BoxItem)
             {
-                return true;
+                if (ReferenceEquals(VisualTreeHelper.GetParent(border), ItemsWrapPanel))
+                    return true;
+
+                if (_box.ViewMode == BoxViewMode.List && border.DataContext is DesktopBoxListItem)
+                    return true;
             }
 
             current = current is Visual or System.Windows.Media.Media3D.Visual3D
@@ -863,6 +1280,12 @@ public partial class DesktopBoxWindow : Window
 
     private void BeginInlineRename(BoxItem item)
     {
+        if (_box.ViewMode == BoxViewMode.List)
+        {
+            BeginListInlineRename(item);
+            return;
+        }
+
         var tile = ItemsWrapPanel.Children.OfType<Border>()
             .FirstOrDefault(b => b.Tag is BoxItem bi && bi.Id == item.Id);
         if (tile?.Child is not StackPanel stack || stack.Children.Count < 2)
@@ -895,26 +1318,7 @@ public partial class DesktopBoxWindow : Window
             _isRenaming = false;
 
             if (save && !string.IsNullOrWhiteSpace(tb.Text))
-            {
-                var newName = tb.Text.Trim();
-                try
-                {
-                    if (_box.Mode == BoxMode.Virtual)
-                    {
-                        _boxManager.RenameVirtualItem(_box.Id, item.Id, newName);
-                    }
-                    else
-                    {
-                        _shellService.RenameFileSystemEntry(item.TargetPath, newName);
-                        if (string.IsNullOrWhiteSpace(_currentSubfolderPath))
-                            _boxManager.UpdateFolderCustomOrderOnRename(_box.Id, item.TargetPath, newName);
-                    }
-                }
-                catch (Exception ex)
-                {
-                    MessageBox.Show($"重命名失败：{ex.Message}", "DeskGrid", MessageBoxButton.OK, MessageBoxImage.Warning);
-                }
-            }
+                CommitItemRename(item, tb.Text.Trim());
 
             stack.Children[1] = originalLabel;
             RefreshItems();
@@ -926,6 +1330,99 @@ public partial class DesktopBoxWindow : Window
             else if (e.Key == Key.Escape) { Finish(false); e.Handled = true; }
         };
         tb.LostFocus += (_, _) => Finish(true);
+    }
+
+    private void BeginListInlineRename(BoxItem item)
+    {
+        var vm = FindCurrentListItem(item.Id);
+        if (vm is null)
+            return;
+
+        if (_renamingListItem is not null && !ReferenceEquals(_renamingListItem, vm))
+            FinishListInlineRename(_renamingListItem, save: false);
+
+        ItemsListBox.ScrollIntoView(vm);
+        _isRenaming = true;
+        _renamingListItem = vm;
+        vm.EditText = _box.Mode == BoxMode.FolderPortal
+            ? Path.GetFileName(item.TargetPath)
+            : item.DisplayName;
+        vm.IsRenaming = true;
+    }
+
+    private void FinishListInlineRename(DesktopBoxListItem vm, bool save)
+    {
+        if (!vm.IsRenaming)
+            return;
+
+        vm.IsRenaming = false;
+        if (ReferenceEquals(_renamingListItem, vm))
+            _renamingListItem = null;
+        _isRenaming = false;
+
+        if (save && !string.IsNullOrWhiteSpace(vm.EditText))
+            CommitItemRename(vm.Item, vm.EditText.Trim());
+
+        RefreshItems();
+    }
+
+    private void CommitItemRename(BoxItem item, string newName)
+    {
+        try
+        {
+            if (_box.Mode == BoxMode.Virtual)
+            {
+                _boxManager.RenameVirtualItem(_box.Id, item.Id, newName);
+            }
+            else
+            {
+                _shellService.RenameFileSystemEntry(item.TargetPath, newName);
+                if (string.IsNullOrWhiteSpace(_currentSubfolderPath))
+                    _boxManager.UpdateFolderCustomOrderOnRename(_box.Id, item.TargetPath, newName);
+            }
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"重命名失败：{ex.Message}", "DeskGrid", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private void OnListRenameBoxIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (sender is TextBox tb && tb.IsVisible && tb.DataContext is DesktopBoxListItem { IsRenaming: true })
+        {
+            _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+            {
+                if (_isClosed || !tb.IsVisible)
+                    return;
+
+                tb.Focus();
+                tb.SelectAll();
+            });
+        }
+    }
+
+    private void OnListRenameBoxPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (sender is not TextBox { DataContext: DesktopBoxListItem vm })
+            return;
+
+        if (e.Key == Key.Enter)
+        {
+            FinishListInlineRename(vm, save: true);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape)
+        {
+            FinishListInlineRename(vm, save: false);
+            e.Handled = true;
+        }
+    }
+
+    private void OnListRenameBoxLostFocus(object sender, RoutedEventArgs e)
+    {
+        if (sender is TextBox { DataContext: DesktopBoxListItem vm } && vm.IsRenaming)
+            FinishListInlineRename(vm, save: true);
     }
 
     private void DeleteOrRemoveItem(BoxItem item)
@@ -1072,6 +1569,12 @@ public partial class DesktopBoxWindow : Window
         _boxManager.UpdateBox(_box);
     }
 
+    private void OnToggleViewMode(object sender, RoutedEventArgs e)
+    {
+        var next = _box.ViewMode == BoxViewMode.Grid ? BoxViewMode.List : BoxViewMode.Grid;
+        SetViewMode(next);
+    }
+
     private void OnToggleLock(object sender, RoutedEventArgs e)
     {
         _box.IsLocked = !_box.IsLocked;
@@ -1147,7 +1650,16 @@ public partial class DesktopBoxWindow : Window
         };
         menu.Items.Add(renameBoxMi);
 
-        var sizeMenu = new MenuItem { Header = "图标大小" };
+        var viewModeMenu = new MenuItem { Header = "视图模式" };
+        AddCheckItem(viewModeMenu, "图标模式", _box.ViewMode == BoxViewMode.Grid, () => SetViewMode(BoxViewMode.Grid));
+        AddCheckItem(viewModeMenu, "列表模式", _box.ViewMode == BoxViewMode.List, () => SetViewMode(BoxViewMode.List));
+        menu.Items.Add(viewModeMenu);
+
+        var sizeMenu = new MenuItem
+        {
+            Header = "图标大小",
+            IsEnabled = _box.ViewMode == BoxViewMode.Grid
+        };
         AddCheckItem(sizeMenu, "小图标", _box.IconSize == BoxIconSize.Small, () => SetIconSize(BoxIconSize.Small));
         AddCheckItem(sizeMenu, "中图标", _box.IconSize == BoxIconSize.Medium, () => SetIconSize(BoxIconSize.Medium));
         AddCheckItem(sizeMenu, "大图标", _box.IconSize == BoxIconSize.Large, () => SetIconSize(BoxIconSize.Large));
@@ -1288,6 +1800,19 @@ public partial class DesktopBoxWindow : Window
         parent.Items.Add(mi);
     }
 
+    private void SetViewMode(BoxViewMode viewMode)
+    {
+        if (_box.ViewMode == viewMode)
+            return;
+
+        CancelAndDisposeIconLoads(recreate: true);
+        HideReorderDropIndicator();
+        _box.ViewMode = viewMode;
+        _boxManager.UpdateBox(_box);
+        ApplyVisualSettings();
+        RefreshItems();
+    }
+
     private void SetIconSize(BoxIconSize size)
     {
         _box.IconSize = size;
@@ -1363,32 +1888,130 @@ public partial class DesktopBoxWindow : Window
         return true;
     }
 
+    private bool TryComputeListBoxReorder(
+        DragEventArgs e,
+        string itemId,
+        out int oldIndex,
+        out int newIndex,
+        out VerticalDropTarget dropTarget)
+    {
+        oldIndex = _dragSourceItemIndex >= 0 ? _dragSourceItemIndex : FindCurrentListItemIndex(itemId);
+        newIndex = oldIndex;
+        dropTarget = default;
+
+        if (oldIndex < 0 || _currentListItems.Count < 2)
+            return false;
+
+        var ptInBody = e.GetPosition(BodyContainer);
+        if (ptInBody.X < 0 || ptInBody.X > BodyContainer.ActualWidth ||
+            ptInBody.Y < -4 || ptInBody.Y > BodyContainer.ActualHeight + 4)
+        {
+            return false;
+        }
+
+        // Virtualized ListBox: only materialized visible containers have non-null elements.
+        // Record each realized container's true backing index to avoid null refs or scroll offset drift.
+        var realizedSlots = new List<VerticalSlotBound>();
+        var generator = ItemsListBox.ItemContainerGenerator;
+        for (var i = 0; i < _currentListItems.Count; i++)
+        {
+            if (generator.ContainerFromIndex(i) is FrameworkElement container &&
+                container.IsVisible &&
+                container.ActualHeight > 0)
+            {
+                try
+                {
+                    var topLeft = container.TransformToAncestor(ItemsListBox).Transform(new Point(0, 0));
+                    realizedSlots.Add(new VerticalSlotBound(i, topLeft.Y, container.ActualHeight));
+                }
+                catch
+                {
+                    // Skip transiently detached/recycled containers safely
+                }
+            }
+        }
+
+        if (realizedSlots.Count == 0)
+            return false;
+
+        var ptInList = e.GetPosition(ItemsListBox);
+        dropTarget = DragReorderCalculator.ComputeVerticalListDropTarget(ptInList.Y, realizedSlots, _currentListItems.Count);
+        newIndex = DragReorderCalculator.ResolveTargetIndex(oldIndex, dropTarget.InsertionSlot, _currentListItems.Count);
+        return true;
+    }
+
+    private ScrollViewer? GetListScrollViewer()
+    {
+        if (_cachedListScrollViewer is not null && VisualTreeHelper.GetParent(_cachedListScrollViewer) is not null)
+            return _cachedListScrollViewer;
+
+        _cachedListScrollViewer = FindVisualDescendant<ScrollViewer>(ItemsListBox);
+        return _cachedListScrollViewer;
+    }
+
+    private static T? FindVisualDescendant<T>(DependencyObject? root) where T : DependencyObject
+    {
+        if (root is null)
+            return null;
+
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T match)
+                return match;
+
+            var nested = FindVisualDescendant<T>(child);
+            if (nested is not null)
+                return nested;
+        }
+
+        return null;
+    }
+
     private void AutoScrollDuringDrag(DragEventArgs e)
     {
-        if (ItemsScrollViewer.ScrollableHeight <= 0)
+        var scrollViewer = _box.ViewMode == BoxViewMode.List
+            ? GetListScrollViewer()
+            : ItemsScrollViewer;
+        if (scrollViewer is null || scrollViewer.ScrollableHeight <= 0)
             return;
 
-        var pt = e.GetPosition(ItemsScrollViewer);
+        var pt = e.GetPosition(scrollViewer);
         const double edgeZone = 24.0;
         const double step = 10.0;
 
         if (pt.Y < edgeZone)
-            ItemsScrollViewer.ScrollToVerticalOffset(Math.Max(0, ItemsScrollViewer.VerticalOffset - step));
-        else if (pt.Y > ItemsScrollViewer.ViewportHeight - edgeZone)
-            ItemsScrollViewer.ScrollToVerticalOffset(Math.Min(ItemsScrollViewer.ScrollableHeight, ItemsScrollViewer.VerticalOffset + step));
+            scrollViewer.ScrollToVerticalOffset(Math.Max(0, scrollViewer.VerticalOffset - step));
+        else if (pt.Y > scrollViewer.ViewportHeight - edgeZone)
+            scrollViewer.ScrollToVerticalOffset(Math.Min(scrollViewer.ScrollableHeight, scrollViewer.VerticalOffset + step));
     }
 
     private void ShowReorderDropIndicator(GridDropTarget target)
     {
+        ListReorderDropIndicator.Visibility = Visibility.Collapsed;
         ReorderDropIndicator.Height = target.IndicatorHeight;
         Canvas.SetLeft(ReorderDropIndicator, Math.Round(target.IndicatorX - ReorderDropIndicator.Width * 0.5));
         Canvas.SetTop(ReorderDropIndicator, Math.Round(target.IndicatorY));
         ReorderDropIndicator.Visibility = Visibility.Visible;
     }
 
+    private void ShowListReorderDropIndicator(VerticalDropTarget target)
+    {
+        ReorderDropIndicator.Visibility = Visibility.Collapsed;
+        var width = Math.Max(40.0, ItemsListBox.ActualWidth - 28.0);
+        ListReorderDropIndicator.Width = width;
+        Canvas.SetLeft(ListReorderDropIndicator, 14.0);
+        var maxTop = Math.Max(2.0, ItemsListBox.ActualHeight - ListReorderDropIndicator.Height - 2.0);
+        var top = Math.Clamp(Math.Round(target.IndicatorY - ListReorderDropIndicator.Height * 0.5), 2.0, maxTop);
+        Canvas.SetTop(ListReorderDropIndicator, top);
+        ListReorderDropIndicator.Visibility = Visibility.Visible;
+    }
+
     private void HideReorderDropIndicator()
     {
         ReorderDropIndicator.Visibility = Visibility.Collapsed;
+        ListReorderDropIndicator.Visibility = Visibility.Collapsed;
     }
 
     private void OnBoxDragOver(object sender, DragEventArgs e)
@@ -1406,15 +2029,39 @@ public partial class DesktopBoxWindow : Window
         {
             DropHighlightBorder.Visibility = Visibility.Collapsed;
 
-            if (string.IsNullOrWhiteSpace(_currentSubfolderPath) &&
-                TryComputeBoxReorder(e, internalPayload.ItemId, out var oldIndex, out var newIndex, out var dropTarget))
+            if (string.IsNullOrWhiteSpace(_currentSubfolderPath))
             {
-                AutoScrollDuringDrag(e);
-                e.Effects = DragDropEffects.Move;
-                if (newIndex != oldIndex)
-                    ShowReorderDropIndicator(dropTarget);
+                if (_box.ViewMode == BoxViewMode.List)
+                {
+                    if (TryComputeListBoxReorder(e, internalPayload.ItemId, out var oldIdx, out var newIdx, out var listDropTarget))
+                    {
+                        AutoScrollDuringDrag(e);
+                        e.Effects = DragDropEffects.Move;
+                        if (newIdx != oldIdx)
+                            ShowListReorderDropIndicator(listDropTarget);
+                        else
+                            HideReorderDropIndicator();
+                    }
+                    else
+                    {
+                        HideReorderDropIndicator();
+                        e.Effects = DragDropEffects.None;
+                    }
+                }
+                else if (TryComputeBoxReorder(e, internalPayload.ItemId, out var oldIndex, out var newIndex, out var dropTarget))
+                {
+                    AutoScrollDuringDrag(e);
+                    e.Effects = DragDropEffects.Move;
+                    if (newIndex != oldIndex)
+                        ShowReorderDropIndicator(dropTarget);
+                    else
+                        HideReorderDropIndicator();
+                }
                 else
+                {
                     HideReorderDropIndicator();
+                    e.Effects = DragDropEffects.None;
+                }
             }
             else
             {
@@ -1460,12 +2107,19 @@ public partial class DesktopBoxWindow : Window
         if (internalPayload is { Source: InternalDragSource.Box } &&
             string.Equals(internalPayload.SourceBoxId, _box.Id, StringComparison.Ordinal))
         {
-            if (string.IsNullOrWhiteSpace(_currentSubfolderPath) &&
-                TryComputeBoxReorder(e, internalPayload.ItemId, out var oldIndex, out var newIndex, out _) &&
-                newIndex != oldIndex)
+            if (string.IsNullOrWhiteSpace(_currentSubfolderPath))
             {
-                _pendingRefreshAfterDrag = true;
-                _boxManager.ReorderItem(_box.Id, oldIndex, newIndex);
+                int oldIndex;
+                int newIndex;
+                var computed = _box.ViewMode == BoxViewMode.List
+                    ? TryComputeListBoxReorder(e, internalPayload.ItemId, out oldIndex, out newIndex, out _)
+                    : TryComputeBoxReorder(e, internalPayload.ItemId, out oldIndex, out newIndex, out _);
+
+                if (computed && newIndex != oldIndex)
+                {
+                    _pendingRefreshAfterDrag = true;
+                    _boxManager.ReorderItem(_box.Id, oldIndex, newIndex);
+                }
             }
 
             e.Handled = true;

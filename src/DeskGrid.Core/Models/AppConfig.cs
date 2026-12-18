@@ -26,6 +26,12 @@ public enum BoxIconSize
     Large
 }
 
+public enum BoxViewMode
+{
+    Grid,
+    List
+}
+
 public enum BoxSortMode
 {
     Manual,
@@ -190,6 +196,7 @@ public sealed class BoxConfig
     public bool IsLocked { get; set; } = false;
     public bool IsDefaultInbox { get; set; } = false;
     public BoxIconSize IconSize { get; set; } = BoxIconSize.Medium;
+    public BoxViewMode ViewMode { get; set; } = BoxViewMode.Grid;
     public double Opacity { get; set; } = 0.35;
     public BoxSortMode SortMode { get; set; } = BoxSortMode.NameAsc;
     public List<VirtualBoxItemConfig> VirtualItems { get; set; } = [];
