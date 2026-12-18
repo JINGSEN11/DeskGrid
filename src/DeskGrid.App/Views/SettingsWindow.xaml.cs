@@ -169,6 +169,8 @@ public partial class SettingsWindow : Window
         _config.Behavior ??= new BehaviorSettings();
         _config.Dock ??= new DockConfig();
         _config.Dock.PinnedItems ??= [];
+        _config.StartMenu ??= new StartMenuConfig();
+        _config.StartMenu.Items ??= [];
         _config.Boxes ??= [];
     }
 
@@ -395,6 +397,11 @@ public partial class SettingsWindow : Window
         Clock24HourCheck.IsChecked = _config.Dock.ClockUse24Hour;
         ClockShowSecondsCheck.IsChecked = _config.Dock.ClockShowSeconds;
         ClockShowDateCheck.IsChecked = _config.Dock.ClockShowDate;
+
+        UseCustomStartPanelCheck.IsChecked = _config.StartMenu.UseCustomStartPanel;
+        var iconSize = StartMenuConfig.ClampIconSize(_config.StartMenu.IconSize);
+        StartMenuIconSizeSlider.Value = iconSize;
+        StartMenuIconSizeValueText.Text = $"{iconSize} px";
     }
 
     private void UpdateTaskbarHintVisibility(bool isHideTaskbarEnabled)
@@ -467,6 +474,17 @@ public partial class SettingsWindow : Window
         DockOffsetYValueText.Text = FormatPixelOffset(offsetY);
 
         _onDockOffsetChanged(offsetX, offsetY);
+        ScheduleDebouncedSliderSave();
+    }
+
+    private void OnStartMenuIconSizeSliderValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_loading || !IsInitialized) return;
+        EnsureConfigSections();
+
+        var size = StartMenuConfig.ClampIconSize((int)Math.Round(StartMenuIconSizeSlider.Value));
+        _config.StartMenu.IconSize = size;
+        StartMenuIconSizeValueText.Text = $"{size} px";
         ScheduleDebouncedSliderSave();
     }
 
@@ -580,6 +598,8 @@ public partial class SettingsWindow : Window
         _config.Dock.ClockUse24Hour = Clock24HourCheck.IsChecked == true;
         _config.Dock.ClockShowSeconds = ClockShowSecondsCheck.IsChecked == true;
         _config.Dock.ClockShowDate = ClockShowDateCheck.IsChecked == true;
+
+        _config.StartMenu.UseCustomStartPanel = UseCustomStartPanelCheck.IsChecked == true;
 
         _sliderSaveDebounceTimer.Stop();
         _hasPendingSliderSave = false;
@@ -732,11 +752,12 @@ public partial class SettingsWindow : Window
 
     private void OnNavSectionChanged(object sender, RoutedEventArgs e)
     {
-        if (!IsInitialized || AppearanceSection is null || DockSection is null || BackupSection is null || AboutSection is null)
+        if (!IsInitialized || AppearanceSection is null || DockSection is null || StartMenuSection is null || BackupSection is null || AboutSection is null)
             return;
 
         AppearanceSection.Visibility = NavAppearanceRadio.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         DockSection.Visibility = NavDockRadio.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        StartMenuSection.Visibility = NavStartMenuRadio.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         BackupSection.Visibility = NavBackupRadio.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         var showAbout = NavAboutRadio.IsChecked == true;
         AboutSection.Visibility = showAbout ? Visibility.Visible : Visibility.Collapsed;

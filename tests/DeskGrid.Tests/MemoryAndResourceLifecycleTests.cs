@@ -383,6 +383,32 @@ public sealed class MemoryAndResourceLifecycleTests
     }
 
     [TestFact]
+    public void ProcessMemoryTrimmer_DefersDebouncedRequestUntilCooldownElapses()
+    {
+        var trimCount = 0;
+        using var secondTrimSignal = new ManualResetEventSlim(false);
+
+        using var trimmer = new ProcessMemoryTrimmer(
+            trimExecutor: () =>
+            {
+                var count = Interlocked.Increment(ref trimCount);
+                if (count >= 2)
+                    secondTrimSignal.Set();
+                return true;
+            },
+            defaultDelay: TimeSpan.FromMilliseconds(20),
+            cooldown: TimeSpan.FromMilliseconds(180));
+
+        AssertEx.True(trimmer.TryTrimNow());
+        AssertEx.Equal(1, trimCount);
+
+        // Requested during cooldown: skipped immediately, but re-armed to run after cooldown.
+        AssertEx.True(trimmer.RequestTrim(TimeSpan.FromMilliseconds(10)));
+        AssertEx.True(secondTrimSignal.Wait(TimeSpan.FromSeconds(3)), "Deferred trim should execute after cooldown.");
+        AssertEx.Equal(2, Volatile.Read(ref trimCount));
+    }
+
+    [TestFact]
     public void ProcessMemoryTrimmer_SwallowsExecutorExceptionsSafely()
     {
         var attemptCount = 0;

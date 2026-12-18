@@ -214,6 +214,15 @@ public sealed class SystemTrayService : IDisposable
                     return true;
                 }
 
+                // Win10 keeps NotifyIconOverflowWindow alive while hidden; pre-position it so the
+                // first visible frame lands at the Dock button instead of flashing elsewhere.
+                if (anchor is not null)
+                {
+                    var legacyOverflow = NativeMethods.FindWindow("NotifyIconOverflowWindow", null);
+                    if (legacyOverflow != 0 && !NativeMethods.IsWindowVisible(legacyOverflow))
+                        ApplyOverflowPosition(legacyOverflow, anchor.Value);
+                }
+
                 // Attempt 1: invoke chevron without surfacing Shell_TrayWnd (zero taskbar flash).
                 if (TryInvokeChevronButton(requireVisibleShellTray: false))
                 {
@@ -286,7 +295,7 @@ public sealed class SystemTrayService : IDisposable
             if (hwnd != 0)
                 return hwnd;
 
-            await Task.Delay(20).ConfigureAwait(false);
+            await Task.Delay(5).ConfigureAwait(false);
         }
 
         return FindVisibleOverflowWindow();
@@ -395,7 +404,7 @@ public sealed class SystemTrayService : IDisposable
         });
     }
 
-    public SystemTrayPeekObservation ObservePeekState(bool includeShellTaskbar = true)
+    public SystemTrayPeekObservation ObservePeekState(bool includeShellTaskbar = true, PhysicalRect? keepAliveRectPx = null)
     {
         var overflowHwnd = FindVisibleOverflowWindow();
         var isOverflowVisible = overflowHwnd != 0;
@@ -404,7 +413,7 @@ public sealed class SystemTrayService : IDisposable
         var isContextMenuOpen = DetectOpenContextMenu();
         var fg = NativeMethods.GetForegroundWindow();
         var isForegroundInTray = fg != 0 && IsTrayOrPopupWindow(fg, shellTrayHwnd, overflowHwnd, includeShellTaskbar);
-        var isCursorOverTray = IsCursorOverTaskbarOrOverflow(shellTrayHwnd, overflowHwnd);
+        var isCursorOverTray = IsCursorOverTaskbarOrOverflow(shellTrayHwnd, overflowHwnd, keepAliveRectPx);
         var isForegroundExternal = false;
 
         if (fg != 0 && !isForegroundInTray && !isContextMenuOpen && !IsOwnProcessWindow(fg))
@@ -746,10 +755,24 @@ public sealed class SystemTrayService : IDisposable
         return false;
     }
 
-    private static bool IsCursorOverTaskbarOrOverflow(nint shellTrayHwnd, nint overflowHwnd)
+    private static bool IsCursorOverTaskbarOrOverflow(
+        nint shellTrayHwnd,
+        nint overflowHwnd,
+        PhysicalRect? keepAliveRectPx = null)
     {
         if (!NativeMethods.GetCursorPos(out var pt))
             return false;
+
+        // The Dock's ^ trigger button counts as part of the tray hit area so the overflow
+        // stays open while the cursor is still resting on the button after clicking it.
+        if (keepAliveRectPx is { } keepAlive &&
+            pt.X >= keepAlive.Left - HitMarginPx &&
+            pt.X <= keepAlive.Right + HitMarginPx &&
+            pt.Y >= keepAlive.Top - HitMarginPx &&
+            pt.Y <= keepAlive.Bottom + HitMarginPx)
+        {
+            return true;
+        }
 
         return IsPointInsideWindowRect(shellTrayHwnd, pt.X, pt.Y, marginPx: HitMarginPx) ||
                IsPointInsideWindowRect(overflowHwnd, pt.X, pt.Y, marginPx: HitMarginPx);

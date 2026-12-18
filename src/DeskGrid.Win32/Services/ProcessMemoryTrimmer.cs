@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using DeskGrid.Win32.Interop;
 
 namespace DeskGrid.Win32.Services;
@@ -107,8 +108,26 @@ public sealed class ProcessMemoryTrimmer : IDisposable
                 return false;
 
             var now = ReadUtcNowSafe();
-            if (_lastTrimUtc != DateTimeOffset.MinValue && (now - _lastTrimUtc) < _cooldown)
-                return false;
+            if (_lastTrimUtc != DateTimeOffset.MinValue)
+            {
+                var elapsed = now - _lastTrimUtc;
+                if (elapsed < _cooldown)
+                {
+                    // A debounced request that lands inside the cooldown window must not be
+                    // silently dropped (that leaves the working set elevated until some later
+                    // event); re-arm the one-shot timer for the remaining cooldown instead.
+                    if (expectedGeneration.HasValue)
+                    {
+                        var remaining = _cooldown - elapsed;
+                        if (remaining > TimeSpan.Zero)
+                        {
+                            try { _debounceTimer.Change(remaining, Timeout.InfiniteTimeSpan); } catch { }
+                        }
+                    }
+
+                    return false;
+                }
+            }
 
             _isTrimming = true;
         }
@@ -144,6 +163,30 @@ public sealed class ProcessMemoryTrimmer : IDisposable
         catch
         {
             return DateTimeOffset.UtcNow;
+        }
+    }
+
+    /// <summary>
+    /// Returns true when the user has not produced any keyboard/mouse input for at least
+    /// <paramref name="threshold"/>. Never throws.
+    /// </summary>
+    public static bool IsSystemIdleFor(TimeSpan threshold)
+    {
+        try
+        {
+            var info = new NativeMethods.LASTINPUTINFO
+            {
+                cbSize = (uint)Marshal.SizeOf<NativeMethods.LASTINPUTINFO>()
+            };
+            if (!NativeMethods.GetLastInputInfo(ref info))
+                return false;
+
+            var idleMs = unchecked((uint)Environment.TickCount - info.dwTime);
+            return idleMs >= threshold.TotalMilliseconds;
+        }
+        catch
+        {
+            return false;
         }
     }
 

@@ -65,7 +65,41 @@ public sealed class AppConfig
     public AppearanceSettings Appearance { get; set; } = new();
     public BehaviorSettings Behavior { get; set; } = new();
     public DockConfig Dock { get; set; } = new();
+    public StartMenuConfig StartMenu { get; set; } = new();
     public List<BoxConfig> Boxes { get; set; } = [];
+}
+
+/// <summary>
+/// Applications shown in the Start panel. Independent from the Dock's pinned items.
+/// </summary>
+public sealed class StartMenuConfig
+{
+    public const int MinIconSize = 20;
+    public const int MaxIconSize = 44;
+    public const int DefaultIconSize = 30;
+
+    /// <summary>
+    /// When true, the Dock Start button opens the custom Start panel.
+    /// When false, it triggers the native Windows Start menu (upstream behavior).
+    /// </summary>
+    public bool UseCustomStartPanel { get; set; } = true;
+
+    /// <summary>Root tile icon size in DIP (20-44, default 30). Clamped by Sanitize.</summary>
+    public int IconSize { get; set; } = DefaultIconSize;
+
+    public List<StartMenuItem> Items { get; set; } = [];
+
+    public static int ClampIconSize(int value) => Math.Clamp(value, MinIconSize, MaxIconSize);
+}
+
+public sealed class StartMenuItem
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string DisplayName { get; set; } = string.Empty;
+    public string TargetPath { get; set; } = string.Empty;
+    public string? Arguments { get; set; }
+    public string? AppKey { get; set; }
+    public BoxItemKind Kind { get; set; } = BoxItemKind.Application;
 }
 
 public sealed class AppearanceSettings

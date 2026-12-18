@@ -475,6 +475,24 @@ public static class SystemShellActionService
         }
     }
 
+    /// <summary>
+    /// Opens Windows' native Run dialog (the Win+R dialog) for the Start panel's Run button.
+    /// </summary>
+    public static void OpenRunDialog()
+    {
+        try
+        {
+            NativeMethods.keybd_event(NativeMethods.VK_LWIN, 0, 0, 0);
+            NativeMethods.keybd_event(NativeMethods.VK_R, 0, 0, 0);
+            NativeMethods.keybd_event(NativeMethods.VK_R, 0, NativeMethods.KEYEVENTF_KEYUP, 0);
+            NativeMethods.keybd_event(NativeMethods.VK_LWIN, 0, NativeMethods.KEYEVENTF_KEYUP, 0);
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[SystemShellActionService] OpenRunDialog failed: {ex.Message}");
+        }
+    }
+
     public static bool ToggleDesktop()
     {
         object? shellInstance = null;

@@ -23,6 +23,7 @@ public partial class App : Application
     private AppConfig _config = null!;
     private BoxManager _boxManager = null!;
     private DockManager _dockManager = null!;
+    private StartMenuManager _startMenuManager = null!;
 
     private readonly ShellIconService _shellService = new();
     private readonly NativeDesktopIconService _nativeIcons = new();
@@ -50,6 +51,8 @@ public partial class App : Application
     private readonly List<DockWindow> _dockWindows = [];
     private ControlCenterWindow? _controlCenterWindow;
     private DateTime _lastControlCenterDeactivatedUtc = DateTime.MinValue;
+    private StartPanelWindow? _startPanelWindow;
+    private DateTime _lastStartPanelDeactivatedUtc = DateTime.MinValue;
     private SystemTrayPopupWindow? _systemTrayPopupWindow;
     private DateTime _lastSystemTrayPopupDeactivatedUtc = DateTime.MinValue;
     private SettingsWindow? _settingsWindow;
@@ -59,6 +62,7 @@ public partial class App : Application
     private DispatcherTimer? _edgeRevealTimer;
     private DispatcherTimer? _trayPeekMonitorTimer;
     private DispatcherTimer? _startMenuWatchTimer;
+    private DispatcherTimer? _idleMemoryTrimTimer;
     private readonly List<DispatcherTimer> _trayRecoveryTimers = [];
     private readonly List<DispatcherTimer> _startMenuGuardTimers = [];
     private FrameworkElement? _activeTrayTriggerButton;
@@ -190,6 +194,7 @@ public partial class App : Application
     {
         _boxManager = new BoxManager(_config, _configService);
         _dockManager = new DockManager(_config, _configService);
+        _startMenuManager = new StartMenuManager(_config, _configService);
 
         AttachManagers();
         _desktopWatcher.DesktopItemDetected += OnDesktopItemDetected;
@@ -466,9 +471,31 @@ public partial class App : Application
 
         // Trigger a single debounced working-set trim 4 seconds after startup settles
         _memoryTrimmer.RequestTrim(TimeSpan.FromSeconds(4));
+        StartIdleMemoryTrimTimer();
     }
 
     private void RequestMemoryTrim() => _memoryTrimmer.RequestTrim();
+
+    private void StartIdleMemoryTrimTimer()
+    {
+        if (_idleMemoryTrimTimer is not null)
+            return;
+
+        _idleMemoryTrimTimer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromSeconds(30)
+        };
+        _idleMemoryTrimTimer.Tick += OnIdleMemoryTrimTimerTick;
+        _idleMemoryTrimTimer.Start();
+    }
+
+    private void OnIdleMemoryTrimTimerTick(object? sender, EventArgs e)
+    {
+        // Only trim after a short pause in user input so hover/drag interactions never take
+        // page-fault jank; the trimmer's own cooldown/debounce still applies.
+        if (ProcessMemoryTrimmer.IsSystemIdleFor(TimeSpan.FromSeconds(10)))
+            _memoryTrimmer.RequestTrim(TimeSpan.FromSeconds(1));
+    }
 
     private void SpawnBoxWindow(BoxConfig box)
     {
@@ -526,6 +553,7 @@ public partial class App : Application
 
         UpdateAllDockQuickToolStates();
         _controlCenterWindow?.SyncLiveState();
+        _startPanelWindow?.SyncLiveState();
     }
 
     private void ToggleFocusMode()
@@ -571,6 +599,7 @@ public partial class App : Application
 
         UpdateAllDockQuickToolStates();
         _controlCenterWindow?.SyncLiveState();
+        _startPanelWindow?.SyncLiveState();
 
         if (_config.ShowDock)
         {
@@ -611,6 +640,7 @@ public partial class App : Application
         if (_settingsWindow is { IsClosed: false, IsLoaded: true })
             _settingsWindow.SyncFromConfig();
         _controlCenterWindow?.SyncLiveState();
+        _startPanelWindow?.SyncLiveState();
     }
 
     private void SetSmartAutoHideEnabledFromControlCenter(bool enabled)
@@ -631,6 +661,7 @@ public partial class App : Application
         if (_settingsWindow is { IsClosed: false, IsLoaded: true })
             _settingsWindow.SyncFromConfig();
         _controlCenterWindow?.SyncLiveState();
+        _startPanelWindow?.SyncLiveState();
     }
 
     private void OnControlCenterDismissed()
@@ -653,6 +684,7 @@ public partial class App : Application
         if (_settingsWindow is { IsClosed: false, IsLoaded: true })
             _settingsWindow.SyncFromConfig();
         _controlCenterWindow?.SyncLiveState();
+        _startPanelWindow?.SyncLiveState();
     }
 
     private void ToggleControlCenter(
@@ -710,11 +742,94 @@ public partial class App : Application
     private bool IsControlCenterOpenOnDock(Window dockWindow) =>
         _controlCenterWindow?.IsOpenOnDock(dockWindow) == true;
 
+    private void ToggleStartPanel(FrameworkElement anchorButton, DisplayMonitorInfo monitor)
+    {
+        if (_config.StartMenu is { UseCustomStartPanel: false })
+        {
+            HideStartPanel();
+            OpenStartMenuFromDock(monitor);
+            return;
+        }
+
+        var isCurrentlyVisible = _startPanelWindow is { IsPermanentlyClosed: false, IsVisible: true };
+        var action = ControlCenterToggleGuard.DecideToggle(
+            isCurrentlyVisible: isCurrentlyVisible,
+            lastDeactivatedUtc: _lastStartPanelDeactivatedUtc,
+            nowUtc: DateTime.UtcNow,
+            debounceMs: ControlCenterToggleGuard.DefaultDeactivateDebounceMs);
+
+        if (action == ControlCenterToggleAction.Close)
+        {
+            _startPanelWindow?.HidePanel();
+            return;
+        }
+
+        if (action == ControlCenterToggleAction.IgnoreDebounced)
+            return;
+
+        if (_startPanelWindow is null || _startPanelWindow.IsPermanentlyClosed)
+        {
+            var sp = new StartPanelWindow(
+                _config,
+                _startMenuManager,
+                _shellService,
+                hwnd => _windowTracker.RegisterExcludedWindow(hwnd),
+                hwnd => _windowTracker.UnregisterExcludedWindow(hwnd),
+                onDeactivatedUtc: utc => _lastStartPanelDeactivatedUtc = utc,
+                onDismissed: OnStartPanelDismissed,
+                requestMemoryTrim: RequestMemoryTrim);
+            sp.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(_startPanelWindow, sp))
+                    _startPanelWindow = null;
+                ScheduleOverlayCleanup();
+            };
+            _startPanelWindow = sp;
+        }
+
+        _startPanelWindow.OpenAnchored(anchorButton, monitor, _config.Dock.DockEdge);
+    }
+
+    private void HideStartPanel()
+    {
+        _startPanelWindow?.HidePanel();
+    }
+
+    private bool IsStartPanelOpenOnDock(Window dockWindow) =>
+        _startPanelWindow?.IsOpenOnDock(dockWindow) == true;
+
+    private void OnStartPanelDismissed()
+    {
+        if (_config is not null && _config.Dock.AutoHideOnFullscreen)
+            SyncFullscreenStateToDocks();
+    }
+
+    private DateTime _lastOverlayCleanupUtc = DateTime.MinValue;
+
+    /// <summary>
+    /// Requests a lightweight working-set trim shortly after the Start panel closes.
+    /// Picker memory is already bounded (incremental materialization, transient 48px icons,
+    /// cancellation on close), so a blocking full GC per close is avoided to prevent UI jank;
+    /// ProcessMemoryTrimmer enforces its own debounce and cooldown window.
+    /// </summary>
+    private void ScheduleOverlayCleanup()
+    {
+        var now = DateTime.UtcNow;
+        if ((now - _lastOverlayCleanupUtc).TotalMilliseconds < 1500)
+            return;
+        _lastOverlayCleanupUtc = now;
+
+        _memoryTrimmer.RequestTrim(TimeSpan.FromMilliseconds(400));
+    }
+
     private bool IsSystemTrayPopupOpen() =>
         (_systemTrayPopupWindow is { IsPermanentlyClosed: false } trayPopup &&
          (trayPopup.IsVisible || trayPopup.HasActiveContextMenu)) ||
         _trayPeekStateMachine.IsActive ||
         _systemTrayService.IsOverflowWindowVisible();
+
+    // Win10 19045 等旧系统没有 Win11 22H2+ 的 XAML 溢出岛与 NotifyIconSettings。
+    private static bool UsesNativeTrayOverflowFallback => Environment.OSVersion.Version.Build < 22621;
 
     private void OnSystemTrayPopupDismissed()
     {
@@ -821,6 +936,14 @@ public partial class App : Application
         FrameworkElement anchorDockPill,
         DisplayMonitorInfo targetMonitor)
     {
+        // v0.3.7 的自绘托盘弹窗依赖 Win11 22H2+ 的 XAML 溢出岛与 NotifyIconSettings 注册表；
+        // Win10 上没有该结构会始终显示空列表，直接走原生溢出面板（与 v0.3.6 一致）。
+        if (UsesNativeTrayOverflowFallback)
+        {
+            ToggleNativeSystemTrayOverflow(triggerButton, targetMonitor);
+            return;
+        }
+
         if (_trayRecoveryCoordinator.IsActive || _systemTrayService.IsOverflowWindowVisible())
         {
             EndSystemTrayPeekSession(closeNativeOverflow: true);
@@ -1071,11 +1194,18 @@ public partial class App : Application
         }
 
         var includeShellTaskbar = !_taskbarService.IsHiddenByApp;
-        var observation = _systemTrayService.ObservePeekState(includeShellTaskbar);
+        PhysicalRect? triggerKeepAliveRect = null;
+        if (_activeTrayTriggerButton is not null &&
+            TryGetElementScreenRect(_activeTrayTriggerButton, out var activeTriggerRect))
+        {
+            triggerKeepAliveRect = activeTriggerRect;
+        }
+        var observation = _systemTrayService.ObservePeekState(includeShellTaskbar, triggerKeepAliveRect);
         if (_trayRecoveryCoordinator.HandleObservation(observation, DateTime.UtcNow))
         {
             SetBottomDocksTrayPeekDodging(false);
             _activeTrayTriggerButton = null;
+            CloseLegacyTrayOverflowOnDismiss(observation.IsOverflowVisible);
         }
     }
 
@@ -1091,7 +1221,21 @@ public partial class App : Application
         {
             SetBottomDocksTrayPeekDodging(false);
             _activeTrayTriggerButton = null;
+            CloseLegacyTrayOverflowOnDismiss(isOverflowVisible: true);
         }
+    }
+
+    /// <summary>
+    /// Win11 22H2+ 的 XAML 溢出面板在失焦时由 Explorer 自行收起；Win10 的
+    /// NotifyIconOverflowWindow 通过隐藏任务栏的 BM_CLICK 打开时不会自动关闭，
+    /// 因此会话结束时需要主动触发一次关闭。
+    /// </summary>
+    private void CloseLegacyTrayOverflowOnDismiss(bool isOverflowVisible)
+    {
+        if (!UsesNativeTrayOverflowFallback || !isOverflowVisible)
+            return;
+
+        _ = _systemTrayService.TryCloseOverflowAsync();
     }
 
     private void EndSystemTrayPeekSession(bool closeNativeOverflow, bool suppressTaskbarRehide = false)
@@ -1246,6 +1390,7 @@ public partial class App : Application
         _configService.Save(_config);
         UpdateAllDockQuickToolStates();
         _controlCenterWindow?.SyncLiveState();
+        _startPanelWindow?.SyncLiveState();
         if (_settingsWindow is { IsClosed: false, IsLoaded: true })
             _settingsWindow.SyncFromConfig();
     }
@@ -1322,7 +1467,10 @@ public partial class App : Application
             ToggleSystemTrayFromDock,
             IsSystemTrayPopupOpen,
             RequestMemoryTrim,
-            OpenStartMenuFromDock);
+            OpenStartMenuFromDock,
+            ToggleStartPanel,
+            IsStartPanelOpenOnDock,
+            HideStartPanel);
         dock.DockZoneChanged += OnDockZoneChanged;
         return dock;
     }
@@ -1687,6 +1835,7 @@ public partial class App : Application
         if (_settingsWindow is { IsClosed: false, IsLoaded: true })
             _settingsWindow.SyncFromConfig();
         _controlCenterWindow?.SyncLiveState();
+        _startPanelWindow?.SyncLiveState();
     }
 
     private void OpenCreateBoxDialog()
@@ -1909,6 +2058,9 @@ public partial class App : Application
         if (_settingsWindow is { IsClosed: false })
             _settingsWindow.ApplyThemeVisuals();
 
+        if (_config.StartMenu is { UseCustomStartPanel: false })
+            HideStartPanel();
+
         foreach (var win in _boxWindows.Values)
             win.ApplyVisualSettings();
 
@@ -1948,6 +2100,7 @@ public partial class App : Application
         ApplySystemSettings();
         SyncDesktopWatcherState();
         _controlCenterWindow?.SyncLiveState();
+        _startPanelWindow?.SyncLiveState();
         _systemTrayPopupWindow?.SyncThemeLive();
     }
 
@@ -2006,6 +2159,7 @@ public partial class App : Application
 
         _boxManager = new BoxManager(_config, _configService);
         _dockManager = new DockManager(_config, _configService);
+        _startMenuManager = new StartMenuManager(_config, _configService);
         AttachManagers();
 
         foreach (var box in _config.Boxes)
@@ -2030,6 +2184,7 @@ public partial class App : Application
         _configService.Save(_config);
         UpdateAllDockQuickToolStates();
         _controlCenterWindow?.SyncLiveState();
+        _startPanelWindow?.SyncLiveState();
         if (_settingsWindow is { IsClosed: false, IsLoaded: true })
             _settingsWindow.SyncFromConfig();
         RepositionAllDocks();
@@ -2092,6 +2247,13 @@ public partial class App : Application
             _startMenuWatchTimer = null;
         }
 
+        if (_idleMemoryTrimTimer is not null)
+        {
+            _idleMemoryTrimTimer.Stop();
+            _idleMemoryTrimTimer.Tick -= OnIdleMemoryTrimTimerTick;
+            _idleMemoryTrimTimer = null;
+        }
+
         DetachManagers();
         _desktopWatcher.DesktopItemDetected -= OnDesktopItemDetected;
         _windowTracker.WindowsChanged -= OnWindowTrackerWindowsChanged;
@@ -2107,6 +2269,8 @@ public partial class App : Application
 
         try { _controlCenterWindow?.ClosePermanently(); } catch { }
         _controlCenterWindow = null;
+        try { _startPanelWindow?.ClosePermanently(); } catch { }
+        _startPanelWindow = null;
         try { _systemTrayPopupWindow?.ClosePermanently(); } catch { }
         _systemTrayPopupWindow = null;
         try { _activeToast?.Close(); } catch { }

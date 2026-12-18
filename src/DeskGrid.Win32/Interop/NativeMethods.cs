@@ -111,6 +111,7 @@ internal static partial class NativeMethods
     public const byte VK_LWIN = 0x5B;
     public const byte VK_APPS = 0x5D;
     public const byte VK_D = 0x44;
+    public const byte VK_R = 0x52;
     public const uint KEYEVENTF_KEYUP = 0x0002;
     public const int ASFW_ANY = -1;
 
@@ -144,6 +145,7 @@ internal static partial class NativeMethods
     public static readonly Guid FOLDERID_Desktop = new("B4BFCC3A-DB2C-424C-B029-7FE99A87C641");
     public static readonly Guid FOLDERID_Documents = new("FDD39AD0-238F-46AF-ADB4-6C85480369C7");
     public static readonly Guid FOLDERID_Downloads = new("374DE290-123F-4565-9164-39C4925E467B");
+    public static readonly Guid FOLDERID_AppsFolder = new("1E87508D-89C2-42F0-8A7E-645A0F50CA58");
 
     public const uint SHGFI_PIDL = 0x000000008;
     public const uint SHGFI_ICON = 0x000000100;
@@ -449,6 +451,52 @@ internal static partial class NativeMethods
     }
 
     [ComImport]
+    [Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IShellItem
+    {
+        [PreserveSig]
+        int BindToHandler(
+            nint pbc,
+            ref Guid bhid,
+            ref Guid riid,
+            [MarshalAs(UnmanagedType.Interface)] out IEnumShellItems ppv);
+
+        [PreserveSig]
+        int GetParent([MarshalAs(UnmanagedType.Interface)] out IShellItem ppsi);
+
+        [PreserveSig]
+        int GetDisplayName(SIGDN sigdnName, [MarshalAs(UnmanagedType.LPWStr)] out string ppszName);
+
+        [PreserveSig]
+        int GetAttributes(uint sfgaoMask, out uint psfgaoAttribs);
+
+        [PreserveSig]
+        int Compare([MarshalAs(UnmanagedType.Interface)] IShellItem psi, uint hint, out int piOrder);
+    }
+
+    [ComImport]
+    [Guid("70629033-e363-4a28-a567-0db78006e6d7")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IEnumShellItems
+    {
+        [PreserveSig]
+        int Next(
+            uint celt,
+            [MarshalAs(UnmanagedType.Interface)] out IShellItem rgelt,
+            out uint pceltFetched);
+
+        [PreserveSig]
+        int Skip(uint celt);
+
+        [PreserveSig]
+        int Reset();
+
+        [PreserveSig]
+        int Clone([MarshalAs(UnmanagedType.Interface)] out IEnumShellItems ppenum);
+    }
+
+    [ComImport]
     [Guid("886d8eeb-8cf2-4446-8d02-cdba1dbdcf99")]
     [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     public interface IPropertyStore
@@ -550,6 +598,17 @@ internal static partial class NativeMethods
 
     [DllImport("user32.dll")]
     public static extern nint GetForegroundWindow();
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct LASTINPUTINFO
+    {
+        public uint cbSize;
+        public uint dwTime;
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetLastInputInfo(ref LASTINPUTINFO plii);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -803,6 +862,23 @@ internal static partial class NativeMethods
         nint pbc,
         [MarshalAs(UnmanagedType.LPStruct)] Guid riid,
         [MarshalAs(UnmanagedType.Interface)] out IShellItemImageFactory ppv);
+
+    [DllImport("shell32.dll")]
+    public static extern int SHGetKnownFolderItem(
+        [MarshalAs(UnmanagedType.LPStruct)] Guid rfid,
+        uint flags,
+        nint hToken,
+        [MarshalAs(UnmanagedType.LPStruct)] Guid riid,
+        [MarshalAs(UnmanagedType.Interface)] out IShellItem ppv);
+
+    public const uint COINIT_APARTMENTTHREADED = 0x2;
+    public const uint COINIT_DISABLE_OLE1DDE = 0x4;
+
+    [DllImport("ole32.dll")]
+    public static extern int CoInitializeEx(nint pvReserved, uint dwCoInit);
+
+    [DllImport("ole32.dll")]
+    public static extern void CoUninitialize();
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     public static extern int SHParseDisplayName(
