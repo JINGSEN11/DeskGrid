@@ -3,6 +3,7 @@ using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using DeskGrid.Core.Services;
+using DeskGrid.Win32.Interop;
 
 namespace DeskGrid.Win32.Services;
 
@@ -11,23 +12,78 @@ public sealed record InstalledAppEntry(string DisplayName, string TargetPath);
 /// <summary>
 /// Enumerates installed applications shown in the Windows Start menu (shell:AppsFolder, with a
 /// Start Menu shortcut scan as fallback) for the Start panel's "add app" view.
+/// Uses SHGetKnownFolderItem + IEnumShellItems directly (no dynamic / Shell.Application COM
+/// automation) on a short-lived STA thread so the DLR and Shell automation DLLs are never
+/// loaded into the process and shell objects are released immediately after enumeration.
 /// </summary>
 public static class InstalledAppCatalog
 {
+    private static readonly Guid BhidEnumItems = new("94f60519-2850-4924-aa5a-d15e84868039");
+
     public static IReadOnlyList<InstalledAppEntry> Enumerate()
     {
+        // Shell namespace enumeration must run on an STA thread; reuse the caller's when it
+        // already is an STA thread, otherwise spin up a short-lived one just for this call.
+        if (Thread.CurrentThread.GetApartmentState() == ApartmentState.STA)
+            return EnumerateOnStaThread();
+
+        IReadOnlyList<InstalledAppEntry>? result = null;
+        Exception? error = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                result = EnumerateOnStaThread();
+            }
+            catch (Exception ex)
+            {
+                error = ex;
+            }
+        })
+        {
+            Name = "DeskGrid.InstalledAppCatalog",
+            IsBackground = true
+        };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+
+        if (error is not null)
+            throw error;
+
+        return result ?? [];
+    }
+
+    private static IReadOnlyList<InstalledAppEntry> EnumerateOnStaThread()
+    {
         var entries = new List<InstalledAppEntry>();
+        var comInitialized = false;
         try
         {
-            EnumerateAppsFolder(entries);
-        }
-        catch (Exception ex)
-        {
-            Debug.WriteLine($"[InstalledAppCatalog] AppsFolder enumeration failed: {ex.Message}");
-        }
+            var hrCoInit = NativeMethods.CoInitializeEx(
+                0,
+                NativeMethods.COINIT_APARTMENTTHREADED | NativeMethods.COINIT_DISABLE_OLE1DDE);
+            comInitialized = hrCoInit >= 0;
 
-        if (entries.Count == 0)
-            EnumerateStartMenuShortcuts(entries);
+            try
+            {
+                EnumerateAppsFolder(entries);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[InstalledAppCatalog] AppsFolder enumeration failed: {ex.Message}");
+            }
+
+            if (entries.Count == 0)
+                EnumerateStartMenuShortcuts(entries);
+        }
+        finally
+        {
+            if (comInitialized)
+            {
+                try { NativeMethods.CoUninitialize(); } catch { }
+            }
+        }
 
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var result = new List<InstalledAppEntry>(entries.Count);
@@ -50,43 +106,33 @@ public static class InstalledAppCatalog
 
     private static void EnumerateAppsFolder(List<InstalledAppEntry> entries)
     {
-        var shellType = Type.GetTypeFromProgID("Shell.Application");
-        if (shellType is null)
-            return;
-
-        object? shell = null;
-        object? folder = null;
-        object? items = null;
+        NativeMethods.IShellItem? appsFolder = null;
+        NativeMethods.IEnumShellItems? enumItems = null;
         try
         {
-            shell = Activator.CreateInstance(shellType);
-            if (shell is null)
+            var rfid = NativeMethods.FOLDERID_AppsFolder;
+            var iidShellItem = typeof(NativeMethods.IShellItem).GUID;
+            var hr = NativeMethods.SHGetKnownFolderItem(rfid, 0, 0, iidShellItem, out appsFolder);
+            if (hr != 0 || appsFolder is null)
                 return;
 
-            dynamic dynamicShell = shell;
-            folder = dynamicShell.NameSpace("shell:AppsFolder");
-            if (folder is null)
+            var bhidEnumItems = BhidEnumItems;
+            var iidEnumShellItems = typeof(NativeMethods.IEnumShellItems).GUID;
+            hr = appsFolder.BindToHandler(0, ref bhidEnumItems, ref iidEnumShellItems, out enumItems);
+            if (hr != 0 || enumItems is null)
                 return;
 
-            dynamic dynamicFolder = folder;
-            items = dynamicFolder.Items();
-            if (items is null)
-                return;
-
-            dynamic dynamicItems = items;
-            int count = dynamicItems.Count;
-            for (var i = 0; i < count; i++)
+            while (true)
             {
-                object? item = null;
+                NativeMethods.IShellItem? item = null;
                 try
                 {
-                    item = dynamicItems.Item(i);
-                    if (item is null)
-                        continue;
+                    hr = enumItems.Next(1, out item, out var fetched);
+                    if (hr != 0 || fetched == 0 || item is null)
+                        break;
 
-                    dynamic dynamicItem = item;
-                    string name = (dynamicItem.Name as string ?? string.Empty).Trim();
-                    string rawPath = (dynamicItem.Path as string ?? string.Empty).Trim();
+                    var name = GetDisplayName(item, NativeMethods.SIGDN.SIGDN_NORMALDISPLAY).Trim();
+                    var rawPath = GetDisplayName(item, NativeMethods.SIGDN.SIGDN_DESKTOPABSOLUTEPARSING).Trim();
                     var target = NormalizeShellTarget(rawPath);
                     if (string.IsNullOrEmpty(target))
                         continue;
@@ -99,18 +145,27 @@ public static class InstalledAppCatalog
                 }
                 finally
                 {
-                    if (item is not null && Marshal.IsComObject(item))
-                    {
-                        try { Marshal.FinalReleaseComObject(item); } catch { }
-                    }
+                    ReleaseCom(item);
                 }
             }
         }
         finally
         {
-            ReleaseCom(items);
-            ReleaseCom(folder);
-            ReleaseCom(shell);
+            ReleaseCom(enumItems);
+            ReleaseCom(appsFolder);
+        }
+    }
+
+    private static string GetDisplayName(NativeMethods.IShellItem item, NativeMethods.SIGDN sigdn)
+    {
+        try
+        {
+            var hr = item.GetDisplayName(sigdn, out var value);
+            return hr == 0 && value is not null ? value : string.Empty;
+        }
+        catch
+        {
+            return string.Empty;
         }
     }
 

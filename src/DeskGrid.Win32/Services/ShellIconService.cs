@@ -15,6 +15,7 @@ public sealed class ShellIconService : IFileOperationsService, IDisposable
     public const int DefaultMaxCacheEntries = 128;
     private const int MinHighResIconPx = 32;
     private const int MaxHighResIconPx = 128;
+    private const int MaxTransientIconPx = 48;
     private const uint WindowIconTimeoutMs = 150;
     private static readonly Guid ShellItemImageFactoryGuid = new("bcc18b79-ba16-442f-80c4-8a59c30c463b");
 
@@ -458,6 +459,36 @@ public sealed class ShellIconService : IFileOperationsService, IDisposable
         return cancellationToken.CanBeCanceled
             ? loadTask.WaitAsync(cancellationToken)
             : loadTask;
+    }
+
+    /// <summary>
+    /// Extracts an icon for a transient bulk UI surface (e.g. the Start panel's app picker)
+    /// without reading or writing the global LRU cache, so bulk enumeration cannot evict hot
+    /// Dock/desktop icons. Icon size is capped at 48px, and cancelling
+    /// <paramref name="cancellationToken"/> skips queued work on the STA worker queue promptly.
+    /// </summary>
+    public async Task<BitmapSource?> GetTransientIconForPathAsync(
+        string path,
+        int pixelSize,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return null;
+
+        var requestPx = Math.Clamp(pixelSize, MinHighResIconPx, MaxTransientIconPx);
+        if (cancellationToken.IsCancellationRequested)
+            return null;
+
+        try
+        {
+            return await RunOnStaWorkerAsync(
+                () => ExtractIconForPathCore(path, requestPx),
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
     }
 
     /// <summary>

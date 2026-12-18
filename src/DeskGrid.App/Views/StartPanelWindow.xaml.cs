@@ -237,6 +237,9 @@ public partial class StartPanelWindow : Window
         }
     }
 
+    private const int PickerChunkSize = 40;
+    private const double PickerScrollLoadThreshold = 120.0;
+
     private readonly AppConfig _config;
     private readonly StartMenuManager _startMenuManager;
     private readonly ShellIconService _shellService;
@@ -244,9 +247,16 @@ public partial class StartPanelWindow : Window
     private readonly Action<nint> _unregisterExcludedHwnd;
     private readonly Action<DateTime>? _onDeactivatedUtc;
     private readonly Action? _onDismissed;
+    private readonly Action? _requestMemoryTrim;
     private readonly List<TileEntry> _rootEntries = [];
     private readonly List<PickerEntry> _pickerEntries = [];
+    private readonly List<InstalledAppEntry> _pickerFiltered = [];
+    // Panel-local icon cache (cleared when leaving the picker / closing the panel); never
+    // touches the shared global LRU so bulk picker icons cannot evict Dock/desktop icons.
+    private readonly Dictionary<string, BitmapSource> _pickerIconCache = new(StringComparer.OrdinalIgnoreCase);
     private IReadOnlyList<InstalledAppEntry> _installedApps = [];
+    private int _pickerMaterializedCount;
+    private bool _pickerViewportFillScheduled;
 
     private CancellationTokenSource? _iconCts;
     private CancellationTokenSource? _pickerIconCts;
@@ -293,7 +303,8 @@ public partial class StartPanelWindow : Window
         Action<nint> registerExcludedHwnd,
         Action<nint> unregisterExcludedHwnd,
         Action<DateTime>? onDeactivatedUtc = null,
-        Action? onDismissed = null)
+        Action? onDismissed = null,
+        Action? requestMemoryTrim = null)
     {
         _config = config ?? throw new ArgumentNullException(nameof(config));
         _startMenuManager = startMenuManager ?? throw new ArgumentNullException(nameof(startMenuManager));
@@ -302,6 +313,7 @@ public partial class StartPanelWindow : Window
         _unregisterExcludedHwnd = unregisterExcludedHwnd;
         _onDeactivatedUtc = onDeactivatedUtc;
         _onDismissed = onDismissed;
+        _requestMemoryTrim = requestMemoryTrim;
 
         InitializeComponent();
         ApplyThemeResources();
@@ -405,7 +417,11 @@ public partial class StartPanelWindow : Window
         }
         _rootEntries.Clear();
         _pickerEntries.Clear();
+        _pickerFiltered.Clear();
+        _pickerIconCache.Clear();
         _installedApps = [];
+        _pickerMaterializedCount = 0;
+        _pickerViewportFillScheduled = false;
     }
 
     private void ScheduleSurfaceRelease()
@@ -476,17 +492,24 @@ public partial class StartPanelWindow : Window
 
     private void ShowRootView(bool reload)
     {
+        var wasPickerOpen = _isPickerOpen;
         _isPickerOpen = false;
         CancelPickerIconLoads();
         _pickerGeneration++;
         PickerView.Visibility = Visibility.Collapsed;
         RootView.Visibility = Visibility.Visible;
-        if (_pickerEntries.Count > 0 || PickerPanel.Children.Count > 0)
+        if (_pickerEntries.Count > 0 || PickerPanel.Children.Count > 0 ||
+            _pickerFiltered.Count > 0 || _pickerIconCache.Count > 0 || _installedApps.Count > 0)
         {
             PickerPanel.Children.Clear();
             _pickerEntries.Clear();
+            _pickerFiltered.Clear();
+            _pickerIconCache.Clear();
             _installedApps = [];
+            _pickerMaterializedCount = 0;
         }
+        if (wasPickerOpen)
+            _requestMemoryTrim?.Invoke();
 
         if (SearchBox.Text.Length > 0)
         {
@@ -1303,7 +1326,11 @@ public partial class StartPanelWindow : Window
 
         PickerPanel.Children.Clear();
         _pickerEntries.Clear();
+        _pickerFiltered.Clear();
+        _pickerIconCache.Clear();
         _installedApps = [];
+        _pickerMaterializedCount = 0;
+        _pickerViewportFillScheduled = false;
         PickerCountText.Text = string.Empty;
         PickerEmptyHint.Text = "正在读取已安装的应用...";
         PickerEmptyHint.Visibility = Visibility.Visible;
@@ -1338,18 +1365,28 @@ public partial class StartPanelWindow : Window
 
     private void PopulatePicker(IReadOnlyList<InstalledAppEntry> apps)
     {
-        CancelPickerIconLoads();
-        var cts = new CancellationTokenSource();
-        _pickerIconCts = cts;
-
         _installedApps = apps;
-        _pickerEntries.Clear();
-        PickerPanel.Children.Clear();
+        ApplyPickerFilter();
+    }
 
-        var pixelSize = ShellIconService.ComputePhysicalIconPixels(26, _anchorMonitor?.SafeDpiScaleX ?? 1.0);
+    private void MaterializePickerChunk()
+    {
+        var cts = _pickerIconCts;
+        if (cts is null || cts.IsCancellationRequested || _isClosingPermanently)
+            return;
 
-        foreach (var app in apps)
+        var start = _pickerMaterializedCount;
+        var end = Math.Min(_pickerFiltered.Count, start + PickerChunkSize);
+        if (start >= end)
+            return;
+
+        // Cap picker icons at 48px: crisp enough for the 26 DIP picker tile while avoiding
+        // oversized shell image-list bitmaps (and 256px JUMBO allocations) on high-DPI monitors.
+        var pixelSize = Math.Min(48, ShellIconService.ComputePhysicalIconPixels(26, _anchorMonitor?.SafeDpiScaleX ?? 1.0));
+
+        for (var i = start; i < end; i++)
         {
+            var app = _pickerFiltered[i];
             var (tile, iconImage, fallbackText, _) = BuildAppTile(app.DisplayName, isPicker: true);
             tile.ToolTip = app.DisplayName;
 
@@ -1394,7 +1431,8 @@ public partial class StartPanelWindow : Window
             PickerPanel.Children.Add(tile);
             _pickerEntries.Add(entry);
 
-            if (_shellService.TryGetCachedIconForPath(app.TargetPath, pixelSize, out var cachedPickerIcon) && cachedPickerIcon is not null)
+            var cacheKey = key + "|" + pixelSize;
+            if (_pickerIconCache.TryGetValue(cacheKey, out var cachedPickerIcon))
             {
                 iconImage.Source = cachedPickerIcon;
                 iconImage.Visibility = Visibility.Visible;
@@ -1402,13 +1440,85 @@ public partial class StartPanelWindow : Window
             }
             else
             {
-                _ = LoadTileIconAsync(app.TargetPath, iconImage, fallbackText, pixelSize, cts.Token);
+                _ = LoadPickerIconAsync(app.TargetPath, iconImage, fallbackText, pixelSize, cacheKey, cts.Token);
             }
         }
 
+        _pickerMaterializedCount = end;
         RefreshPickerChecks();
-        ApplyPickerFilter();
     }
+
+    private async Task LoadPickerIconAsync(
+        string targetPath,
+        Image target,
+        TextBlock fallback,
+        int pixelSize,
+        string cacheKey,
+        CancellationToken ct)
+    {
+        BitmapSource? bitmap = null;
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(targetPath))
+                bitmap = await _shellService.GetTransientIconForPathAsync(targetPath, pixelSize, ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            // Unreadable shell item: keep the letter fallback
+        }
+
+        if (bitmap is null || ct.IsCancellationRequested || _isClosingPermanently)
+            return;
+
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        {
+            if (ct.IsCancellationRequested || _isClosingPermanently)
+                return;
+            _pickerIconCache[cacheKey] = bitmap;
+            target.Source = bitmap;
+            target.Visibility = Visibility.Visible;
+            fallback.Visibility = Visibility.Collapsed;
+        });
+    }
+
+    private void OnPickerScrollChanged(object sender, ScrollChangedEventArgs e)
+    {
+        if (!_isPickerOpen || _pickerViewportFillScheduled || _pickerMaterializedCount >= _pickerFiltered.Count)
+            return;
+
+        if (e.ViewportHeight <= 0 || e.ExtentHeight <= 0)
+            return;
+
+        var nearBottom = e.VerticalOffset + e.ViewportHeight >= e.ExtentHeight - PickerScrollLoadThreshold;
+        var notScrollable = PickerScrollViewer.ScrollableHeight <= 0.5;
+        if (!nearBottom && !notScrollable)
+            return;
+
+        // Defer to after the layout pass so appending tiles never mutates the visual tree
+        // from inside ScrollViewer's arrange-time ScrollChanged notification.
+        _pickerViewportFillScheduled = true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        {
+            _pickerViewportFillScheduled = false;
+            if (!_isPickerOpen || _isClosingPermanently || _pickerMaterializedCount >= _pickerFiltered.Count)
+                return;
+            if (PickerScrollViewer.ViewportHeight <= 0)
+                return;
+
+            var shouldLoad = PickerScrollViewer.ScrollableHeight <= 0.5 ||
+                PickerScrollViewer.VerticalOffset + PickerScrollViewer.ViewportHeight
+                    >= PickerScrollViewer.ExtentHeight - PickerScrollLoadThreshold;
+            if (shouldLoad)
+                MaterializePickerChunk();
+        });
+    }
+
+    private bool IsAppInStartMenu(string comparisonKey) =>
+        _startMenuManager.Items.Any(i =>
+            string.Equals(
+                BoxManager.NormalizeTargetPathForComparison(i.TargetPath),
+                comparisonKey,
+                StringComparison.OrdinalIgnoreCase));
 
     private void OnPickerTileClick(object sender, RoutedEventArgs e)
     {
@@ -1427,20 +1537,13 @@ public partial class StartPanelWindow : Window
             _startMenuManager.AddItem(entry.App.TargetPath, entry.App.DisplayName);
 
         RefreshPickerChecks();
-        ApplyPickerFilter();
+        UpdatePickerSummary();
     }
 
     private void RefreshPickerChecks()
     {
         foreach (var entry in _pickerEntries)
-        {
-            var added = _startMenuManager.Items.Any(i =>
-                string.Equals(
-                    BoxManager.NormalizeTargetPathForComparison(i.TargetPath),
-                    entry.ComparisonKey,
-                    StringComparison.OrdinalIgnoreCase));
-            entry.CheckBadge.Visibility = added ? Visibility.Visible : Visibility.Collapsed;
-        }
+            entry.CheckBadge.Visibility = IsAppInStartMenu(entry.ComparisonKey) ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void ApplyPickerFilter()
@@ -1449,20 +1552,34 @@ public partial class StartPanelWindow : Window
         SearchPlaceholder.Text = "搜索已安装应用...";
         SearchPlaceholder.Visibility = query.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
 
-        var visibleCount = 0;
-        foreach (var entry in _pickerEntries)
+        _pickerFiltered.Clear();
+        foreach (var app in _installedApps)
         {
             var match = query.Length == 0 ||
-                        entry.App.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                        entry.App.TargetPath.Contains(query, StringComparison.OrdinalIgnoreCase);
-            entry.Tile.Visibility = match ? Visibility.Visible : Visibility.Collapsed;
+                        app.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                        app.TargetPath.Contains(query, StringComparison.OrdinalIgnoreCase);
             if (match)
-                visibleCount++;
+                _pickerFiltered.Add(app);
         }
 
-        PickerCountText.Text = _pickerEntries.Count > 0 ? $"{visibleCount} / {_pickerEntries.Count} 个" : string.Empty;
+        CancelPickerIconLoads();
+        _pickerIconCts = new CancellationTokenSource();
+        _pickerEntries.Clear();
+        PickerPanel.Children.Clear();
+        _pickerMaterializedCount = 0;
+        _pickerViewportFillScheduled = false;
+        PickerScrollViewer.ScrollToTop();
 
-        if (_pickerEntries.Count == 0)
+        MaterializePickerChunk();
+        UpdatePickerSummary();
+    }
+
+    private void UpdatePickerSummary()
+    {
+        var visibleCount = _pickerFiltered.Count;
+        PickerCountText.Text = _installedApps.Count > 0 ? $"{visibleCount} / {_installedApps.Count} 个" : string.Empty;
+
+        if (_installedApps.Count == 0)
         {
             PickerEmptyHint.Text = "没有读取到已安装的应用，可以点击下方「浏览文件...」手动选择。";
             PickerEmptyHint.Visibility = Visibility.Visible;
@@ -1507,6 +1624,7 @@ public partial class StartPanelWindow : Window
         finally
         {
             _isModalOpen = false;
+            _requestMemoryTrim?.Invoke();
         }
 
         if (!IsActive && IsVisible)
@@ -1523,7 +1641,7 @@ public partial class StartPanelWindow : Window
             }
 
             RefreshPickerChecks();
-            ApplyPickerFilter();
+            UpdatePickerSummary();
         }
     }
 

@@ -746,7 +746,8 @@ public partial class App : Application
                 hwnd => _windowTracker.RegisterExcludedWindow(hwnd),
                 hwnd => _windowTracker.UnregisterExcludedWindow(hwnd),
                 onDeactivatedUtc: utc => _lastStartPanelDeactivatedUtc = utc,
-                onDismissed: OnStartPanelDismissed);
+                onDismissed: OnStartPanelDismissed,
+                requestMemoryTrim: RequestMemoryTrim);
             sp.Closed += (_, _) =>
             {
                 if (ReferenceEquals(_startPanelWindow, sp))
@@ -776,9 +777,10 @@ public partial class App : Application
     private DateTime _lastOverlayCleanupUtc = DateTime.MinValue;
 
     /// <summary>
-    /// Closed overlay windows become unreachable, but WPF visuals hold native render resources
-    /// until a full GC runs (managed heap stays small, so the GC can wait a long time). Collect
-    /// once shortly after the Start panel closes and trim the working set.
+    /// Requests a lightweight working-set trim shortly after the Start panel closes.
+    /// Picker memory is already bounded (incremental materialization, transient 48px icons,
+    /// cancellation on close), so a blocking full GC per close is avoided to prevent UI jank;
+    /// ProcessMemoryTrimmer enforces its own debounce and cooldown window.
     /// </summary>
     private void ScheduleOverlayCleanup()
     {
@@ -787,22 +789,7 @@ public partial class App : Application
             return;
         _lastOverlayCleanupUtc = now;
 
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                await Task.Delay(300).ConfigureAwait(false);
-                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: false);
-                GC.WaitForPendingFinalizers();
-                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: false);
-            }
-            catch
-            {
-                // Best-effort cleanup
-            }
-
-            _memoryTrimmer.RequestTrim(TimeSpan.FromMilliseconds(200));
-        });
+        _memoryTrimmer.RequestTrim(TimeSpan.FromMilliseconds(400));
     }
 
     private bool IsSystemTrayPopupOpen() =>

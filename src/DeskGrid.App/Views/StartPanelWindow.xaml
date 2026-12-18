@@ -344,10 +344,12 @@
                     </StackPanel>
                 </Grid>
 
-                <ScrollViewer Grid.Row="1"
+                <ScrollViewer x:Name="PickerScrollViewer"
+                              Grid.Row="1"
                               VerticalScrollBarVisibility="Auto"
                               HorizontalScrollBarVisibility="Disabled"
-                              Padding="0,0,6,0">
+                              Padding="0,0,6,0"
+                              ScrollChanged="OnPickerScrollChanged">
                     <StackPanel>
                         <WrapPanel x:Name="PickerPanel"/>
                         <TextBlock x:Name="PickerEmptyHint"
