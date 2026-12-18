@@ -1171,7 +1171,13 @@ public partial class App : Application
         }
 
         var includeShellTaskbar = !_taskbarService.IsHiddenByApp;
-        var observation = _systemTrayService.ObservePeekState(includeShellTaskbar);
+        PhysicalRect? triggerKeepAliveRect = null;
+        if (_activeTrayTriggerButton is not null &&
+            TryGetElementScreenRect(_activeTrayTriggerButton, out var activeTriggerRect))
+        {
+            triggerKeepAliveRect = activeTriggerRect;
+        }
+        var observation = _systemTrayService.ObservePeekState(includeShellTaskbar, triggerKeepAliveRect);
         if (_trayRecoveryCoordinator.HandleObservation(observation, DateTime.UtcNow))
         {
             SetBottomDocksTrayPeekDodging(false);
