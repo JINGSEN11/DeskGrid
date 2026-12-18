@@ -721,6 +721,13 @@ public partial class App : Application
 
     private void ToggleStartPanel(FrameworkElement anchorButton, DisplayMonitorInfo monitor)
     {
+        if (_config.StartMenu is { UseCustomStartPanel: false })
+        {
+            HideStartPanel();
+            OpenStartMenuFromDock(monitor);
+            return;
+        }
+
         var isCurrentlyVisible = _startPanelWindow is { IsPermanentlyClosed: false, IsVisible: true };
         var action = ControlCenterToggleGuard.DecideToggle(
             isCurrentlyVisible: isCurrentlyVisible,
@@ -2021,6 +2028,9 @@ public partial class App : Application
         ThemePalette.ApplyToApplication(this, _config.Appearance.Theme);
         if (_settingsWindow is { IsClosed: false })
             _settingsWindow.ApplyThemeVisuals();
+
+        if (_config.StartMenu is { UseCustomStartPanel: false })
+            HideStartPanel();
 
         foreach (var win in _boxWindows.Values)
             win.ApplyVisualSettings();

@@ -37,6 +37,9 @@ public partial class StartPanelWindow : Window
         public required Brush TextSecondary { get; init; }
         public required Brush Accent { get; init; }
         public required Brush Danger { get; init; }
+        public required Brush DangerSoft { get; init; }
+        public required Brush Remove { get; init; }
+        public required Brush RemoveHalo { get; init; }
         public required Brush Ghost { get; init; }
         public required Brush GhostGlow { get; init; }
         public required Brush GhostBorder { get; init; }
@@ -56,6 +59,9 @@ public partial class StartPanelWindow : Window
         TextSecondary = CreateFrozenBrush(Color.FromArgb(0xB8, 0xE6, 0xEC, 0xF5)),
         Accent = CreateFrozenBrush(Color.FromRgb(0x0A, 0x84, 0xFF)),
         Danger = CreateFrozenBrush(Color.FromRgb(0xFF, 0x8A, 0x8A)),
+        DangerSoft = CreateFrozenBrush(Color.FromArgb(0x33, 0xFF, 0x8A, 0x8A)),
+        Remove = CreateFrozenBrush(Color.FromRgb(0xE5, 0x48, 0x4D)),
+        RemoveHalo = CreateFrozenBrush(Color.FromArgb(0x4D, 0xE5, 0x48, 0x4D)),
         Ghost = CreateFrozenBrush(Color.FromArgb(0xF0, 0x1B, 0x1F, 0x27)),
         GhostGlow = CreateFrozenBrush(Color.FromArgb(0x3D, 0x6C, 0xD4, 0xFF)),
         GhostBorder = CreateFrozenBrush(Color.FromArgb(0x59, 0xFF, 0xFF, 0xFF)),
@@ -75,6 +81,9 @@ public partial class StartPanelWindow : Window
         TextSecondary = CreateFrozenBrush(Color.FromRgb(0x4B, 0x55, 0x63)),
         Accent = CreateFrozenBrush(Color.FromRgb(0x0A, 0x84, 0xFF)),
         Danger = CreateFrozenBrush(Color.FromRgb(0xC4, 0x2B, 0x1C)),
+        DangerSoft = CreateFrozenBrush(Color.FromArgb(0x1F, 0xC4, 0x2B, 0x1C)),
+        Remove = CreateFrozenBrush(Color.FromRgb(0xE5, 0x48, 0x4D)),
+        RemoveHalo = CreateFrozenBrush(Color.FromArgb(0x4D, 0xE5, 0x48, 0x4D)),
         Ghost = CreateFrozenBrush(Color.FromArgb(0xF5, 0xFF, 0xFF, 0xFF)),
         GhostGlow = CreateFrozenBrush(Color.FromArgb(0x2E, 0x0A, 0x84, 0xFF)),
         GhostBorder = CreateFrozenBrush(Color.FromArgb(0x33, 0x00, 0x00, 0x00)),
@@ -87,6 +96,7 @@ public partial class StartPanelWindow : Window
         public required StartMenuItem Item { get; init; }
         public required Button Tile { get; init; }
         public required Image Icon { get; init; }
+        public Button? RemoveBadge { get; init; }
         public bool IconLoaded { get; set; }
     }
 
@@ -254,9 +264,13 @@ public partial class StartPanelWindow : Window
     // Panel-local icon cache (cleared when leaving the picker / closing the panel); never
     // touches the shared global LRU so bulk picker icons cannot evict Dock/desktop icons.
     private readonly Dictionary<string, BitmapSource> _pickerIconCache = new(StringComparer.OrdinalIgnoreCase);
+    private IReadOnlyList<InstalledAppEntry> _allInstalledApps = [];
     private IReadOnlyList<InstalledAppEntry> _installedApps = [];
     private int _pickerMaterializedCount;
     private bool _pickerViewportFillScheduled;
+    private bool _showHiddenSystemApps;
+    private bool _removeMode;
+    private bool _removeInProgress;
 
     private CancellationTokenSource? _iconCts;
     private CancellationTokenSource? _pickerIconCts;
@@ -295,6 +309,13 @@ public partial class StartPanelWindow : Window
     private long _lastDragEndedAt;
 
     public bool IsPermanentlyClosed => _isClosingPermanently;
+
+    private double CurrentIconDip =>
+        StartMenuConfig.ClampIconSize(_config.StartMenu?.IconSize ?? StartMenuConfig.DefaultIconSize);
+
+    private static double TileWidthForIcon(double iconDip) => iconDip + 34.0;
+
+    private static double TileHeightForIcon(double iconDip) => iconDip + 40.0;
 
     public StartPanelWindow(
         AppConfig config,
@@ -419,9 +440,13 @@ public partial class StartPanelWindow : Window
         _pickerEntries.Clear();
         _pickerFiltered.Clear();
         _pickerIconCache.Clear();
+        _allInstalledApps = [];
         _installedApps = [];
         _pickerMaterializedCount = 0;
         _pickerViewportFillScheduled = false;
+        _showHiddenSystemApps = false;
+        _removeMode = false;
+        _removeInProgress = false;
     }
 
     private void ScheduleSurfaceRelease()
@@ -481,6 +506,9 @@ public partial class StartPanelWindow : Window
         Resources["SpTextSecondaryBrush"] = palette.TextSecondary;
         Resources["SpAccentBrush"] = palette.Accent;
         Resources["SpDangerBrush"] = palette.Danger;
+        Resources["SpDangerSoftBrush"] = palette.DangerSoft;
+        Resources["SpRemoveBrush"] = palette.Remove;
+        Resources["SpRemoveHaloBrush"] = palette.RemoveHalo;
         Resources["SpGhostBrush"] = palette.Ghost;
         Resources["SpGhostGlowBrush"] = palette.GhostGlow;
         Resources["SpGhostBorderBrush"] = palette.GhostBorder;
@@ -499,15 +527,24 @@ public partial class StartPanelWindow : Window
         PickerView.Visibility = Visibility.Collapsed;
         RootView.Visibility = Visibility.Visible;
         if (_pickerEntries.Count > 0 || PickerPanel.Children.Count > 0 ||
-            _pickerFiltered.Count > 0 || _pickerIconCache.Count > 0 || _installedApps.Count > 0)
+            _pickerFiltered.Count > 0 || _pickerIconCache.Count > 0 ||
+            _installedApps.Count > 0 || _allInstalledApps.Count > 0)
         {
             PickerPanel.Children.Clear();
             _pickerEntries.Clear();
             _pickerFiltered.Clear();
             _pickerIconCache.Clear();
+            _allInstalledApps = [];
             _installedApps = [];
             _pickerMaterializedCount = 0;
         }
+        _showHiddenSystemApps = false;
+        if (ShowSystemAppsToggle is not null)
+        {
+            ShowSystemAppsToggle.IsChecked = false;
+            ShowSystemAppsToggle.ToolTip = "显示系统应用";
+        }
+        ResetRemoveModeState();
         if (wasPickerOpen)
             _requestMemoryTrim?.Invoke();
 
@@ -534,11 +571,11 @@ public partial class StartPanelWindow : Window
         PinnedPanel.Children.Clear();
         _rootEntries.Clear();
 
-        var pixelSize = ShellIconService.ComputePhysicalIconPixels(30, _anchorMonitor?.SafeDpiScaleX ?? 1.0);
+        var pixelSize = ShellIconService.ComputePhysicalIconPixels(CurrentIconDip, _anchorMonitor?.SafeDpiScaleX ?? 1.0);
         foreach (var item in _startMenuManager.Items)
         {
-            var (tile, iconImage, fallbackText, nameText) = BuildAppTile(item.DisplayName, isPicker: false);
-            var entry = new TileEntry { Item = item, Tile = tile, Icon = iconImage };
+            var (tile, iconImage, fallbackText, _, removeBadge) = BuildAppTile(item.DisplayName, isPicker: false);
+            var entry = new TileEntry { Item = item, Tile = tile, Icon = iconImage, RemoveBadge = removeBadge };
             tile.Tag = entry;
 
             tile.Click += OnRootTileClick;
@@ -546,6 +583,27 @@ public partial class StartPanelWindow : Window
             tile.PreviewMouseMove += OnRootTileMouseMove;
             tile.PreviewMouseLeftButtonUp += OnRootTileMouseUp;
             tile.LostMouseCapture += OnRootTileLostCapture;
+
+            if (removeBadge is not null)
+            {
+                removeBadge.Tag = entry;
+                removeBadge.Click += OnRemoveBadgeClick;
+                removeBadge.MouseEnter += OnRemoveBadgeMouseEnter;
+                removeBadge.MouseLeave += OnRemoveBadgeMouseLeave;
+                removeBadge.PreviewMouseLeftButtonDown += OnRemoveBadgePreviewMouseDown;
+                removeBadge.PreviewMouseLeftButtonUp += OnRemoveBadgePreviewMouseUp;
+                if (_removeMode)
+                {
+                    removeBadge.Visibility = Visibility.Visible;
+                    removeBadge.IsHitTestVisible = true;
+                    removeBadge.Opacity = 1;
+                    if (removeBadge.RenderTransform is ScaleTransform badgeScale)
+                    {
+                        badgeScale.ScaleX = 1;
+                        badgeScale.ScaleY = 1;
+                    }
+                }
+            }
 
             var menu = ThemePalette.CreateThemedContextMenu();
             menu.Opened += (_, _) => _contextMenuOpen = true;
@@ -582,12 +640,19 @@ public partial class StartPanelWindow : Window
         ApplyFilter();
     }
 
-    private (Button Tile, Image Icon, TextBlock Fallback, TextBlock Name) BuildAppTile(string displayName, bool isPicker)
+    private (Button Tile, Image Icon, TextBlock Fallback, TextBlock Name, Button? RemoveBadge) BuildAppTile(string displayName, bool isPicker)
     {
+        var rootIconDip = CurrentIconDip;
+        var iconDip = isPicker ? Math.Max(16.0, rootIconDip - 4.0) : rootIconDip;
+        var iconGridDip = iconDip + 2.0;
+        var tileWidth = TileWidthForIcon(rootIconDip);
+        var tileHeight = TileHeightForIcon(rootIconDip);
+        var fallbackFontSize = Math.Clamp(iconDip * 0.5, 13.0, 22.0);
+
         var iconImage = new Image
         {
-            Width = isPicker ? 26 : 30,
-            Height = isPicker ? 26 : 30,
+            Width = iconDip,
+            Height = iconDip,
             Stretch = Stretch.Uniform,
             Visibility = Visibility.Collapsed
         };
@@ -596,14 +661,14 @@ public partial class StartPanelWindow : Window
         var fallbackText = new TextBlock
         {
             Text = string.IsNullOrWhiteSpace(displayName) ? "?" : displayName.Trim()[..1].ToUpperInvariant(),
-            FontSize = isPicker ? 13 : 15,
+            FontSize = fallbackFontSize,
             FontWeight = FontWeights.SemiBold,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
         };
         fallbackText.SetResourceReference(TextBlock.ForegroundProperty, "SpTextPrimaryBrush");
 
-        var iconGrid = new Grid { Width = isPicker ? 28 : 32, Height = isPicker ? 28 : 32 };
+        var iconGrid = new Grid { Width = iconGridDip, Height = iconGridDip };
         iconGrid.Children.Add(iconImage);
         iconGrid.Children.Add(fallbackText);
 
@@ -626,14 +691,43 @@ public partial class StartPanelWindow : Window
         content.Children.Add(iconGrid);
         content.Children.Add(nameText);
 
+        Button? removeBadge = null;
+        object tileContent = content;
+        if (!isPicker)
+        {
+            var contentGrid = new Grid
+            {
+                Width = tileWidth - 6.0,
+                Height = tileHeight - 9.0
+            };
+            contentGrid.Children.Add(content);
+
+            removeBadge = new Button
+            {
+                Style = (Style)FindResource("SpRemoveBadgeStyle"),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, -5, -3, 0),
+                Visibility = Visibility.Collapsed,
+                IsHitTestVisible = false,
+                Focusable = false,
+                RenderTransformOrigin = new Point(0.5, 0.5),
+                RenderTransform = new ScaleTransform(1, 1)
+            };
+            contentGrid.Children.Add(removeBadge);
+            tileContent = contentGrid;
+        }
+
         var tile = new Button
         {
             Style = (Style)FindResource("SpTileButtonStyle"),
-            Content = content,
+            Width = tileWidth,
+            Height = tileHeight,
+            Content = tileContent,
             ToolTip = displayName
         };
 
-        return (tile, iconImage, fallbackText, nameText);
+        return (tile, iconImage, fallbackText, nameText, removeBadge);
     }
 
     private async Task LoadTileIconAsync(
@@ -693,6 +787,9 @@ public partial class StartPanelWindow : Window
 
     private void OnRootTileClick(object sender, RoutedEventArgs e)
     {
+        if (_removeMode || _removeInProgress)
+            return;
+
         if (Environment.TickCount64 - _lastDragEndedAt < 250)
             return;
 
@@ -751,13 +848,296 @@ public partial class StartPanelWindow : Window
         {
             EmptyHint.Visibility = Visibility.Collapsed;
         }
+
+        RemoveModeButton.IsEnabled = _rootEntries.Count > 0;
+        if (_rootEntries.Count == 0 && _removeMode)
+            ResetRemoveModeState();
+    }
+
+    // ===================================================================== Remove mode
+
+    private void OnRemoveModeToggleClick(object sender, RoutedEventArgs e)
+    {
+        if (_removeInProgress)
+        {
+            RemoveModeButton.IsChecked = _removeMode;
+            return;
+        }
+
+        SetRemoveMode(RemoveModeButton.IsChecked == true);
+    }
+
+    private void SetRemoveMode(bool active)
+    {
+        if (active && _rootEntries.Count == 0)
+        {
+            RemoveModeButton.IsChecked = false;
+            return;
+        }
+
+        if (active && _isDragging)
+            CancelDrag();
+
+        var changed = _removeMode != active;
+        _removeMode = active;
+        RemoveModeButton.IsChecked = active;
+        RemoveModeButton.ToolTip = active ? "退出移除模式" : "移除应用";
+
+        if (!changed)
+            return;
+
+        var visibleIndex = 0;
+        foreach (var entry in _rootEntries)
+        {
+            var badge = entry.RemoveBadge;
+            if (badge is null)
+                continue;
+
+            if (active)
+            {
+                badge.Visibility = Visibility.Visible;
+                badge.IsHitTestVisible = true;
+                var delayMs = Math.Min(visibleIndex, 4) * 18;
+                AnimateBadgeIn(badge, delayMs);
+                if (entry.Tile.Visibility == Visibility.Visible)
+                    visibleIndex++;
+            }
+            else
+            {
+                badge.IsHitTestVisible = false;
+                AnimateBadgeOut(badge);
+            }
+        }
+    }
+
+    private void ResetRemoveModeState()
+    {
+        _removeMode = false;
+        if (RemoveModeButton is not null)
+        {
+            RemoveModeButton.IsChecked = false;
+            RemoveModeButton.ToolTip = "移除应用";
+        }
+    }
+
+    private void OnRemoveBadgeMouseEnter(object sender, MouseEventArgs e)
+    {
+        if (sender is Button badge && _removeMode && badge.Visibility == Visibility.Visible)
+            AnimateBadgeScale(badge, 1.12, 120);
+    }
+
+    private void OnRemoveBadgeMouseLeave(object sender, MouseEventArgs e)
+    {
+        if (sender is Button badge && badge.Visibility == Visibility.Visible)
+            AnimateBadgeScale(badge, 1.0, 140);
+    }
+
+    private void OnRemoveBadgePreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is Button badge && _removeMode)
+            AnimateBadgeScale(badge, 0.9, 90);
+    }
+
+    private void OnRemoveBadgePreviewMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is Button badge && _removeMode)
+            AnimateBadgeScale(badge, badge.IsMouseOver ? 1.12 : 1.0, 120);
+    }
+
+    private async void OnRemoveBadgeClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is not Button { Tag: TileEntry entry })
+            return;
+        if (!_removeMode || _removeInProgress || _isClosingPermanently || _isDragging)
+            return;
+
+        _removeInProgress = true;
+        try
+        {
+            var tile = entry.Tile;
+            if (SystemParameters.ClientAreaAnimation)
+            {
+                tile.RenderTransformOrigin = new Point(0.5, 0.5);
+                var scale = new ScaleTransform(1, 1);
+                tile.RenderTransform = scale;
+                var duration = TimeSpan.FromMilliseconds(140);
+                var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+                scale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.9, duration) { EasingFunction = ease });
+                scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.9, duration) { EasingFunction = ease });
+                tile.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.0, duration) { EasingFunction = ease });
+                await Task.Delay(140);
+            }
+
+            if (_isClosingPermanently)
+                return;
+
+            var oldCenters = CaptureTileCenters();
+            oldCenters.Remove(entry.Item.Id);
+            _startMenuManager.RemoveItem(entry.Item.Id);
+            ReloadStartItems();
+            AnimateRemovedReflow(oldCenters);
+        }
+        finally
+        {
+            _removeInProgress = false;
+        }
+    }
+
+    private void AnimateRemovedReflow(Dictionary<string, Point> oldCenters)
+    {
+        if (!SystemParameters.ClientAreaAnimation || _rootEntries.Count == 0)
+            return;
+
+        PinnedPanel.UpdateLayout();
+
+        foreach (var entry in _rootEntries)
+        {
+            var tile = entry.Tile;
+            if (tile.ActualWidth <= 0 || tile.ActualHeight <= 0)
+                continue;
+            if (!oldCenters.TryGetValue(entry.Item.Id, out var startCenter))
+                continue;
+
+            var origin = tile.TranslatePoint(new Point(0, 0), PinnedPanel);
+            var endCenter = new Point(origin.X + tile.ActualWidth / 2.0, origin.Y + tile.ActualHeight / 2.0);
+            var dx = startCenter.X - endCenter.X;
+            var dy = startCenter.Y - endCenter.Y;
+            if (Math.Abs(dx) < 0.5 && Math.Abs(dy) < 0.5)
+                continue;
+
+            var transform = new TranslateTransform(dx, dy);
+            tile.RenderTransform = transform;
+            AnimateTransformTo(transform, 0, 0, 190, bounce: false, onCompleted: () =>
+            {
+                if (!_isDragging && ReferenceEquals(tile.RenderTransform, transform))
+                    tile.RenderTransform = Transform.Identity;
+            });
+        }
+    }
+
+    private static ScaleTransform EnsureBadgeScale(Button badge)
+    {
+        if (badge.RenderTransform is ScaleTransform scale)
+            return scale;
+
+        scale = new ScaleTransform(1, 1);
+        badge.RenderTransformOrigin = new Point(0.5, 0.5);
+        badge.RenderTransform = scale;
+        return scale;
+    }
+
+    private static void AnimateBadgeScale(Button badge, double targetScale, int durationMs)
+    {
+        var scale = EnsureBadgeScale(badge);
+        var current = scale.ScaleX;
+        scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+        scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        scale.ScaleX = current;
+        scale.ScaleY = current;
+
+        if (!SystemParameters.ClientAreaAnimation || durationMs <= 0)
+        {
+            scale.ScaleX = targetScale;
+            scale.ScaleY = targetScale;
+            return;
+        }
+
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var duration = TimeSpan.FromMilliseconds(durationMs);
+        scale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(targetScale, duration) { EasingFunction = ease });
+        scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(targetScale, duration) { EasingFunction = ease });
+    }
+
+    private void AnimateBadgeIn(Button badge, int delayMs)
+    {
+        var scale = EnsureBadgeScale(badge);
+        badge.BeginAnimation(UIElement.OpacityProperty, null);
+        scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+        scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        badge.Opacity = 1;
+        scale.ScaleX = 1;
+        scale.ScaleY = 1;
+
+        if (!SystemParameters.ClientAreaAnimation)
+            return;
+
+        var delay = delayMs > 0 ? TimeSpan.FromMilliseconds(delayMs) : TimeSpan.Zero;
+        var duration = TimeSpan.FromMilliseconds(170);
+        var scaleEase = new BackEase { Amplitude = 0.28, EasingMode = EasingMode.EaseOut };
+        var fadeEase = new CubicEase { EasingMode = EasingMode.EaseOut };
+
+        badge.Opacity = 0;
+        scale.ScaleX = 0.72;
+        scale.ScaleY = 0.72;
+
+        var fade = new DoubleAnimation(0.0, 1.0, duration) { BeginTime = delay, EasingFunction = fadeEase };
+        fade.Completed += (_, _) =>
+        {
+            if (!_removeMode || badge.Visibility != Visibility.Visible)
+                return;
+            badge.BeginAnimation(UIElement.OpacityProperty, null);
+            scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+            scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            badge.Opacity = 1;
+            scale.ScaleX = 1;
+            scale.ScaleY = 1;
+        };
+        badge.BeginAnimation(UIElement.OpacityProperty, fade);
+        scale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.72, 1.0, duration) { BeginTime = delay, EasingFunction = scaleEase });
+        scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.72, 1.0, duration) { BeginTime = delay, EasingFunction = scaleEase });
+    }
+
+    private void AnimateBadgeOut(Button badge)
+    {
+        var scale = EnsureBadgeScale(badge);
+        if (!SystemParameters.ClientAreaAnimation || badge.Visibility != Visibility.Visible)
+        {
+            badge.BeginAnimation(UIElement.OpacityProperty, null);
+            scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+            scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            badge.Opacity = 1;
+            scale.ScaleX = 1;
+            scale.ScaleY = 1;
+            badge.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        // Sample current effective values so toggling mid-pop never jumps.
+        var currentOpacity = badge.Opacity;
+        var currentScale = scale.ScaleX;
+        badge.BeginAnimation(UIElement.OpacityProperty, null);
+        scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+        scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        badge.Opacity = currentOpacity;
+        scale.ScaleX = currentScale;
+        scale.ScaleY = currentScale;
+
+        var duration = TimeSpan.FromMilliseconds(120);
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var fade = new DoubleAnimation(0.0, duration) { EasingFunction = ease };
+        fade.Completed += (_, _) =>
+        {
+            if (_removeMode || badge.Visibility != Visibility.Visible)
+                return;
+            badge.BeginAnimation(UIElement.OpacityProperty, null);
+            scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+            scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            badge.Opacity = 1;
+            scale.ScaleX = 1;
+            scale.ScaleY = 1;
+            badge.Visibility = Visibility.Collapsed;
+        };
+        badge.BeginAnimation(UIElement.OpacityProperty, fade);
+        scale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.82, duration) { EasingFunction = ease });
+        scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.82, duration) { EasingFunction = ease });
     }
 
     // ===================================================================== Drag to reorder
 
     private void OnRootTileMouseDown(object sender, MouseButtonEventArgs e)
     {
-        if (_isPickerOpen || _isDragging)
+        if (_isPickerOpen || _isDragging || _removeMode || _removeInProgress)
             return;
 
         // Reordering is disabled while a search filter is active (indices would be ambiguous)
@@ -826,8 +1206,8 @@ public partial class StartPanelWindow : Window
         // Measure the resting grid once: the pointer is mapped to slot indices, never to the
         // (possibly mid-flight) visual positions of shifting tiles.
         var centers = new List<Point>(_rootEntries.Count);
-        var tileWidth = entry.Tile.ActualWidth > 0 ? entry.Tile.ActualWidth : 64.0;
-        var tileHeight = entry.Tile.ActualHeight > 0 ? entry.Tile.ActualHeight : 70.0;
+        var tileWidth = entry.Tile.ActualWidth > 0 ? entry.Tile.ActualWidth : TileWidthForIcon(CurrentIconDip);
+        var tileHeight = entry.Tile.ActualHeight > 0 ? entry.Tile.ActualHeight : TileHeightForIcon(CurrentIconDip);
         foreach (var candidate in _rootEntries)
         {
             var tile = candidate.Tile;
@@ -895,14 +1275,18 @@ public partial class StartPanelWindow : Window
             VerticalAlignment = VerticalAlignment.Center
         };
 
-        var iconGrid = new Grid { Width = 32, Height = 32, HorizontalAlignment = HorizontalAlignment.Center };
+        var iconDip = CurrentIconDip;
+        var tileWidth = TileWidthForIcon(iconDip);
+        var tileHeight = TileHeightForIcon(iconDip);
+
+        var iconGrid = new Grid { Width = iconDip + 2.0, Height = iconDip + 2.0, HorizontalAlignment = HorizontalAlignment.Center };
         if (entry.Icon.Source is ImageSource source)
         {
             iconGrid.Children.Add(new Image
             {
                 Source = source,
-                Width = 30,
-                Height = 30,
+                Width = iconDip,
+                Height = iconDip,
                 Stretch = Stretch.Uniform
             });
         }
@@ -911,7 +1295,7 @@ public partial class StartPanelWindow : Window
             var letter = new TextBlock
             {
                 Text = string.IsNullOrWhiteSpace(entry.Item.DisplayName) ? "?" : entry.Item.DisplayName.Trim()[..1].ToUpperInvariant(),
-                FontSize = 14,
+                FontSize = Math.Clamp(iconDip * 0.5, 13.0, 22.0),
                 FontWeight = FontWeights.SemiBold,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -940,8 +1324,8 @@ public partial class StartPanelWindow : Window
 
         var root = new Grid
         {
-            Width = 64,
-            Height = 70,
+            Width = tileWidth,
+            Height = tileHeight,
             IsHitTestVisible = false,
             RenderTransformOrigin = new Point(0.5, 0.5)
         };
@@ -965,7 +1349,7 @@ public partial class StartPanelWindow : Window
         });
         root.Children.Add(new Border
         {
-            Height = 30,
+            Height = iconDip,
             VerticalAlignment = VerticalAlignment.Top,
             CornerRadius = new CornerRadius(8, 8, 2, 2),
             Margin = new Thickness(1, 1, 1, 0),
@@ -1002,7 +1386,7 @@ public partial class StartPanelWindow : Window
             return;
 
         _dragPointer = pointer;
-        _ghostAdorner?.SetOffset(new Point(pointer.X - 32, pointer.Y - 35));
+        _ghostAdorner?.SetOffset(new Point(pointer.X - _dragTileWidth / 2.0, pointer.Y - _dragTileHeight / 2.0));
 
         var finalIndex = ComputeFinalIndex(pointer);
         if (finalIndex != _previewFinalIndex)
@@ -1314,6 +1698,8 @@ public partial class StartPanelWindow : Window
     {
         if (_isDragging)
             CancelDrag();
+        if (_removeMode)
+            SetRemoveMode(false);
 
         _isPickerOpen = true;
         RootView.Visibility = Visibility.Collapsed;
@@ -1328,7 +1714,11 @@ public partial class StartPanelWindow : Window
         _pickerEntries.Clear();
         _pickerFiltered.Clear();
         _pickerIconCache.Clear();
+        _allInstalledApps = [];
         _installedApps = [];
+        _showHiddenSystemApps = false;
+        ShowSystemAppsToggle.IsChecked = false;
+        ShowSystemAppsToggle.ToolTip = "显示系统应用";
         _pickerMaterializedCount = 0;
         _pickerViewportFillScheduled = false;
         PickerCountText.Text = string.Empty;
@@ -1345,7 +1735,7 @@ public partial class StartPanelWindow : Window
         IReadOnlyList<InstalledAppEntry> apps;
         try
         {
-            apps = await Task.Run(InstalledAppCatalog.Enumerate).ConfigureAwait(false);
+            apps = await Task.Run(() => InstalledAppCatalog.Enumerate(includeHidden: true)).ConfigureAwait(false);
         }
         catch
         {
@@ -1365,8 +1755,28 @@ public partial class StartPanelWindow : Window
 
     private void PopulatePicker(IReadOnlyList<InstalledAppEntry> apps)
     {
-        _installedApps = apps;
+        _allInstalledApps = apps;
+        UpdateInstalledAppScope();
         ApplyPickerFilter();
+    }
+
+    private void UpdateInstalledAppScope()
+    {
+        _installedApps = _showHiddenSystemApps
+            ? _allInstalledApps
+            : InstalledAppFilter.RemoveHidden(_allInstalledApps);
+    }
+
+    private void OnToggleSystemAppsClick(object sender, RoutedEventArgs e)
+    {
+        _showHiddenSystemApps = ShowSystemAppsToggle.IsChecked == true;
+        ShowSystemAppsToggle.ToolTip = _showHiddenSystemApps ? "隐藏系统应用" : "显示系统应用";
+        if (!_isPickerOpen)
+            return;
+
+        UpdateInstalledAppScope();
+        ApplyPickerFilter();
+        SearchBox.Focus();
     }
 
     private void MaterializePickerChunk()
@@ -1380,14 +1790,15 @@ public partial class StartPanelWindow : Window
         if (start >= end)
             return;
 
-        // Cap picker icons at 48px: crisp enough for the 26 DIP picker tile while avoiding
+        // Cap picker icons at 48px: crisp enough for the picker tile while avoiding
         // oversized shell image-list bitmaps (and 256px JUMBO allocations) on high-DPI monitors.
-        var pixelSize = Math.Min(48, ShellIconService.ComputePhysicalIconPixels(26, _anchorMonitor?.SafeDpiScaleX ?? 1.0));
+        var pickerIconDip = Math.Max(16.0, CurrentIconDip - 4.0);
+        var pixelSize = Math.Min(48, ShellIconService.ComputePhysicalIconPixels(pickerIconDip, _anchorMonitor?.SafeDpiScaleX ?? 1.0));
 
         for (var i = start; i < end; i++)
         {
             var app = _pickerFiltered[i];
-            var (tile, iconImage, fallbackText, _) = BuildAppTile(app.DisplayName, isPicker: true);
+            var (tile, iconImage, fallbackText, _, _) = BuildAppTile(app.DisplayName, isPicker: true);
             tile.ToolTip = app.DisplayName;
 
             var contentPanel = (StackPanel)tile.Content;
@@ -1581,7 +1992,9 @@ public partial class StartPanelWindow : Window
 
         if (_installedApps.Count == 0)
         {
-            PickerEmptyHint.Text = "没有读取到已安装的应用，可以点击下方「浏览文件...」手动选择。";
+            PickerEmptyHint.Text = _allInstalledApps.Count > 0
+                ? "已隐藏全部系统内置应用，可点击右上角「显示系统应用」查看。"
+                : "没有读取到已安装的应用，可以点击下方「浏览文件...」手动选择。";
             PickerEmptyHint.Visibility = Visibility.Visible;
         }
         else if (visibleCount == 0)
@@ -1686,6 +2099,13 @@ public partial class StartPanelWindow : Window
         if (_isDragging)
         {
             CancelDrag();
+            e.Handled = true;
+            return;
+        }
+
+        if (_removeMode)
+        {
+            SetRemoveMode(false);
             e.Handled = true;
             return;
         }

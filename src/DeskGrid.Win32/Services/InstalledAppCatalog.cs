@@ -20,7 +20,13 @@ public static class InstalledAppCatalog
 {
     private static readonly Guid BhidEnumItems = new("94f60519-2850-4924-aa5a-d15e84868039");
 
-    public static IReadOnlyList<InstalledAppEntry> Enumerate()
+    public static IReadOnlyList<InstalledAppEntry> Enumerate(bool includeHidden = false)
+    {
+        var all = EnumerateAll();
+        return includeHidden ? all : InstalledAppFilter.RemoveHidden(all);
+    }
+
+    private static IReadOnlyList<InstalledAppEntry> EnumerateAll()
     {
         // Shell namespace enumeration must run on an STA thread; reuse the caller's when it
         // already is an STA thread, otherwise spin up a short-lived one just for this call.

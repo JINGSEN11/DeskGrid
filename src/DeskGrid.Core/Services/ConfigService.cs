@@ -228,6 +228,7 @@ public sealed class ConfigService
         config.Dock.Enabled = config.ShowDock;
         config.Dock.PinnedItems ??= [];
         config.StartMenu ??= new StartMenuConfig();
+        config.StartMenu.IconSize = StartMenuConfig.ClampIconSize(config.StartMenu.IconSize);
         config.StartMenu.Items ??= [];
         config.StartMenu.Items.RemoveAll(item => item is null || string.IsNullOrWhiteSpace(item.TargetPath));
         foreach (var item in config.StartMenu.Items)

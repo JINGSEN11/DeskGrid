@@ -74,7 +74,22 @@ public sealed class AppConfig
 /// </summary>
 public sealed class StartMenuConfig
 {
+    public const int MinIconSize = 20;
+    public const int MaxIconSize = 44;
+    public const int DefaultIconSize = 30;
+
+    /// <summary>
+    /// When true, the Dock Start button opens the custom Start panel.
+    /// When false, it triggers the native Windows Start menu (upstream behavior).
+    /// </summary>
+    public bool UseCustomStartPanel { get; set; } = true;
+
+    /// <summary>Root tile icon size in DIP (20-44, default 30). Clamped by Sanitize.</summary>
+    public int IconSize { get; set; } = DefaultIconSize;
+
     public List<StartMenuItem> Items { get; set; } = [];
+
+    public static int ClampIconSize(int value) => Math.Clamp(value, MinIconSize, MaxIconSize);
 }
 
 public sealed class StartMenuItem
