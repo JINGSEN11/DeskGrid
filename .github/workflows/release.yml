@@ -99,9 +99,43 @@ jobs:
           $zipInfo = Get-Item $zipPath
           Write-Host ("Created archive: {0} ({1:N2} MB)" -f $zipInfo.FullName, ($zipInfo.Length / 1MB))
 
-      - name: Create GitHub Release
+      - name: Extract release notes from README.md
+        id: notes
         if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          $tag = $env:RELEASE_TAG
+          $readme = Get-Content -Path "README.md" -Raw -Encoding UTF8
+          $escapedTag = [regex]::Escape($tag)
+          $pattern = "(?ms)^###\s+$escapedTag\s*\r?\n(.*?)(?=^###\s|\z)"
+          $match = [regex]::Match($readme, $pattern)
+          if ($match.Success) {
+            $body = "## DeskGrid $tag`n`n" + $match.Groups[1].Value.Trim() + "`n"
+            $notesPath = "./release/RELEASE_NOTES.md"
+            New-Item -ItemType Directory -Force -Path "./release" | Out-Null
+            Set-Content -Path $notesPath -Value $body -Encoding utf8NoBOM
+            Write-Host "Extracted release notes for $tag from README.md"
+            "found=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8NoBOM -Append
+          } else {
+            Write-Host "No section '### $tag' found in README.md; falling back to generated notes."
+            "found=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8NoBOM -Append
+          }
+
+      - name: Create GitHub Release (from README notes)
+        if: startsWith(github.ref, 'refs/tags/v') && steps.notes.outputs.found == 'true'
         uses: softprops/action-gh-release@v2
         with:
+          name: DeskGrid ${{ steps.meta.outputs.tag }}
+          files: ./release/DeskGrid-${{ steps.meta.outputs.tag }}-win-x64.zip
+          body_path: ./release/RELEASE_NOTES.md
+          generate_release_notes: false
+
+      - name: Create GitHub Release (auto-generated fallback)
+        if: startsWith(github.ref, 'refs/tags/v') && steps.notes.outputs.found != 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          name: DeskGrid ${{ steps.meta.outputs.tag }}
           files: ./release/DeskGrid-${{ steps.meta.outputs.tag }}-win-x64.zip
           generate_release_notes: true
