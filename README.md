@@ -5,7 +5,7 @@
 **面向 Windows 11（兼顾 Windows 10）的开源轻量桌面整理助手与增强型 Fluent Dock 栏**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-v0.3.7-0A84FF)](https://github.com/JINGSEN11/DeskGrid/releases)
+[![Version](https://img.shields.io/badge/Version-v0.3.8-0A84FF)](https://github.com/JINGSEN11/DeskGrid/releases)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2011%20%7C%2010-0078D4?logo=windows)](https://www.microsoft.com/windows)
 [![.NET](https://img.shields.io/badge/.NET-10.0%20LTS-512BD4?logo=dotnet)](https://dotnet.microsoft.com/)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero%203rd--Party-success)](#技术特点)
@@ -51,6 +51,13 @@
 - **Win11 25H2 隐藏加固与安全退出恢复**：支持彻底隐藏 Windows 原生任务栏（适配 Win11 25H2 Build 26200 消除底部残影），通过系统托盘或设置页左下角「**安全退出**」关闭时自动恢复系统原生任务栏与桌面图标（同时保留用户的隐藏偏好供下次启动恢复），异常崩溃重启亦会自动检测并恢复。
 
 ## 版本更新日志
+
+### v0.3.8
+- **新增**：全新自定义开始面板（`StartPanelWindow`，感谢 @PangFayue-stack 的 PR #1）——支持独立应用列表、搜索、已安装应用选择器（`SHGetKnownFolderItem` + `IEnumShellItems` 枚举）、拖拽排序与毛玻璃拖拽预览（FLIP 落位动画）、运行按钮及电源操作；新增「开始菜单」设置项（自定义/原生切换、图标大小 20–44px 滑块）、内置系统应用过滤与「显示系统应用」开关、面板内移除模式（红色减号角标与 `Esc` 退出）；保留原生开始菜单回退并将 Dock 开始按钮移至最左侧快捷工具位。
+- **新增**：桌面盒子支持虚拟化列表视图模式与拖拽排序（`DesktopBoxWindow` + `DragReorderCalculator`），并支持配置持久化。
+- **修复**：Dock 智能避让（Intellihide）改用点击穿透透明度实现，避免干扰 DWM 置顶层级。
+- **修复**：完善 Windows 10 系统托盘兼容——Build < 22621 时回退至原生溢出面板（`NotifyIconOverflowWindow`），在外部点击/失焦时主动收起，并修复鼠标停留在 Dock `^` 按钮上时误收起及初始闪现问题。
+- **优化**：开始面板应用选择器改为按 40 项懒加载并限制瞬态图标尺寸（48px）且绕过全局 LRU；`ProcessMemoryTrimmer` 补齐冷却窗口内的延迟内存回收与空闲（≥10s）低开销工作集裁剪。
 
 ### v0.3.7
 - **新增**：全新自绘毛玻璃系统托盘弹窗（`SystemTrayPopupWindow`），通过后台按需扫描 `Shell_TrayWnd` 与 `TopLevelWindowForOverflowXamlIsland` 双 `DesktopWindowContentBridge` 实现零唤醒枚举与多屏/混合 DPI 精准锚定；支持结合 `NotifyIconSettings`、`KnownFolder`、进程元数据与 48 项有界 LRU `IconSnapshot` 解码渲染高清图标，并为百度网盘等动态纯状态 Tooltip（如「同步成功」）补充存在性校验兜底；提供冷启动降级展示与右上角「原生托盘」逃生舱，失焦即异步销毁原生 HWND 与亚克力表面严守 ~20MB 静置内存。
