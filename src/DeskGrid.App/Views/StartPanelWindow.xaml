@@ -15,7 +15,8 @@
         SnapsToDevicePixels="True"
         TextOptions.TextFormattingMode="Ideal"
         TextOptions.TextRenderingMode="Grayscale"
-        PreviewKeyDown="OnPreviewKeyDown">
+        PreviewKeyDown="OnPreviewKeyDown"
+        PreviewMouseLeftButtonDown="OnWindowPreviewMouseLeftButtonDown">
 
     <Window.Resources>
         <ScaleTransform x:Key="SpTilePressScale" ScaleX="0.96" ScaleY="0.96"/>
@@ -131,14 +132,86 @@
             </Setter>
         </Style>
 
-        <!-- Small toggle icon button (remove mode) -->
-        <Style x:Key="SpRemoveModeToggleStyle" TargetType="ToggleButton">
-            <Setter Property="Width" Value="30"/>
-            <Setter Property="Height" Value="30"/>
+        <!-- Toast "undo" action (capsule text button) -->
+        <Style x:Key="SpToastUndoButtonStyle" TargetType="Button">
+            <Setter Property="Height" Value="26"/>
+            <Setter Property="Padding" Value="10,0"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Foreground" Value="{DynamicResource SpToastUndoBrush}"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="13"
+                                Padding="{TemplateBinding Padding}"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SpCardHoverBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.75"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Square footer icon button (add app, manage mode) -->
+        <Style x:Key="SpFooterIconButtonStyle" TargetType="Button">
+            <Setter Property="Width" Value="32"/>
+            <Setter Property="Height" Value="32"/>
             <Setter Property="Background" Value="{DynamicResource SpCardBrush}"/>
             <Setter Property="BorderBrush" Value="{DynamicResource SpCardBorderBrush}"/>
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="Foreground" Value="{DynamicResource SpTextPrimaryBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource SpTextSecondaryBrush}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="8"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SpCardHoverBrush}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource SpTextPrimaryBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource SpChipActiveBorderBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.8"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Small toggle button (manage mode: reveals remove badges on tiles) -->
+        <Style x:Key="SpManageToggleStyle" TargetType="ToggleButton">
+            <Setter Property="Width" Value="32"/>
+            <Setter Property="Height" Value="32"/>
+            <Setter Property="Background" Value="{DynamicResource SpCardBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource SpCardBorderBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Foreground" Value="{DynamicResource SpTextSecondaryBrush}"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
             <Setter Property="Template">
@@ -155,14 +228,18 @@
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SpCardHoverBrush}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource SpTextPrimaryBrush}"/>
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter Property="Foreground" Value="{DynamicResource SpDangerBrush}"/>
-                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SpDangerSoftBrush}"/>
-                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource SpDangerBrush}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource SpTextPrimaryBrush}"/>
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SpChipActiveBrush}"/>
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource SpChipActiveBorderBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource SpChipActiveBorderBrush}"/>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Bd" Property="Opacity" Value="0.78"/>
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.8"/>
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter Property="Opacity" Value="0.4"/>
@@ -207,6 +284,115 @@
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="Bd" Property="Opacity" Value="0.78"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Category pill (root view): quiet glass chip; selected = accent tint + accent border.
+             Tag="Drop" is set while dragging an app over the chip. -->
+        <Style x:Key="SpCategoryChipStyle" TargetType="RadioButton">
+            <Setter Property="Height" Value="32"/>
+            <Setter Property="Padding" Value="14,0"/>
+            <Setter Property="Background" Value="{DynamicResource SpCardBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource SpCardBorderBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Foreground" Value="{DynamicResource SpTextSecondaryBrush}"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <!-- The background pill and the halo are siblings of the text so the click
+                             spring can bounce the pill without ever scaling/distorting the glyphs. -->
+                        <Grid Background="Transparent">
+                            <Border x:Name="Halo"
+                                    CornerRadius="16"
+                                    Margin="-2"
+                                    Background="{DynamicResource SpChipActiveBrush}"
+                                    BorderBrush="{DynamicResource SpChipActiveBorderBrush}"
+                                    BorderThickness="1"
+                                    Opacity="0"
+                                    IsHitTestVisible="False"
+                                    RenderTransformOrigin="0.5,0.5"/>
+                            <Border x:Name="Bd"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="16"
+                                    RenderTransformOrigin="0.5,0.5"
+                                    SnapsToDevicePixels="True"/>
+                            <ContentPresenter HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"
+                                              Margin="{TemplateBinding Padding}"
+                                              RecognizesAccessKey="False"
+                                              TextElement.Foreground="{TemplateBinding Foreground}"/>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SpCardHoverBrush}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource SpTextPrimaryBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SpChipActiveBrush}"/>
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource SpChipActiveBorderBrush}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource SpTextPrimaryBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource SpChipActiveBorderBrush}"/>
+                            </Trigger>
+                            <Trigger Property="Tag" Value="Drag">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource SpChipActiveBorderBrush}"/>
+                            </Trigger>
+                            <Trigger Property="Tag" Value="Drop">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SpChipDropBrush}"/>
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource SpChipDropBrush}"/>
+                                <Setter Property="Foreground" Value="#FFFFFFFF"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.8"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- "New category" capsule trailing the chip row; same height/metrics as the pills -->
+        <Style x:Key="SpCategoryAddStyle" TargetType="Button">
+            <Setter Property="Height" Value="32"/>
+            <Setter Property="Padding" Value="11,0"/>
+            <Setter Property="Background" Value="{DynamicResource SpCardBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource SpCardBorderBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Foreground" Value="{DynamicResource SpTextSecondaryBrush}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="16"
+                                Padding="{TemplateBinding Padding}"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SpCardHoverBrush}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource SpTextPrimaryBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource SpChipActiveBorderBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.8"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -263,6 +449,101 @@
                 </Setter.Value>
             </Setter>
         </Style>
+
+        <!-- Inline app-name editor shown inside a root tile while renaming -->
+        <Style x:Key="SpTileRenameTextBoxStyle" TargetType="TextBox">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Foreground" Value="{DynamicResource SpTextPrimaryBrush}"/>
+            <Setter Property="CaretBrush" Value="{DynamicResource SpTextPrimaryBrush}"/>
+            <Setter Property="SelectionBrush" Value="{DynamicResource SpAccentBrush}"/>
+            <Setter Property="FontSize" Value="10"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="TextAlignment" Value="Center"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TextBox">
+                        <ScrollViewer x:Name="PART_ContentHost"
+                                      Background="Transparent"
+                                      VerticalAlignment="Center"
+                                      Focusable="False"
+                                      HorizontalScrollBarVisibility="Hidden"
+                                      VerticalScrollBarVisibility="Hidden"/>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Inline category-name editor shown inside a chip (replaces its TextBlock while editing) -->
+        <Style x:Key="SpChipEditTextBoxStyle" TargetType="TextBox">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Foreground" Value="{DynamicResource SpTextPrimaryBrush}"/>
+            <Setter Property="CaretBrush" Value="{DynamicResource SpTextPrimaryBrush}"/>
+            <Setter Property="SelectionBrush" Value="{DynamicResource SpAccentBrush}"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="MinWidth" Value="72"/>
+            <Setter Property="MaxWidth" Value="152"/>
+            <Setter Property="MaxLength" Value="12"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TextBox">
+                        <ScrollViewer x:Name="PART_ContentHost"
+                                      Background="Transparent"
+                                      VerticalAlignment="Center"
+                                      Focusable="False"
+                                      HorizontalScrollBarVisibility="Hidden"
+                                      VerticalScrollBarVisibility="Hidden"/>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Row in the all-apps view (standalone app or expandable folder header) -->
+        <Style x:Key="SpAllAppsRowStyle" TargetType="Button">
+            <Setter Property="Height" Value="40"/>
+            <Setter Property="Margin" Value="0,1"/>
+            <Setter Property="Padding" Value="8,0"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Foreground" Value="{DynamicResource SpTextPrimaryBrush}"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="8"
+                                Padding="{TemplateBinding Padding}"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SpCardHoverBrush}"/>
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource SpCardBorderBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.85"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
 
     <Border x:Name="RootBorder"
@@ -315,60 +596,67 @@
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
-                <Grid Grid.Row="0" Margin="4,0,4,10">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock Text="应用"
-                                   FontSize="14"
-                                   FontWeight="SemiBold"
-                                   Foreground="{DynamicResource SpTextPrimaryBrush}"
-                                   VerticalAlignment="Center"/>
-                        <TextBlock x:Name="PinnedCountText"
-                                   FontSize="11.5"
-                                   Typography.NumeralAlignment="Tabular"
-                                   Foreground="{DynamicResource SpTextSecondaryBrush}"
-                                   Margin="10,0,0,1"
-                                   VerticalAlignment="Center"/>
-                    </StackPanel>
-                    <StackPanel Orientation="Horizontal"
-                                HorizontalAlignment="Right"
-                                VerticalAlignment="Center">
-                        <ToggleButton x:Name="RemoveModeButton"
-                                      Style="{StaticResource SpRemoveModeToggleStyle}"
-                                      ToolTip="移除应用"
-                                      Click="OnRemoveModeToggleClick"
-                                      Margin="0,0,6,0">
-                            <TextBlock Text="&#xE738;"
-                                       FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
-                                       FontSize="12"
-                                       HorizontalAlignment="Center"
-                                       VerticalAlignment="Center"
-                                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"/>
-                        </ToggleButton>
-                        <Button x:Name="AddAppButton"
-                                Height="30"
-                                Style="{StaticResource SpFooterButtonStyle}"
-                                ToolTip="添加已安装的应用"
-                                Click="OnAddAppClick">
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <!-- Row 0: category pills. Idle chips are quiet glass pills; the selected one gets
+                     an accent tint + border. The row scrolls horizontally when there are many
+                     categories; the trailing "+" capsule scrolls along with them, while the
+                     all-apps chevron sits outside the scroller so it stays pinned at the far right. -->
+                <Grid Grid.Row="0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <ScrollViewer x:Name="CategoryTabScrollViewer"
+                                  Grid.Column="0"
+                                  Margin="-4,0,0,0"
+                                  Padding="4,5,4,5"
+                                  HorizontalScrollBarVisibility="Hidden"
+                                  VerticalScrollBarVisibility="Disabled"
+                                  PreviewMouseWheel="OnCategoryTabsMouseWheel">
+                        <StackPanel x:Name="CategoryTabPanel"
+                                    Orientation="Horizontal"
+                                    VerticalAlignment="Center">
+                            <!-- Declared here so the capsule exists before the first rebuild; the code
+                                 re-attaches it after every rebuild/reorder so it always trails last. -->
+                            <Button x:Name="AddCategoryButton"
+                                    Style="{StaticResource SpCategoryAddStyle}"
+                                    ToolTip="新建分类"
+                                    Click="OnAddCategoryTabClick">
                                 <TextBlock Text="&#xE710;"
                                            FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
-                                           FontSize="11"
-                                           VerticalAlignment="Center"/>
-                                <TextBlock Text="添加" FontSize="12.5" Margin="7,0,0,0" VerticalAlignment="Center"/>
-                            </StackPanel>
-                        </Button>
-                    </StackPanel>
+                                           FontSize="12"
+                                           HorizontalAlignment="Center"
+                                           VerticalAlignment="Center"
+                                           Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                            </Button>
+                        </StackPanel>
+                    </ScrollViewer>
+                    <Button x:Name="AllAppsButton"
+                            Grid.Column="1"
+                            Style="{StaticResource SpCategoryAddStyle}"
+                            Margin="8,0,0,0"
+                            VerticalAlignment="Center"
+                            ToolTip="所有应用"
+                            Click="OnAllAppsClick">
+                        <TextBlock Text="&#xE76C;"
+                                   FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                   FontSize="12"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center"
+                                   Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                    </Button>
                 </Grid>
 
+                <!-- Row 1: app grid, directly on the glass surface so the icons stay the focus -->
                 <ScrollViewer x:Name="RootScrollViewer"
                               Grid.Row="1"
+                              Margin="0,10,0,0"
                               VerticalScrollBarVisibility="Auto"
                               HorizontalScrollBarVisibility="Disabled"
                               Padding="0,0,6,0">
                     <StackPanel>
-                        <WrapPanel x:Name="PinnedPanel"/>
+                        <WrapPanel x:Name="PinnedPanel" Margin="6,4,4,4"/>
                         <TextBlock x:Name="EmptyHint"
-                                   Text="还没有应用。点击右上角「添加」选择已安装的应用或浏览文件，也可以用鼠标拖动图标调整顺序。"
+                                   Text="还没有应用。点击下方 ＋ 按钮选择已安装的应用或浏览文件，也可以用鼠标拖动图标调整顺序。"
                                    FontSize="12.5"
                                    Foreground="{DynamicResource SpTextSecondaryBrush}"
                                    TextWrapping="Wrap"
@@ -378,26 +666,57 @@
                     </StackPanel>
                 </ScrollViewer>
 
+                <!-- Capsule toast lives on the outer content grid so it can float above any view. -->
                 <Border Grid.Row="2"
                         BorderBrush="{DynamicResource SpBorderBrush}"
                         BorderThickness="0,1,0,0"
                         Padding="2,10,2,0">
                     <Grid>
-                        <Button x:Name="RunButton"
-                                HorizontalAlignment="Left"
-                                Style="{StaticResource SpFooterButtonStyle}"
-                                ToolTip="打开 Windows“运行”对话框 (Win+R)"
-                                Click="OnRunClick">
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock Text="&#xE768;"
+                        <StackPanel Orientation="Horizontal"
+                                    HorizontalAlignment="Left"
+                                    VerticalAlignment="Center">
+                            <Button x:Name="AddAppButton"
+                                    Style="{StaticResource SpFooterIconButtonStyle}"
+                                    ToolTip="添加已安装的应用"
+                                    Click="OnAddAppClick">
+                                <TextBlock Text="&#xE710;"
                                            FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
                                            FontSize="12"
-                                           VerticalAlignment="Center"/>
-                                <TextBlock Text="运行" FontSize="12.5" Margin="8,0,0,0" VerticalAlignment="Center"/>
-                            </StackPanel>
-                        </Button>
+                                           HorizontalAlignment="Center"
+                                           VerticalAlignment="Center"
+                                           Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                            </Button>
+                            <ToggleButton x:Name="RemoveModeButton"
+                                          Style="{StaticResource SpManageToggleStyle}"
+                                          ToolTip="管理应用"
+                                          Margin="8,0,0,0"
+                                          Click="OnRemoveModeToggleClick">
+                                <TextBlock Text="&#xE70F;"
+                                           FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                           FontSize="12"
+                                           HorizontalAlignment="Center"
+                                           VerticalAlignment="Center"
+                                           Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"/>
+                            </ToggleButton>
+                        </StackPanel>
 
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <Button x:Name="RunButton"
+                                    Style="{StaticResource SpIconButtonStyle}"
+                                    ToolTip="打开 Windows“运行”对话框 (Win+R)"
+                                    Click="OnRunClick">
+                                <TextBlock Text="&#xE768;"
+                                           FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                           FontSize="14"/>
+                            </Button>
+                            <Button x:Name="SystemSettingsButton"
+                                    Style="{StaticResource SpIconButtonStyle}"
+                                    ToolTip="系统设置"
+                                    Click="OnSystemSettingsClick">
+                                <TextBlock Text="&#xE713;"
+                                           FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                           FontSize="14"/>
+                            </Button>
                             <Button x:Name="LockButton"
                                     Style="{StaticResource SpIconButtonStyle}"
                                     ToolTip="锁定屏幕"
@@ -533,6 +852,93 @@
                     </Grid>
                 </Border>
             </Grid>
+
+            <!-- ================= All-apps view (read-only, grouped like the Windows Start menu) ================= -->
+            <Grid x:Name="AllAppsView" Grid.Row="1" Margin="0,14,0,0" Visibility="Collapsed">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <Grid Grid.Row="0" Margin="0,0,4,10">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="AllAppsBackButton"
+                                Style="{StaticResource SpIconButtonStyle}"
+                                Margin="-6,0,4,0"
+                                ToolTip="返回"
+                                Click="OnAllAppsBackClick">
+                            <TextBlock Text="&#xE72B;"
+                                       FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                       FontSize="13"/>
+                        </Button>
+                        <TextBlock Text="所有应用"
+                                   FontSize="14"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource SpTextPrimaryBrush}"
+                                   VerticalAlignment="Center"/>
+                        <TextBlock x:Name="AllAppsCountText"
+                                   FontSize="11.5"
+                                   Typography.NumeralAlignment="Tabular"
+                                   Foreground="{DynamicResource SpTextSecondaryBrush}"
+                                   Margin="10,0,0,1"
+                                   VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Grid>
+
+                <ScrollViewer x:Name="AllAppsScrollViewer"
+                              Grid.Row="1"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled"
+                              Padding="0,0,6,0"
+                              ScrollChanged="OnAllAppsScrollChanged">
+                    <StackPanel>
+                        <StackPanel x:Name="AllAppsPanel"/>
+                        <TextBlock x:Name="AllAppsEmptyHint"
+                                   Text="正在读取所有应用..."
+                                   FontSize="12.5"
+                                   Foreground="{DynamicResource SpTextSecondaryBrush}"
+                                   TextWrapping="Wrap"
+                                   TextAlignment="Center"
+                                   Margin="24,42,24,0"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </Grid>
+
+            <!-- Capsule toast floating above the footer in any view: "已删除「xxx」 · 撤销" /
+                 "已添加到开始菜单" (auto-dismisses). -->
+            <Border x:Name="CategoryToast"
+                    Grid.Row="1"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Bottom"
+                    Margin="0,0,0,50"
+                    Height="36"
+                    CornerRadius="18"
+                    Padding="16,0,6,0"
+                    Background="{DynamicResource SpToastBrush}"
+                    BorderBrush="{DynamicResource SpToastBorderBrush}"
+                    BorderThickness="1"
+                    SnapsToDevicePixels="True"
+                    Visibility="Collapsed"
+                    Opacity="0"
+                    RenderTransformOrigin="0.5,1">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock x:Name="CategoryToastText"
+                               FontSize="12.5"
+                               VerticalAlignment="Center"
+                               Foreground="{DynamicResource SpTextPrimaryBrush}"/>
+                    <TextBlock x:Name="CategoryToastSeparator"
+                               Text="·"
+                               FontSize="12.5"
+                               Margin="8,0,2,0"
+                               VerticalAlignment="Center"
+                               Foreground="{DynamicResource SpTextSecondaryBrush}"/>
+                    <Button x:Name="CategoryToastUndoButton"
+                            Content="撤销"
+                            Style="{StaticResource SpToastUndoButtonStyle}"
+                            ToolTip="恢复已删除的分类"
+                            Click="OnCategoryToastUndoClick"/>
+                </StackPanel>
+            </Border>
         </Grid>
     </Border>
 </Window>

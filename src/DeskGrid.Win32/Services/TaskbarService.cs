@@ -48,6 +48,7 @@ public sealed class TaskbarService : ITaskbarService
     private bool _isHiddenByApp;
     private bool _isTemporaryPeekActive;
     private bool _disposed;
+    private int _exitRestoreRequested;
 
     public bool IsHiddenByApp => _isHiddenByApp;
     public bool IsTemporaryPeekActive => _isTemporaryPeekActive;
@@ -117,7 +118,7 @@ public sealed class TaskbarService : ITaskbarService
     {
         lock (_lock)
         {
-            if (_disposed)
+            if (_disposed || Volatile.Read(ref _exitRestoreRequested) != 0)
                 return;
 
             if (!_isHiddenByApp)
@@ -249,6 +250,24 @@ public sealed class TaskbarService : ITaskbarService
         }
     }
 
+    /// <summary>
+    /// Called on the UI thread when the app starts exiting: stops the enforcement timer and
+    /// prevents any further hide passes WITHOUT touching <see cref="_lock"/> or Explorer, so
+    /// shutdown can never block on a timer callback that is mid-SetWindowPos.
+    /// </summary>
+    public void RequestExitRestore()
+    {
+        Interlocked.Exchange(ref _exitRestoreRequested, 1);
+        try
+        {
+            _enforceHiddenTimer?.Change(Timeout.Infinite, Timeout.Infinite);
+        }
+        catch
+        {
+            // Ignore timer races during shutdown
+        }
+    }
+
     private void RestoreTaskbarLocked(bool forceAppBarRestore, bool asyncBroadcast)
     {
         StopEnforceTimerLocked();
@@ -284,7 +303,8 @@ public sealed class TaskbarService : ITaskbarService
     {
         lock (_lock)
         {
-            if (!_isHiddenByApp || _isTemporaryPeekActive || _disposed)
+            if (!_isHiddenByApp || _isTemporaryPeekActive || _disposed ||
+                Volatile.Read(ref _exitRestoreRequested) != 0)
                 return;
 
             // Win11 24H2/25H2 Explorer XAML taskbar can transiently re-show on notification badge/red-dot updates.

@@ -178,14 +178,22 @@ public sealed class NativeTrayIcon : IDisposable
     {
         if (!_added || _messageWindow is null) return;
 
+        RemoveIconForWindow(_messageWindow.Handle);
+        _added = false;
+    }
+
+    private static void RemoveIconForWindow(nint hwnd)
+    {
+        if (hwnd == 0)
+            return;
+
         var data = new NativeMethods.NOTIFYICONDATA
         {
             cbSize = (uint)Marshal.SizeOf<NativeMethods.NOTIFYICONDATA>(),
-            hWnd = _messageWindow.Handle,
+            hWnd = hwnd,
             uID = TrayIconId
         };
         NativeMethods.Shell_NotifyIcon(NativeMethods.NIM_DELETE, ref data);
-        _added = false;
     }
 
     private nint WndProc(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
@@ -220,7 +228,24 @@ public sealed class NativeTrayIcon : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        Remove();
+
+        // Shell_NotifyIcon(NIM_DELETE) is a synchronous call into Explorer. Run it on the
+        // thread pool and only wait briefly so a hung Explorer can never freeze shutdown.
+        var hwnd = _messageWindow?.Handle ?? 0;
+        if (_added && hwnd != 0)
+        {
+            _added = false;
+            try
+            {
+                var removeTask = System.Threading.Tasks.Task.Run(() => RemoveIconForWindow(hwnd));
+                removeTask.Wait(300);
+            }
+            catch
+            {
+                // Best-effort tray icon removal
+            }
+        }
+
         ReleaseOwnedIcon();
         _messageWindow?.RemoveHook(WndProc);
         _messageWindow?.Dispose();
