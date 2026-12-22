@@ -241,6 +241,35 @@ public sealed class ConfigService
             if (string.IsNullOrWhiteSpace(item.AppKey))
                 item.AppKey = DockManager.NormalizeAppKey(item.TargetPath);
         }
+
+        // Start menu categories: tolerate legacy configs missing the field, drop unnamed
+        // entries, deduplicate ids, clamp the count, and reset orphaned item references.
+        config.StartMenu.Categories ??= [];
+        var seenCategoryIds = new HashSet<string>(StringComparer.Ordinal);
+        var cleanCategories = new List<StartMenuCategory>();
+        foreach (var category in config.StartMenu.Categories)
+        {
+            if (category is null || string.IsNullOrWhiteSpace(category.Name) ||
+                cleanCategories.Count >= StartMenuConfig.MaxCategoryCount)
+                continue;
+            category.Name = category.Name.Trim();
+            if (category.Name.Length > StartMenuManager.MaxCategoryNameLength)
+                category.Name = category.Name[..StartMenuManager.MaxCategoryNameLength];
+            if (string.IsNullOrWhiteSpace(category.Id))
+                category.Id = Guid.NewGuid().ToString("N");
+            if (!seenCategoryIds.Add(category.Id))
+                continue;
+            cleanCategories.Add(category);
+        }
+        config.StartMenu.Categories = cleanCategories;
+
+        var validCategoryIds = seenCategoryIds;
+        foreach (var item in config.StartMenu.Items)
+        {
+            if (string.IsNullOrWhiteSpace(item.CategoryId) || !validCategoryIds.Contains(item.CategoryId))
+                item.CategoryId = null;
+        }
+
         config.Boxes ??= [];
 
         // Smooth visual migration from Schema v1 (heavy 0.78 opacity) to v2 (Liquid Glass 0.35 + golden 340x260 layout)

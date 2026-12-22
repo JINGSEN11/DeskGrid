@@ -97,21 +97,29 @@ public sealed class TrayIconController : IDisposable
 
         var menu = ThemePalette.CreateThemedContextMenu();
         menu.Placement = PlacementMode.MousePoint;
-        if (anchorScreenPx.HasValue)
+        nint popupHwnd = 0;
+        menu.Opened += (_, _) =>
         {
-            var anchor = anchorScreenPx.Value;
-            menu.Opened += (_, _) =>
+            if (PresentationSource.FromVisual(menu) is HwndSource source && source.Handle != 0)
             {
-                if (PresentationSource.FromVisual(menu) is HwndSource source && source.Handle != 0)
+                popupHwnd = source.Handle;
+                if (anchorScreenPx.HasValue)
                 {
+                    var anchor = anchorScreenPx.Value;
                     CustomSystemTrayService.PositionOwnPopupMenuAt(source.Handle, anchor.X, anchor.Y);
                 }
-            };
-        }
+            }
+        };
+        var exitPending = false;
         menu.Closed += (_, _) =>
         {
             if (ReferenceEquals(_activeContextMenu, menu))
                 _activeContextMenu = null;
+            if (exitPending)
+            {
+                exitPending = false;
+                _onExit();
+            }
         };
 
         var newBoxMi = new MenuItem { Header = "新建桌面盒子..." };
@@ -178,8 +186,12 @@ public sealed class TrayIconController : IDisposable
         var exitMi = new MenuItem { Header = "安全退出 DeskGrid" };
         exitMi.Click += (_, _) =>
         {
+            // Exit only after the popup has actually closed (Closed event), otherwise the
+            // tray menu HwndSource can outlive the shutdown and linger on screen. Hide the
+            // popup HWND synchronously first so it vanishes immediately even if OnExit blocks.
+            exitPending = true;
+            SystemShellActionService.HideWindowImmediately(popupHwnd);
             menu.IsOpen = false;
-            _onExit();
         };
         menu.Items.Add(exitMi);
 

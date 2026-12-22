@@ -83,6 +83,8 @@ public partial class App : Application
     private bool _isAutostartLaunch;
     private bool _backgroundMonitorsStarted;
     private bool _firstRunPromptShown;
+    private int _shutdownRequested;
+    private Task? _exitRestoreTask;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -121,10 +123,24 @@ public partial class App : Application
         // Safety: recover taskbar if a previous run terminated abnormally
         _taskbarService.RecoverFromCrashIfNeeded();
 
-        AppDomain.CurrentDomain.ProcessExit += (_, _) => SafeRestoreSystemState();
+        AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+        {
+            try
+            {
+                // Bounded wait only: a hung Explorer must never keep the process alive.
+                var restoreTask = _exitRestoreTask ?? Task.Run(RestoreSystemStateCore);
+                restoreTask.Wait(400);
+            }
+            catch
+            {
+                // Best-effort restore on process exit
+            }
+        };
         DispatcherUnhandledException += (_, args) =>
         {
-            SafeRestoreSystemState();
+            try { StopBackgroundServicesBeforeExit(requestTaskbarExitRestore: false); } catch { }
+            // Explorer restore calls have no timeout; run them off the UI thread.
+            _ = Task.Run(RestoreSystemStateCore);
             LogError("DispatcherUnhandledException", args.Exception);
             MessageBox.Show($"DeskGrid 遇到意外错误并已保护系统状态：{args.Exception.Message}", "DeskGrid", MessageBoxButton.OK, MessageBoxImage.Error);
             args.Handled = true;
@@ -780,7 +796,9 @@ public partial class App : Application
                 hwnd => _windowTracker.UnregisterExcludedWindow(hwnd),
                 onDeactivatedUtc: utc => _lastStartPanelDeactivatedUtc = utc,
                 onDismissed: OnStartPanelDismissed,
-                requestMemoryTrim: RequestMemoryTrim);
+                requestMemoryTrim: RequestMemoryTrim,
+                pinToDock: (targetPath, displayName, resolved) =>
+                    _dockManager.PinItem(targetPath, displayName, resolved));
             sp.Closed += (_, _) =>
             {
                 if (ReferenceEquals(_startPanelWindow, sp))
@@ -2193,104 +2211,154 @@ public partial class App : Application
         RepositionAllDocks();
     }
 
-    private void SafeRestoreSystemState()
+    /// <summary>
+    /// Fast, UI-thread-safe teardown of timers/hooks/guards. Deliberately performs NO
+    /// cross-process Explorer calls and takes no locks shared with background timer callbacks,
+    /// so it can never stall on a busy or hung shell.
+    /// </summary>
+    private void StopBackgroundServicesBeforeExit(bool requestTaskbarExitRestore)
     {
-        // Safety red line: always restore native taskbar and desktop icons on exit,
-        // WITHOUT overwriting _config.HideNativeDesktopIcons so user preference persists next launch.
         try { CancelStartMenuTaskbarGuard(); } catch { }
         try { StopStartMenuTaskbarWatch(); } catch { }
         try { _trayRecoveryCoordinator?.CancelPendingRecovery(); } catch { }
         try { CancelPendingTrayRecoveryTimers(); } catch { }
         try { StopTrayPeekMonitor(); } catch { }
         try { CancelNativeIconRestoreLoop(); } catch { }
+        if (requestTaskbarExitRestore)
+        {
+            try { _taskbarService?.RequestExitRestore(); } catch { }
+        }
+    }
+
+    /// <summary>
+    /// Blocking Explorer/Win32 restore (native taskbar + desktop icons). Must ONLY run on a
+    /// background thread: SHAppBarMessage / ShowWindow / SetWindowPos are synchronous calls
+    /// into Explorer with no timeout and previously could freeze the UI thread during exit.
+    /// </summary>
+    private void RestoreSystemStateCore()
+    {
+        // Safety red line: always restore native taskbar and desktop icons on exit,
+        // WITHOUT overwriting _config.HideNativeDesktopIcons so user preference persists next launch.
         try { _taskbarService?.RestoreIfHidden(); } catch { }
         try { _nativeIcons?.SetIconsVisible(true); } catch { }
     }
 
+    private Task EnsureExitRestoreStarted() =>
+        _exitRestoreTask ??= Task.Run(RestoreSystemStateCore);
+
     private void ShutdownSafely()
     {
-        SafeRestoreSystemState();
+        if (Interlocked.Exchange(ref _shutdownRequested, 1) != 0)
+            return;
+
+        StopBackgroundServicesBeforeExit(requestTaskbarExitRestore: true);
+        // Restore the taskbar on a background thread while WPF closes the windows; the UI
+        // thread never waits on Explorer here, so the exit can no longer freeze on screen.
+        _ = EnsureExitRestoreStarted();
         Shutdown();
     }
 
     protected override void OnExit(ExitEventArgs e)
     {
-        SafeRestoreSystemState();
-        if (_displaySettingsSubscribed)
+        try
         {
-            SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
-            _displaySettingsSubscribed = false;
-        }
+            StopBackgroundServicesBeforeExit(requestTaskbarExitRestore: true);
 
-        if (_followMouseTimer is not null)
+            if (_displaySettingsSubscribed)
+            {
+                try { SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged; } catch { }
+                _displaySettingsSubscribed = false;
+            }
+
+            if (_followMouseTimer is not null)
+            {
+                try { _followMouseTimer.Stop(); } catch { }
+                try { _followMouseTimer.Tick -= OnFollowMouseTimerTick; } catch { }
+                _followMouseTimer = null;
+            }
+
+            if (_edgeRevealTimer is not null)
+            {
+                try { _edgeRevealTimer.Stop(); } catch { }
+                try { _edgeRevealTimer.Tick -= OnEdgeRevealTimerTick; } catch { }
+                _edgeRevealTimer = null;
+            }
+
+            if (_trayPeekMonitorTimer is not null)
+            {
+                try { _trayPeekMonitorTimer.Stop(); } catch { }
+                try { _trayPeekMonitorTimer.Tick -= OnTrayPeekMonitorTimerTick; } catch { }
+                _trayPeekMonitorTimer = null;
+            }
+
+            if (_startMenuWatchTimer is not null)
+            {
+                try { _startMenuWatchTimer.Stop(); } catch { }
+                try { _startMenuWatchTimer.Tick -= OnStartMenuWatchTimerTick; } catch { }
+                _startMenuWatchTimer = null;
+            }
+
+            if (_idleMemoryTrimTimer is not null)
+            {
+                try { _idleMemoryTrimTimer.Stop(); } catch { }
+                try { _idleMemoryTrimTimer.Tick -= OnIdleMemoryTrimTimerTick; } catch { }
+                _idleMemoryTrimTimer = null;
+            }
+
+            try { DetachManagers(); } catch { }
+            try { _desktopWatcher.DesktopItemDetected -= OnDesktopItemDetected; } catch { }
+            try { _windowTracker.WindowsChanged -= OnWindowTrackerWindowsChanged; } catch { }
+            try { _fullscreenMonitor.FullscreenMonitorsChanged -= OnFullscreenMonitorsChanged; } catch { }
+            try { _desktopHost.EmptyDesktopDoubleClicked -= OnEmptyDesktopDoubleClicked; } catch { }
+
+            try { CloseAndClearAllDockWindows(); } catch { }
+            foreach (var boxWin in _boxWindows.Values.ToList())
+            {
+                try { boxWin.Close(); } catch { }
+            }
+            _boxWindows.Clear();
+
+            try { _controlCenterWindow?.ClosePermanently(); } catch { }
+            _controlCenterWindow = null;
+            try { _startPanelWindow?.ClosePermanently(); } catch { }
+            _startPanelWindow = null;
+            try { _systemTrayPopupWindow?.ClosePermanently(); } catch { }
+            _systemTrayPopupWindow = null;
+            try { _activeToast?.Close(); } catch { }
+            _activeToast = null;
+
+            TryDispose(_desktopWatcher);
+            TryDispose(_trayController);
+            TryDispose(_startMenuForegroundWatcher);
+            TryDispose(_customSystemTrayService);
+            TryDispose(_systemTrayService);
+            TryDispose(_desktopHost);
+            TryDispose(_fullscreenMonitor);
+            TryDispose(_windowTracker);
+            TryDispose(_shellService);
+            TryDispose(_boxManager);
+            TryDispose(_memoryTrimmer);
+            TryDispose(_singleInstanceMutex);
+            // _taskbarService is intentionally not disposed on the UI thread (its Dispose/restore
+            // calls into Explorer); the background exit restore already handled it.
+        }
+        catch
         {
-            _followMouseTimer.Stop();
-            _followMouseTimer.Tick -= OnFollowMouseTimerTick;
-            _followMouseTimer = null;
+            // Never let teardown exceptions abort application exit
         }
-
-        if (_edgeRevealTimer is not null)
+        finally
         {
-            _edgeRevealTimer.Stop();
-            _edgeRevealTimer.Tick -= OnEdgeRevealTimerTick;
-            _edgeRevealTimer = null;
+            // Wait (bounded) for the background taskbar restore after windows are already closed;
+            // if Explorer is hung, exit anyway and leave taskbar_hidden.flag for next-start recovery.
+            try { EnsureExitRestoreStarted().Wait(1200); } catch { }
+            try { base.OnExit(e); } catch { }
         }
+    }
 
-        if (_trayPeekMonitorTimer is not null)
-        {
-            _trayPeekMonitorTimer.Stop();
-            _trayPeekMonitorTimer.Tick -= OnTrayPeekMonitorTimerTick;
-            _trayPeekMonitorTimer = null;
-        }
-
-        if (_startMenuWatchTimer is not null)
-        {
-            _startMenuWatchTimer.Stop();
-            _startMenuWatchTimer.Tick -= OnStartMenuWatchTimerTick;
-            _startMenuWatchTimer = null;
-        }
-
-        if (_idleMemoryTrimTimer is not null)
-        {
-            _idleMemoryTrimTimer.Stop();
-            _idleMemoryTrimTimer.Tick -= OnIdleMemoryTrimTimerTick;
-            _idleMemoryTrimTimer = null;
-        }
-
-        DetachManagers();
-        _desktopWatcher.DesktopItemDetected -= OnDesktopItemDetected;
-        _windowTracker.WindowsChanged -= OnWindowTrackerWindowsChanged;
-        _fullscreenMonitor.FullscreenMonitorsChanged -= OnFullscreenMonitorsChanged;
-        _desktopHost.EmptyDesktopDoubleClicked -= OnEmptyDesktopDoubleClicked;
-
-        CloseAndClearAllDockWindows();
-        foreach (var boxWin in _boxWindows.Values.ToList())
-        {
-            try { boxWin.Close(); } catch { }
-        }
-        _boxWindows.Clear();
-
-        try { _controlCenterWindow?.ClosePermanently(); } catch { }
-        _controlCenterWindow = null;
-        try { _startPanelWindow?.ClosePermanently(); } catch { }
-        _startPanelWindow = null;
-        try { _systemTrayPopupWindow?.ClosePermanently(); } catch { }
-        _systemTrayPopupWindow = null;
-        try { _activeToast?.Close(); } catch { }
-        _activeToast = null;
-        _desktopWatcher.Dispose();
-        _trayController?.Dispose();
-        _startMenuForegroundWatcher.Dispose();
-        _customSystemTrayService?.Dispose();
-        _systemTrayService.Dispose();
-        _desktopHost.Dispose();
-        _fullscreenMonitor.Dispose();
-        _windowTracker.Dispose();
-        _shellService.Dispose();
-        _boxManager?.Dispose();
-        _taskbarService?.Dispose();
-        _memoryTrimmer.Dispose();
-        _singleInstanceMutex?.Dispose();
-        base.OnExit(e);
+    private static void TryDispose(IDisposable? disposable)
+    {
+        if (disposable is null)
+            return;
+        try { disposable.Dispose(); } catch { }
     }
 }
