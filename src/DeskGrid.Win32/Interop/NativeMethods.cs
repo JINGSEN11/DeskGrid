@@ -116,6 +116,7 @@ internal static partial class NativeMethods
     public const int ASFW_ANY = -1;
 
     public const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
+    public const int DWMWA_EXCLUDED_FROM_PEEK = 12;
     public const int DWMWA_CLOAKED = 14;
     public const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
     public const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;

@@ -20,19 +20,20 @@ public enum DockSlotPreviewClickActionKind
 {
     ExecuteStandardClickAndDismissPreview,
     OpenOrSwitchPreviewImmediately,
-    CollapseActivePreview
+    CollapseActivePreview,
+    DismissHoverPreviewAndActivatePrimary
 }
 
 /// <summary>
 /// Pure timing and interaction policy for Dock hover window-preview popups:
-/// - 300ms hover debounce when opening from idle
+/// - 400ms hover debounce when opening from idle (matches Windows' ~400ms taskbar thumbnail hover delay)
 /// - 75ms fast switch when sliding horizontally across running apps while a preview is open
 /// - 180ms grace period on leave so the pointer can cross the gap between Dock and preview popup
 /// - Plain-text tooltip suppression for running apps (both single-window and multi-window)
 /// </summary>
 public static class DockPreviewHoverPolicy
 {
-    public const int HoverOpenDelayMs = 300;
+    public const int HoverOpenDelayMs = 400;
     public const int HoverSwitchDelayMs = 75;
     public const int HoverCloseGraceDelayMs = 180;
 
@@ -129,7 +130,8 @@ public static class DockPreviewHoverPolicy
 
     public static DockSlotPreviewClickActionKind DecideClickPreviewAction(
         DockSlotItem slot,
-        string? activePopupSlotId)
+        string? activePopupSlotId,
+        bool activePopupOpenedByClick = false)
     {
         var standardDecision = DockManager.DecideClickAction(slot);
         if (standardDecision.Action != DockClickActionKind.ShowWindowListPopup)
@@ -138,7 +140,11 @@ public static class DockPreviewHoverPolicy
         if (!string.IsNullOrEmpty(activePopupSlotId) &&
             string.Equals(activePopupSlotId, slot.Id, StringComparison.Ordinal))
         {
-            return DockSlotPreviewClickActionKind.CollapseActivePreview;
+            // Only a preview the user explicitly opened by clicking should toggle closed on the next click.
+            // A hover-opened preview must not swallow the click: activate/minimize the app as a normal click would.
+            return activePopupOpenedByClick
+                ? DockSlotPreviewClickActionKind.CollapseActivePreview
+                : DockSlotPreviewClickActionKind.DismissHoverPreviewAndActivatePrimary;
         }
 
         return DockSlotPreviewClickActionKind.OpenOrSwitchPreviewImmediately;

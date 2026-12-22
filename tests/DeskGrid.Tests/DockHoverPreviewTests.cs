@@ -91,7 +91,7 @@ public sealed class DockHoverPreviewTests
         // Timing constants stay within required UX envelopes
         var switchDelayMs = DockPreviewHoverPolicy.HoverSwitchDelayMs;
         var closeGraceMs = DockPreviewHoverPolicy.HoverCloseGraceDelayMs;
-        AssertEx.Equal(300, DockPreviewHoverPolicy.HoverOpenDelayMs);
+        AssertEx.Equal(400, DockPreviewHoverPolicy.HoverOpenDelayMs);
         AssertEx.True(switchDelayMs is >= 50 and <= 100);
         AssertEx.True(closeGraceMs is >= 150 and <= 200);
 
@@ -109,14 +109,14 @@ public sealed class DockHoverPreviewTests
         AssertEx.True(DockPreviewHoverPolicy.CanShowHoverPreview(singleRunning));
         AssertEx.True(DockPreviewHoverPolicy.CanShowHoverPreview(multiRunning));
 
-        // 1. Entering a running app when no popup is open -> 300ms debounce
+        // 1. Entering a running app when no popup is open -> 400ms debounce (matches Windows taskbar hover delay)
         var initialEnter = DockPreviewHoverPolicy.DecideHoverEnter(
             singleRunning,
             activePopupSlotId: null,
             suppressedHoverSlotId: null,
             isBlockedByOverlayOrDrag: false);
         AssertEx.Equal(DockHoverEnterActionKind.ScheduleOpen, initialEnter.Action);
-        AssertEx.Equal(300, initialEnter.DelayMs);
+        AssertEx.Equal(400, initialEnter.DelayMs);
         AssertEx.False(initialEnter.CancelCloseTimer);
 
         // 2. Sliding horizontally to another running app while a preview is open -> fast 50~100ms switch
@@ -204,7 +204,8 @@ public sealed class DockHoverPreviewTests
             DockPreviewHoverPolicy.DecideClickPreviewAction(singleInactive, activePopupSlotId: singleInactive.Id));
         AssertEx.Equal(DockClickActionKind.ActivateWindow, DockManager.DecideClickAction(singleInactive).Action);
 
-        // Multi-window click toggles immediate expand / collapse
+        // Multi-window click toggles immediate expand / collapse only for a click-opened preview;
+        // a hover-opened preview must not swallow the click (it activates the primary window instead)
         AssertEx.Equal(
             DockSlotPreviewClickActionKind.OpenOrSwitchPreviewImmediately,
             DockPreviewHoverPolicy.DecideClickPreviewAction(multiApp, activePopupSlotId: null));
@@ -213,7 +214,28 @@ public sealed class DockHoverPreviewTests
             DockPreviewHoverPolicy.DecideClickPreviewAction(multiApp, activePopupSlotId: singleActive.Id));
         AssertEx.Equal(
             DockSlotPreviewClickActionKind.CollapseActivePreview,
-            DockPreviewHoverPolicy.DecideClickPreviewAction(multiApp, activePopupSlotId: multiApp.Id));
+            DockPreviewHoverPolicy.DecideClickPreviewAction(multiApp, activePopupSlotId: multiApp.Id, activePopupOpenedByClick: true));
+        AssertEx.Equal(
+            DockSlotPreviewClickActionKind.OpenOrSwitchPreviewImmediately,
+            DockPreviewHoverPolicy.DecideClickPreviewAction(multiApp, activePopupSlotId: singleActive.Id, activePopupOpenedByClick: false));
+        AssertEx.Equal(
+            DockSlotPreviewClickActionKind.DismissHoverPreviewAndActivatePrimary,
+            DockPreviewHoverPolicy.DecideClickPreviewAction(multiApp, activePopupSlotId: multiApp.Id, activePopupOpenedByClick: false));
+
+        // Primary-window click semantics for multi-window apps (foreground window minimizes; otherwise activate first non-minimized)
+        var multiActive = CreateSlot("browser", windowCount: 3, firstActive: true);
+        var primaryMinimize = DockManager.DecidePrimaryWindowAction(multiActive);
+        AssertEx.Equal(DockClickActionKind.MinimizeWindow, primaryMinimize.Action);
+        AssertEx.Equal((nint)1000, primaryMinimize.WindowHandle);
+
+        var primaryActivate = DockManager.DecidePrimaryWindowAction(multiApp);
+        AssertEx.Equal(DockClickActionKind.ActivateWindow, primaryActivate.Action);
+        AssertEx.Equal((nint)1000, primaryActivate.WindowHandle);
+
+        var firstMinimized = CreateSlot("editor", windowCount: 2, firstActive: false, firstMinimized: true);
+        var primaryMinimized = DockManager.DecidePrimaryWindowAction(firstMinimized);
+        AssertEx.Equal(DockClickActionKind.ActivateWindow, primaryMinimized.Action);
+        AssertEx.Equal((nint)1001, primaryMinimized.WindowHandle);
 
         // Global mouse-down must NOT prematurely dismiss when clicking the active anchor tile itself
         var popupBounds = new PhysicalRect(200, 700, 600, 860);

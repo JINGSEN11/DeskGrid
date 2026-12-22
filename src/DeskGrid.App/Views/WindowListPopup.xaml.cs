@@ -73,6 +73,9 @@ public partial class WindowListPopup : Window
 
     public event EventHandler? PointerEntered;
     public event EventHandler? PointerLeft;
+    public event EventHandler<nint>? ThumbnailPeekStarted;
+    public event EventHandler? ThumbnailPeekEnded;
+    public event EventHandler? ThumbnailPeekCanceled;
 
     public bool IsPointerOverPopup => !_closing && IsVisible && IsMouseOver;
     public int ActiveThumbnailCount => _thumbnailService.ActiveThumbnailCount;
@@ -114,7 +117,10 @@ public partial class WindowListPopup : Window
         MouseLeave += (_, _) =>
         {
             if (!_closing)
+            {
+                RaiseThumbnailPeekCanceled();
                 PointerLeft?.Invoke(this, EventArgs.Empty);
+            }
         };
         Closing += OnPopupClosing;
     }
@@ -384,6 +390,7 @@ public partial class WindowListPopup : Window
         {
             e.Handled = true;
             pointerPressedOnCard = false;
+            RaiseThumbnailPeekCanceled();
             HandleCloseWindowClicked(win.Handle, entry);
         };
 
@@ -392,6 +399,7 @@ public partial class WindowListPopup : Window
             card.Background = win.IsActive ? CardActiveHoverBackgroundBrush : CardHoverBackgroundBrush;
             card.BorderBrush = win.IsActive ? CardActiveHoverBorderBrush : CardHoverBorderBrush;
             AnimateCardScale(entry, CardHoverScale);
+            RaiseThumbnailPeekStarted(win.Handle);
         };
 
         card.MouseLeave += (_, _) =>
@@ -400,11 +408,13 @@ public partial class WindowListPopup : Window
             card.Background = win.IsActive ? CardActiveBackgroundBrush : CardBackgroundBrush;
             card.BorderBrush = win.IsActive ? CardActiveBorderBrush : CardBorderBrush;
             AnimateCardScale(entry, 1.0);
+            RaiseThumbnailPeekEnded();
         };
 
         card.MouseLeftButtonDown += (_, _) =>
         {
             pointerPressedOnCard = !closeBtn.IsMouseOver;
+            RaiseThumbnailPeekCanceled();
         };
 
         card.MouseLeftButtonUp += (_, _) =>
@@ -485,6 +495,7 @@ public partial class WindowListPopup : Window
         {
             e.Handled = true;
             pointerPressedOnRow = false;
+            RaiseThumbnailPeekCanceled();
             HandleCloseWindowClicked(win.Handle, thumbnailEntry: null, compactRow: row);
         };
 
@@ -492,16 +503,19 @@ public partial class WindowListPopup : Window
         {
             if (!win.IsActive)
                 row.Background = HoverRowBrush;
+            RaiseThumbnailPeekStarted(win.Handle);
         };
         row.MouseLeave += (_, _) =>
         {
             pointerPressedOnRow = false;
             if (!win.IsActive)
                 row.Background = Brushes.Transparent;
+            RaiseThumbnailPeekEnded();
         };
         row.MouseLeftButtonDown += (_, _) =>
         {
             pointerPressedOnRow = !closeBtn.IsMouseOver;
+            RaiseThumbnailPeekCanceled();
         };
         row.MouseLeftButtonUp += (_, _) =>
         {
@@ -561,6 +575,24 @@ public partial class WindowListPopup : Window
 
         if (_enableThumbnailPreview)
             ScheduleThumbnailSync();
+    }
+
+    private void RaiseThumbnailPeekStarted(nint windowHandle)
+    {
+        if (!_closing)
+            ThumbnailPeekStarted?.Invoke(this, windowHandle);
+    }
+
+    private void RaiseThumbnailPeekEnded()
+    {
+        if (!_closing)
+            ThumbnailPeekEnded?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void RaiseThumbnailPeekCanceled()
+    {
+        if (!_closing)
+            ThumbnailPeekCanceled?.Invoke(this, EventArgs.Empty);
     }
 
     private void AnimateCardScale(ThumbnailCardEntry entry, double targetScale)
@@ -860,6 +892,7 @@ public partial class WindowListPopup : Window
     private void OnPopupClosing(object? sender, CancelEventArgs e)
     {
         _closing = true;
+        ThumbnailPeekCanceled?.Invoke(this, EventArgs.Empty);
         ReleaseAllThumbnails();
     }
 
@@ -890,6 +923,9 @@ public partial class WindowListPopup : Window
         _onRepositionRequested = null;
         PointerEntered = null;
         PointerLeft = null;
+        ThumbnailPeekStarted = null;
+        ThumbnailPeekEnded = null;
+        ThumbnailPeekCanceled = null;
         base.OnClosed(e);
     }
 
