@@ -4,7 +4,8 @@
         Title="DeskGrid 系统托盘"
         Width="268"
         SizeToContent="Height"
-        WindowStyle="None"
+        WindowStartupLocation="Manual"
+        WindowStyle="SingleBorderWindow"
         AllowsTransparency="False"
         ResizeMode="NoResize"
         ShowInTaskbar="False"
@@ -15,6 +16,14 @@
         TextOptions.TextFormattingMode="Ideal"
         TextOptions.TextRenderingMode="Grayscale"
         PreviewKeyDown="OnPreviewKeyDown">
+
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="0"
+                      CornerRadius="0"
+                      GlassFrameThickness="-1"
+                      ResizeBorderThickness="0"
+                      UseAeroCaptionButtons="False"/>
+    </WindowChrome.WindowChrome>
 
     <Window.Resources>
         <!-- Dynamic Acrylic Glass Palette (synced for Dark / Light mode; zero DropShadowEffect) -->

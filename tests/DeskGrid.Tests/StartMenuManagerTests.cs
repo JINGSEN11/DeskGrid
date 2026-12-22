@@ -343,13 +343,25 @@ public sealed class StartMenuManagerTests
             var cat = manager.AddCategory("办公")!;
             var itemId = manager.Items[0].Id;
 
+            var changedCount = 0;
+            manager.Changed += (_, _) => changedCount++;
+
             AssertEx.False(manager.MoveItemToCategory(itemId, "ghost"), "unknown category is rejected");
             AssertEx.False(manager.MoveItemToCategory("ghost-item", cat.Id), "unknown item is rejected");
+            AssertEx.False(manager.MoveItemToCategory(itemId, null), "already uncategorized with null is a no-op");
+            AssertEx.False(manager.MoveItemToCategory(itemId, ""), "already uncategorized with empty string is a no-op");
+            AssertEx.False(manager.MoveItemToCategory(itemId, "   "), "already uncategorized with whitespace is a no-op");
+            AssertEx.Equal(0, changedCount, "no-op moves must not persist or raise Changed");
             AssertEx.True(manager.MoveItemToCategory(itemId, cat.Id));
             AssertEx.Equal(cat.Id, manager.Items[0].CategoryId);
+            AssertEx.Equal(1, changedCount);
             AssertEx.False(manager.MoveItemToCategory(itemId, cat.Id), "unchanged category is a no-op");
+            AssertEx.Equal(1, changedCount);
             AssertEx.True(manager.MoveItemToCategory(itemId, null), "null category returns the item to the Apps tab");
             AssertEx.True(manager.Items[0].CategoryId is null);
+            AssertEx.Equal(2, changedCount);
+            AssertEx.False(manager.MoveItemToCategory(itemId, "  "), "whitespace category after unassigning is a no-op");
+            AssertEx.Equal(2, changedCount);
 
             var reloaded = configService.LoadOrCreate(() => new AppConfig());
             AssertEx.True(reloaded.StartMenu.Items[0].CategoryId is null);
@@ -400,10 +412,17 @@ public sealed class StartMenuManagerTests
             var manager = new StartMenuManager(config, configService);
             var cat = manager.AddCategory("旧名")!;
 
+            var changedCount = 0;
+            manager.Changed += (_, _) => changedCount++;
+
             AssertEx.True(manager.RenameCategory(cat.Id, "  新名  "));
             AssertEx.Equal("新名", manager.Categories[0].Name, "name is trimmed on rename");
+            AssertEx.Equal(1, changedCount);
+            AssertEx.False(manager.RenameCategory(cat.Id, "新名"), "unchanged name returns false");
+            AssertEx.False(manager.RenameCategory(cat.Id, "  新名  "), "unchanged trimmed name returns false");
             AssertEx.False(manager.RenameCategory(cat.Id, ""), "blank name is rejected");
             AssertEx.False(manager.RenameCategory("ghost", "名字"), "unknown id is rejected");
+            AssertEx.Equal(1, changedCount, "rejected and no-op renames must not raise Changed");
             AssertEx.Equal("新名", manager.Categories[0].Name);
 
             var reloaded = configService.LoadOrCreate(() => new AppConfig());

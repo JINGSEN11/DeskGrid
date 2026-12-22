@@ -200,7 +200,7 @@ public sealed class StartMenuManager
         lock (_sync)
         {
             var category = _config.StartMenu.Categories.FirstOrDefault(c => c.Id == categoryId);
-            if (category is null)
+            if (category is null || string.Equals(category.Name, cleaned, StringComparison.Ordinal))
                 return false;
             category.Name = cleaned;
             renamed = true;
@@ -330,31 +330,29 @@ public sealed class StartMenuManager
     /// </summary>
     public bool MoveItemToCategory(string itemId, string? categoryId)
     {
-        if (!string.IsNullOrWhiteSpace(categoryId))
-        {
-            lock (_sync)
-            {
-                if (!_config.StartMenu.Categories.Any(c => c.Id == categoryId))
-                    return false;
-            }
-        }
+        var normalizedCategoryId = string.IsNullOrWhiteSpace(categoryId) ? null : categoryId;
 
-        bool moved;
         lock (_sync)
         {
+            if (normalizedCategoryId is not null &&
+                !_config.StartMenu.Categories.Any(c => c.Id == normalizedCategoryId))
+            {
+                return false;
+            }
+
             var item = _config.StartMenu.Items.FirstOrDefault(i => i.Id == itemId);
             if (item is null)
                 return false;
-            if (string.Equals(item.CategoryId, categoryId, StringComparison.Ordinal))
+
+            var currentCategoryId = string.IsNullOrWhiteSpace(item.CategoryId) ? null : item.CategoryId;
+            if (string.Equals(currentCategoryId, normalizedCategoryId, StringComparison.Ordinal))
                 return false;
 
-            item.CategoryId = string.IsNullOrWhiteSpace(categoryId) ? null : categoryId;
-            moved = true;
+            item.CategoryId = normalizedCategoryId;
         }
 
-        if (moved)
-            SaveAndNotify();
-        return moved;
+        SaveAndNotify();
+        return true;
     }
 
     /// <summary>

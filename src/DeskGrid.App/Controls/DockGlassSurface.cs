@@ -63,6 +63,7 @@ public sealed class DockGlassSurface : FrameworkElement
     private static readonly Pen OuterShadowPen = CreateFrozenPen(Color.FromArgb(0x12, 0x00, 0x00, 0x00), 6.0);
     private static readonly Pen InnerShadowPen = CreateFrozenPen(Color.FromArgb(0x24, 0x00, 0x00, 0x00), 2.4);
     private static readonly Brush BumpHighlightBrush = CreateBumpHighlightBrush();
+    private static readonly TranslateTransform OuterShadowOffsetTransform = CreateFrozenTranslateTransform(0.0, 1.0);
 
     private readonly DockGlassWaveDynamics _wave = new();
     private readonly DispatcherTimer _hoverWatchdogTimer;
@@ -413,7 +414,7 @@ public sealed class DockGlassSurface : FrameworkElement
         }
 
         // Layered ambient shadow rims hugging the live outline (no DropShadowEffect).
-        dc.PushTransform(new TranslateTransform(0.0, 1.0));
+        dc.PushTransform(OuterShadowOffsetTransform);
         dc.DrawGeometry(null, OuterShadowPen, geometry);
         dc.Pop();
         dc.DrawGeometry(null, InnerShadowPen, geometry);
@@ -606,6 +607,13 @@ public sealed class DockGlassSurface : FrameworkElement
             return corner - Math.Sqrt(Math.Max(0.0, corner * corner - d * d));
         }
         return 0.0;
+    }
+
+    private static TranslateTransform CreateFrozenTranslateTransform(double offsetX, double offsetY)
+    {
+        var transform = new TranslateTransform(offsetX, offsetY);
+        transform.Freeze();
+        return transform;
     }
 
     private static Pen CreateFrozenPen(Color color, double thickness)

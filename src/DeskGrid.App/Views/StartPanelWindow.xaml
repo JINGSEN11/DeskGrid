@@ -5,7 +5,7 @@
         Width="600"
         Height="500"
         WindowStartupLocation="Manual"
-        WindowStyle="None"
+        WindowStyle="SingleBorderWindow"
         AllowsTransparency="False"
         ResizeMode="NoResize"
         ShowInTaskbar="False"
@@ -17,6 +17,14 @@
         TextOptions.TextRenderingMode="Grayscale"
         PreviewKeyDown="OnPreviewKeyDown"
         PreviewMouseLeftButtonDown="OnWindowPreviewMouseLeftButtonDown">
+
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="0"
+                      CornerRadius="0"
+                      GlassFrameThickness="-1"
+                      ResizeBorderThickness="0"
+                      UseAeroCaptionButtons="False"/>
+    </WindowChrome.WindowChrome>
 
     <Window.Resources>
         <ScaleTransform x:Key="SpTilePressScale" ScaleX="0.96" ScaleY="0.96"/>

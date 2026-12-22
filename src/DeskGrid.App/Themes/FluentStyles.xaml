@@ -109,7 +109,7 @@
         </Setter>
     </Style>
 
-    <!-- Unified Dark Frosted Glass Menu Palette (Level 1 ContextMenu & All Nested Submenus) -->
+    <!-- Unified Frosted Glass Menu Palette (default dark fallback; synced with active theme by ThemePalette.ApplyToApplication) -->
     <SolidColorBrush x:Key="DgMenuSurfaceBrush" Color="#E61E222A"/>
     <SolidColorBrush x:Key="DgMenuBorderBrush" Color="#29FFFFFF"/>
     <SolidColorBrush x:Key="DgMenuHoverBrush" Color="#1FFFFFFF"/>
@@ -127,7 +127,7 @@
             <Setter.Value>
                 <ControlTemplate TargetType="Separator">
                     <Border Height="1"
-                            Background="{StaticResource DgMenuSeparatorBrush}"
+                            Background="{DynamicResource DgMenuSeparatorBrush}"
                             SnapsToDevicePixels="True"/>
                 </ControlTemplate>
             </Setter.Value>
@@ -139,7 +139,7 @@
     <Style x:Key="DgMenuItemStyle" TargetType="MenuItem">
         <Setter Property="FontFamily" Value="Segoe UI Variable Text, Microsoft YaHei UI, SimSun"/>
         <Setter Property="FontSize" Value="13"/>
-        <Setter Property="Foreground" Value="{StaticResource DgMenuForegroundBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource DgMenuForegroundBrush}"/>
         <Setter Property="Background" Value="Transparent"/>
         <Setter Property="MinHeight" Value="32"/>
         <Setter Property="Padding" Value="10,6,10,6"/>
@@ -224,7 +224,7 @@
                             <Grid Margin="5"
                                   UseLayoutRounding="True"
                                   SnapsToDevicePixels="True"
-                                  TextElement.Foreground="{StaticResource DgMenuForegroundBrush}">
+                                  TextElement.Foreground="{DynamicResource DgMenuForegroundBrush}">
                                 <Grid.Resources>
                                     <Style x:Key="{x:Static MenuItem.SeparatorStyleKey}" TargetType="Separator" BasedOn="{StaticResource DgMenuSeparatorStyle}"/>
                                 </Grid.Resources>
@@ -241,12 +241,12 @@
                                         BorderThickness="1,0.5,1,1.5"
                                         CornerRadius="13"
                                         IsHitTestVisible="False"/>
-                                <Border Background="{StaticResource DgMenuSurfaceBrush}"
+                                <Border Background="{DynamicResource DgMenuSurfaceBrush}"
                                         CornerRadius="12"
                                         IsHitTestVisible="False"/>
 
                                 <Border Background="Transparent"
-                                        BorderBrush="{StaticResource DgMenuBorderBrush}"
+                                        BorderBrush="{DynamicResource DgMenuBorderBrush}"
                                         BorderThickness="1"
                                         CornerRadius="12"
                                         Padding="5"
@@ -270,15 +270,15 @@
                             <Setter TargetName="SubmenuArrow" Property="Visibility" Value="Visible"/>
                         </Trigger>
                         <Trigger Property="IsHighlighted" Value="True">
-                            <Setter TargetName="ItemBorder" Property="Background" Value="{StaticResource DgMenuHoverBrush}"/>
-                            <Setter Property="Foreground" Value="{StaticResource DgMenuHighlightForegroundBrush}"/>
+                            <Setter TargetName="ItemBorder" Property="Background" Value="{DynamicResource DgMenuHoverBrush}"/>
+                            <Setter Property="Foreground" Value="{DynamicResource DgMenuHighlightForegroundBrush}"/>
                         </Trigger>
                         <Trigger Property="IsSubmenuOpen" Value="True">
-                            <Setter TargetName="ItemBorder" Property="Background" Value="{StaticResource DgMenuHoverBrush}"/>
-                            <Setter Property="Foreground" Value="{StaticResource DgMenuHighlightForegroundBrush}"/>
+                            <Setter TargetName="ItemBorder" Property="Background" Value="{DynamicResource DgMenuHoverBrush}"/>
+                            <Setter Property="Foreground" Value="{DynamicResource DgMenuHighlightForegroundBrush}"/>
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
-                            <Setter Property="Foreground" Value="{StaticResource DgMenuDisabledForegroundBrush}"/>
+                            <Setter Property="Foreground" Value="{DynamicResource DgMenuDisabledForegroundBrush}"/>
                             <Setter TargetName="ItemBorder" Property="Opacity" Value="0.65"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
@@ -287,11 +287,11 @@
         </Setter>
     </Style>
 
-    <!-- Unified Level-1 ContextMenu Style (Dark Frosted Rounded Card #E61E222A, CornerRadius=12) -->
+    <!-- Unified Level-1 ContextMenu Style (Theme-Aware Frosted Rounded Card, CornerRadius=12) -->
     <Style x:Key="DgContextMenuStyle" TargetType="ContextMenu">
         <Setter Property="FontFamily" Value="Segoe UI Variable Text, Microsoft YaHei UI, SimSun"/>
         <Setter Property="FontSize" Value="13"/>
-        <Setter Property="Foreground" Value="{StaticResource DgMenuForegroundBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource DgMenuForegroundBrush}"/>
         <Setter Property="Background" Value="Transparent"/>
         <Setter Property="BorderThickness" Value="0"/>
         <Setter Property="Padding" Value="0"/>
@@ -306,7 +306,7 @@
                     <Grid Margin="5"
                           UseLayoutRounding="True"
                           SnapsToDevicePixels="True"
-                          TextElement.Foreground="{StaticResource DgMenuForegroundBrush}">
+                          TextElement.Foreground="{DynamicResource DgMenuForegroundBrush}">
                         <Grid.Resources>
                             <Style TargetType="MenuItem" BasedOn="{StaticResource DgMenuItemStyle}"/>
                             <Style x:Key="{x:Static MenuItem.SeparatorStyleKey}" TargetType="Separator" BasedOn="{StaticResource DgMenuSeparatorStyle}"/>
@@ -324,12 +324,12 @@
                                 BorderThickness="1,0.5,1,1.5"
                                 CornerRadius="13"
                                 IsHitTestVisible="False"/>
-                        <Border Background="{StaticResource DgMenuSurfaceBrush}"
+                        <Border Background="{DynamicResource DgMenuSurfaceBrush}"
                                 CornerRadius="12"
                                 IsHitTestVisible="False"/>
 
                         <Border Background="Transparent"
-                                BorderBrush="{StaticResource DgMenuBorderBrush}"
+                                BorderBrush="{DynamicResource DgMenuBorderBrush}"
                                 BorderThickness="1"
                                 CornerRadius="12"
                                 Padding="5"

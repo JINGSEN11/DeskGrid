@@ -35,6 +35,9 @@ public static class AllAppsCatalog
     /// <summary>Section that collects names starting with digits, symbols or unclassifiable characters.</summary>
     public const string SymbolGroupLetter = "#";
 
+    /// <summary>Maximum subdirectory nesting depth scanned beneath a Start Menu app folder.</summary>
+    public const int MaxDirectoryDepth = 8;
+
     private const int GbkCodePage = 936;
 
     // Start code (signed GB2312 code, see GetPinyinInitial) of each pinyin initial group.
@@ -148,6 +151,14 @@ public static class AllAppsCatalog
             }
         }
 
+        var multiEntryFolderNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (folderName, bucket) in folders)
+        {
+            if (bucket.Entries.Count > 1)
+                multiEntryFolderNames.Add(folderName);
+        }
+
+        var promotedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var items = new List<AllAppsItem>(folders.Count + loose.Count);
         foreach (var (folderName, bucket) in folders)
         {
@@ -156,7 +167,7 @@ public static class AllAppsCatalog
             {
                 // A folder with a single shortcut is just that app; skip the wrapper.
                 var only = bucket.Entries[0];
-                if (!folders.ContainsKey(only.DisplayName) && looseNames.Add(only.DisplayName))
+                if (!multiEntryFolderNames.Contains(only.DisplayName) && promotedNames.Add(only.DisplayName))
                     items.Add(new AllAppsItem(only.DisplayName, only.TargetPath, []));
             }
             else
@@ -168,8 +179,8 @@ public static class AllAppsCatalog
         foreach (var entry in loose)
         {
             // Some installers create both a folder and a loose shortcut with the same app name;
-            // the folder already covers the app.
-            if (folders.ContainsKey(entry.DisplayName))
+            // a multi-entry folder or promoted single-shortcut folder already covers the app.
+            if (multiEntryFolderNames.Contains(entry.DisplayName) || promotedNames.Contains(entry.DisplayName))
                 continue;
             items.Add(new AllAppsItem(entry.DisplayName, entry.TargetPath, []));
         }
@@ -377,11 +388,15 @@ public static class AllAppsCatalog
     {
         var results = new List<InstalledAppEntry>();
         var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        CollectLaunchableEntriesCore(dir, results, seenNames);
+        CollectLaunchableEntriesCore(dir, results, seenNames, depth: 0);
         return results;
     }
 
-    private static void CollectLaunchableEntriesCore(string dir, List<InstalledAppEntry> results, HashSet<string> seenNames)
+    private static void CollectLaunchableEntriesCore(
+        string dir,
+        List<InstalledAppEntry> results,
+        HashSet<string> seenNames,
+        int depth)
     {
         foreach (var file in SafeEnumerateFiles(dir))
         {
@@ -395,11 +410,14 @@ public static class AllAppsCatalog
             results.Add(new InstalledAppEntry(name, file));
         }
 
+        if (depth >= MaxDirectoryDepth)
+            return;
+
         foreach (var subDir in SafeEnumerateDirectories(dir))
         {
-            if (IsHiddenOrSystem(subDir))
+            if (ShouldSkipSubDirectory(subDir))
                 continue;
-            CollectLaunchableEntriesCore(subDir, results, seenNames);
+            CollectLaunchableEntriesCore(subDir, results, seenNames, depth + 1);
         }
     }
 
@@ -436,6 +454,19 @@ public static class AllAppsCatalog
         catch
         {
             return false;
+        }
+    }
+
+    private static bool ShouldSkipSubDirectory(string path)
+    {
+        try
+        {
+            var attributes = File.GetAttributes(path);
+            return (attributes & (FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint)) != 0;
+        }
+        catch
+        {
+            return true;
         }
     }
 

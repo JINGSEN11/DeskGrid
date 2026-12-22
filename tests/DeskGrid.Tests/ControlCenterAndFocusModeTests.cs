@@ -2,6 +2,7 @@ using System.Net.NetworkInformation;
 using DeskGrid.Core.Abstractions;
 using DeskGrid.Core.Models;
 using DeskGrid.Core.Services;
+using DeskGrid.Win32.Interop;
 using DeskGrid.Win32.Services;
 
 namespace DeskGrid.Tests;
@@ -942,5 +943,30 @@ public sealed class ControlCenterAndFocusModeTests
         {
             try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { }
         }
+    }
+
+    [TestFact]
+    public void DwmBackdropService_ComputeAcrylicPopupStyle_ClearsSysMenuAndPreservesCaption()
+    {
+        var initial = (nint)(NativeMethods.WS_CAPTION | NativeMethods.WS_SYSMENU | NativeMethods.WS_MINIMIZEBOX);
+        var updated = DwmBackdropService.ComputeAcrylicPopupStyle(initial);
+
+        AssertEx.True((updated & NativeMethods.WS_SYSMENU) == 0, "Acrylic popup must strip WS_SYSMENU so no native close button appears.");
+        AssertEx.True((updated & NativeMethods.WS_CAPTION) == NativeMethods.WS_CAPTION, "Acrylic popup must preserve WS_CAPTION so Win11 DWMSBT_TRANSIENTWINDOW stays active.");
+        AssertEx.True((updated & NativeMethods.WS_MINIMIZEBOX) != 0, "Unrelated window styles must be preserved.");
+        AssertEx.Equal(updated, DwmBackdropService.ComputeAcrylicPopupStyle(updated), "ComputeAcrylicPopupStyle must be idempotent.");
+    }
+
+    [TestFact]
+    public void DwmBackdropService_ComputeAcrylicPopupExStyle_ClearsLayeredAndAppWindowAndSetsToolWindow()
+    {
+        var initial = (nint)(NativeMethods.WS_EX_TOPMOST | NativeMethods.WS_EX_APPWINDOW | NativeMethods.WS_EX_LAYERED);
+        var updated = DwmBackdropService.ComputeAcrylicPopupExStyle(initial);
+
+        AssertEx.True((updated & NativeMethods.WS_EX_TOOLWINDOW) != 0, "Acrylic popup must set WS_EX_TOOLWINDOW.");
+        AssertEx.True((updated & NativeMethods.WS_EX_APPWINDOW) == 0, "Acrylic popup must clear WS_EX_APPWINDOW.");
+        AssertEx.True((updated & NativeMethods.WS_EX_LAYERED) == 0, "Acrylic popup must clear WS_EX_LAYERED so Win11 DWMSBT_TRANSIENTWINDOW stays translucent.");
+        AssertEx.True((updated & NativeMethods.WS_EX_TOPMOST) != 0, "Unrelated extended styles such as WS_EX_TOPMOST must be preserved.");
+        AssertEx.Equal(updated, DwmBackdropService.ComputeAcrylicPopupExStyle(updated), "ComputeAcrylicPopupExStyle must be idempotent.");
     }
 }

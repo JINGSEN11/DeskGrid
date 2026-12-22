@@ -5,7 +5,8 @@
         Title="DeskGrid 控制中心"
         Width="276"
         SizeToContent="Height"
-        WindowStyle="None"
+        WindowStartupLocation="Manual"
+        WindowStyle="SingleBorderWindow"
         AllowsTransparency="False"
         ResizeMode="NoResize"
         ShowInTaskbar="False"
@@ -16,6 +17,14 @@
         TextOptions.TextFormattingMode="Ideal"
         TextOptions.TextRenderingMode="Grayscale"
         PreviewKeyDown="OnPreviewKeyDown">
+
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="0"
+                      CornerRadius="0"
+                      GlassFrameThickness="-1"
+                      ResizeBorderThickness="0"
+                      UseAeroCaptionButtons="False"/>
+    </WindowChrome.WindowChrome>
 
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis"/>

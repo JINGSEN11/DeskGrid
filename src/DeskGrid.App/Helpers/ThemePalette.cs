@@ -69,7 +69,8 @@ public static class ThemePalette
         if (_lastAppliedPreference == preference &&
             _lastAppliedDark == dark &&
             app.ThemeMode == targetThemeMode &&
-            app.Resources.Contains("DgDockSurfaceBrush"))
+            app.Resources.Contains("DgDockSurfaceBrush") &&
+            app.Resources.Contains("DgMenuSurfaceBrush"))
         {
             return;
         }
@@ -140,6 +141,15 @@ public static class ThemePalette
             res["DgComboItemSelectedBrush"] = CreateFrozenBrush(Color.FromArgb(0x24, 0x0A, 0x84, 0xFF));
             res["DgComboItemForegroundBrush"] = CreateFrozenBrush(Color.FromRgb(0xF3, 0xF4, 0xF6));
             res["DgComboItemHighlightForegroundBrush"] = CreateFrozenBrush(Color.FromRgb(0xFF, 0xFF, 0xFF));
+
+            // Unified Frosted Glass Menu Palette (Dark Mode)
+            res["DgMenuSurfaceBrush"] = CreateFrozenBrush(Color.FromArgb(0xE6, 0x1E, 0x22, 0x2A));
+            res["DgMenuBorderBrush"] = CreateFrozenBrush(Color.FromArgb(0x29, 0xFF, 0xFF, 0xFF));
+            res["DgMenuHoverBrush"] = CreateFrozenBrush(Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF));
+            res["DgMenuForegroundBrush"] = CreateFrozenBrush(Color.FromRgb(0xF3, 0xF4, 0xF6));
+            res["DgMenuHighlightForegroundBrush"] = CreateFrozenBrush(Color.FromRgb(0xFF, 0xFF, 0xFF));
+            res["DgMenuDisabledForegroundBrush"] = CreateFrozenBrush(Color.FromRgb(0x7A, 0x82, 0x90));
+            res["DgMenuSeparatorBrush"] = CreateFrozenBrush(Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF));
 
             // SettingsWindow dedicated high-contrast palette (Dark Mode)
             res["DgSettingsNavForegroundBrush"] = CreateFrozenBrush(Color.FromRgb(0xD1, 0xD5, 0xDB));
@@ -214,6 +224,15 @@ public static class ThemePalette
             res["DgComboItemSelectedBrush"] = CreateFrozenBrush(Color.FromArgb(0x18, 0x0A, 0x84, 0xFF));
             res["DgComboItemForegroundBrush"] = CreateFrozenBrush(Color.FromRgb(0x11, 0x18, 0x27));
             res["DgComboItemHighlightForegroundBrush"] = CreateFrozenBrush(Color.FromRgb(0x0F, 0x17, 0x2A));
+
+            // Unified Frosted Glass Menu Palette (Light Mode)
+            res["DgMenuSurfaceBrush"] = CreateFrozenBrush(Color.FromArgb(0xF4, 0xF8, 0xFA, 0xFC));
+            res["DgMenuBorderBrush"] = CreateFrozenBrush(Color.FromArgb(0x22, 0x0F, 0x17, 0x2A));
+            res["DgMenuHoverBrush"] = CreateFrozenBrush(Color.FromArgb(0x12, 0x0F, 0x17, 0x2A));
+            res["DgMenuForegroundBrush"] = CreateFrozenBrush(Color.FromRgb(0x11, 0x18, 0x27));
+            res["DgMenuHighlightForegroundBrush"] = CreateFrozenBrush(Color.FromRgb(0x0F, 0x17, 0x2A));
+            res["DgMenuDisabledForegroundBrush"] = CreateFrozenBrush(Color.FromRgb(0x9C, 0xA3, 0xAF));
+            res["DgMenuSeparatorBrush"] = CreateFrozenBrush(Color.FromArgb(0x18, 0x0F, 0x17, 0x2A));
 
             // SettingsWindow dedicated high-contrast palette (Light Mode)
             res["DgSettingsNavForegroundBrush"] = CreateFrozenBrush(Color.FromRgb(0x37, 0x41, 0x51));

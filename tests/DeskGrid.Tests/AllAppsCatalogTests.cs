@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using DeskGrid.Win32.Services;
 
 namespace DeskGrid.Tests;
@@ -74,6 +75,143 @@ public sealed class AllAppsCatalogTests
         finally
         {
             DeleteTempRoot(root);
+        }
+    }
+
+    [TestFact]
+    public void SingleShortcutFolderWithSameName_IsPromotedAndDeduplicatesLooseShortcut()
+    {
+        var root = CreateTempRoot();
+        try
+        {
+            Touch(root, @"Visual Studio Code\Visual Studio Code.lnk");
+
+            var singleOnly = AllAppsCatalog.ScanDirectories([root]);
+
+            AssertEx.Equal(1, singleOnly.Count);
+            AssertEx.False(singleOnly[0].IsFolder);
+            AssertEx.Equal("Visual Studio Code", singleOnly[0].DisplayName);
+            AssertEx.Equal(
+                Path.Combine(root, "Visual Studio Code", "Visual Studio Code.lnk"),
+                singleOnly[0].TargetPath);
+
+            // Adding a loose shortcut with the same name must deduplicate cleanly instead of
+            // dropping both or emitting duplicates.
+            Touch(root, "Visual Studio Code.lnk");
+
+            var withLoose = AllAppsCatalog.ScanDirectories([root]);
+
+            AssertEx.Equal(1, withLoose.Count);
+            AssertEx.False(withLoose[0].IsFolder);
+            AssertEx.Equal("Visual Studio Code", withLoose[0].DisplayName);
+            AssertEx.Equal(
+                Path.Combine(root, "Visual Studio Code", "Visual Studio Code.lnk"),
+                withLoose[0].TargetPath);
+        }
+        finally
+        {
+            DeleteTempRoot(root);
+        }
+    }
+
+    [TestFact]
+    public void NestedSubdirectories_AreClampedAtMaxDirectoryDepth()
+    {
+        var root = CreateTempRoot();
+        try
+        {
+            var appDir = Path.Combine(root, "DeepApp");
+            Touch(root, @"DeepApp\RootShortcut.lnk");
+
+            var current = appDir;
+            for (var depth = 1; depth <= AllAppsCatalog.MaxDirectoryDepth + 2; depth++)
+            {
+                current = Path.Combine(current, $"L{depth}");
+                Directory.CreateDirectory(current);
+                if (depth == AllAppsCatalog.MaxDirectoryDepth)
+                    File.WriteAllBytes(Path.Combine(current, "AtLimit.lnk"), []);
+                else if (depth == AllAppsCatalog.MaxDirectoryDepth + 1)
+                    File.WriteAllBytes(Path.Combine(current, "BeyondLimit.lnk"), []);
+            }
+
+            var items = AllAppsCatalog.ScanDirectories([root]);
+
+            AssertEx.Equal(1, items.Count);
+            AssertEx.True(items[0].IsFolder);
+            var childNames = items[0].Children.Select(c => c.DisplayName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            AssertEx.True(childNames.Contains("RootShortcut"), "depth-0 shortcut is included");
+            AssertEx.True(childNames.Contains("AtLimit"), "shortcut at MaxDirectoryDepth is included");
+            AssertEx.False(childNames.Contains("BeyondLimit"), "shortcut deeper than MaxDirectoryDepth is skipped");
+        }
+        finally
+        {
+            DeleteTempRoot(root);
+        }
+    }
+
+    [TestFact]
+    public void SubdirectoryReparsePoints_AreSkippedIncludingCircularJunctions()
+    {
+        var root = CreateTempRoot();
+        var external = CreateTempRoot();
+        var loopJunction = Path.Combine(root, "LoopApp", "SelfLoop");
+        var externalJunction = Path.Combine(root, "LoopApp", "ExternalLink");
+        try
+        {
+            Touch(root, @"LoopApp\LoopApp.lnk");
+            Touch(root, @"LoopApp\Help.lnk");
+            Touch(external, "ExternalSecret.lnk");
+
+            if (!TryCreateJunction(loopJunction, Path.Combine(root, "LoopApp")) ||
+                !TryCreateJunction(externalJunction, external))
+            {
+                return;
+            }
+
+            AssertEx.True(
+                (File.GetAttributes(loopJunction) & FileAttributes.ReparsePoint) != 0,
+                "test junction must carry ReparsePoint attribute");
+
+            var items = AllAppsCatalog.ScanDirectories([root]);
+
+            AssertEx.Equal(1, items.Count);
+            AssertEx.True(items[0].IsFolder);
+            AssertEx.Equal("LoopApp", items[0].DisplayName);
+            AssertEx.Equal(2, items[0].Children.Count);
+            AssertEx.False(
+                items[0].Children.Any(c => string.Equals(c.DisplayName, "ExternalSecret", StringComparison.OrdinalIgnoreCase)),
+                "reparse-point subdirectory targets must not be traversed");
+        }
+        finally
+        {
+            try { if (Directory.Exists(loopJunction)) Directory.Delete(loopJunction, recursive: false); } catch { }
+            try { if (Directory.Exists(externalJunction)) Directory.Delete(externalJunction, recursive: false); } catch { }
+            DeleteTempRoot(root);
+            DeleteTempRoot(external);
+        }
+    }
+
+    private static bool TryCreateJunction(string linkPath, string targetPath)
+    {
+        try
+        {
+            using var proc = Process.Start(new ProcessStartInfo
+            {
+                FileName = "cmd.exe",
+                Arguments = $"/c mklink /J \"{linkPath}\" \"{targetPath}\"",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            });
+            if (proc is null)
+                return false;
+            proc.WaitForExit(5000);
+            return proc.ExitCode == 0 && Directory.Exists(linkPath);
+        }
+        catch
+        {
+            return false;
         }
     }
 

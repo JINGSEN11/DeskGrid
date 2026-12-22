@@ -5,6 +5,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Shell;
 using System.Windows.Threading;
 using DeskGrid.App.Helpers;
 using DeskGrid.Core.Models;
@@ -173,7 +174,10 @@ public partial class SystemTrayPopupWindow : Window
 
         if (!IsVisible)
         {
-            Opacity = 0.0;
+            // Place off-screen before Show() instead of setting Opacity = 0 so WPF never adds
+            // WS_EX_LAYERED to this AllowsTransparency="False" Win11 DWM Acrylic popup.
+            Left = -32000;
+            Top = -32000;
             Show();
         }
 
@@ -181,7 +185,6 @@ public partial class SystemTrayPopupWindow : Window
         ApplyDwmAcrylicChrome();
         UpdateLayout();
         PositionAnchoredToDock();
-        Opacity = 1.0;
 
         Activate();
         Focus();
@@ -231,7 +234,24 @@ public partial class SystemTrayPopupWindow : Window
         CancelPendingLoad();
         CancelPendingSingleClick();
         CloseActiveContextMenu();
+        if (IsVisible)
+            try { Hide(); } catch { }
+        DetachWindowChrome();
         try { Close(); } catch { }
+    }
+
+    private void DetachWindowChrome()
+    {
+        try
+        {
+            if (WindowChrome.GetWindowChrome(this) is not null)
+                WindowChrome.SetWindowChrome(this, null);
+            ClearValue(WindowChrome.WindowChromeProperty);
+        }
+        catch
+        {
+            // Best-effort cleanup during teardown
+        }
     }
 
     private async Task RefreshIconsAsync(double dpiScale)
@@ -518,6 +538,7 @@ public partial class SystemTrayPopupWindow : Window
         CancelPendingLoad();
         CancelPendingSingleClick();
         CloseActiveContextMenu();
+        DetachWindowChrome();
 
         _singleClickTimer.Tick -= OnSingleClickTimerTick;
         SourceInitialized -= OnSourceInitialized;

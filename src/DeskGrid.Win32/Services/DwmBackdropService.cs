@@ -1,4 +1,6 @@
 using System.Runtime.InteropServices;
+using System.Windows.Interop;
+using System.Windows.Media;
 using DeskGrid.Core.Models;
 using DeskGrid.Win32.Interop;
 
@@ -47,6 +49,25 @@ public static class DwmBackdropService
     }
 
     /// <summary>
+    /// Computes the window style for borderless Win11 DWM Acrylic popup windows:
+    /// strips WS_SYSMENU so Win32 does not paint a native close button in the non-client area,
+    /// while preserving WS_CAPTION so Win11 DWMWA_SYSTEMBACKDROP_TYPE (DWMSBT_TRANSIENTWINDOW)
+    /// remains active.
+    /// </summary>
+    internal static nint ComputeAcrylicPopupStyle(nint currentStyle) =>
+        currentStyle & ~NativeMethods.WS_SYSMENU;
+
+    /// <summary>
+    /// Computes the extended window style for borderless Win11 DWM Acrylic popup windows:
+    /// adds WS_EX_TOOLWINDOW and strips WS_EX_APPWINDOW and WS_EX_LAYERED, since WS_EX_LAYERED
+    /// causes Win11 DWMWA_SYSTEMBACKDROP_TYPE (DWMSBT_TRANSIENTWINDOW) to degrade to opaque grey.
+    /// </summary>
+    internal static nint ComputeAcrylicPopupExStyle(nint currentExStyle) =>
+        (currentExStyle | NativeMethods.WS_EX_TOOLWINDOW)
+        & ~NativeMethods.WS_EX_APPWINDOW
+        & ~NativeMethods.WS_EX_LAYERED;
+
+    /// <summary>
     /// Configures a borderless Win11 floating popup window with native DWM Acrylic
     /// (DWMSBT_TRANSIENTWINDOW = 3), Win11 rounded corners (DWMWCP_ROUND = 2),
     /// and full-window client glass frame extension.
@@ -55,9 +76,37 @@ public static class DwmBackdropService
     {
         if (hwnd == 0) return;
 
+        var frameChanged = false;
+
+        var style = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GWL_STYLE);
+        var updatedStyle = ComputeAcrylicPopupStyle(style);
+        if (updatedStyle != style)
+        {
+            NativeMethods.SetWindowLongPtr(hwnd, NativeMethods.GWL_STYLE, updatedStyle);
+            frameChanged = true;
+        }
+
         var exStyle = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE);
-        exStyle = (exStyle | NativeMethods.WS_EX_TOOLWINDOW) & ~NativeMethods.WS_EX_APPWINDOW;
-        NativeMethods.SetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE, exStyle);
+        var updatedExStyle = ComputeAcrylicPopupExStyle(exStyle);
+        if (updatedExStyle != exStyle)
+        {
+            NativeMethods.SetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE, updatedExStyle);
+            if ((exStyle & NativeMethods.WS_EX_LAYERED) != 0)
+                frameChanged = true;
+        }
+
+        if (frameChanged)
+        {
+            NativeMethods.SetWindowPos(
+                hwnd,
+                0,
+                0,
+                0,
+                0,
+                0,
+                NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER |
+                NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_FRAMECHANGED);
+        }
 
         var margins = new NativeMethods.MARGINS
         {
@@ -74,6 +123,9 @@ public static class DwmBackdropService
             isDarkMode,
             roundedCorners: true,
             applySystemBackdrop: true);
+
+        if (HwndSource.FromHwnd(hwnd) is { CompositionTarget: not null } source)
+            source.CompositionTarget.BackgroundColor = Colors.Transparent;
     }
 
     public static void ApplyWin10AcrylicFallback(nint hwnd, bool isDarkMode)

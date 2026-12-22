@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Shell;
 using System.Windows.Threading;
 using DeskGrid.App.ViewModels;
 using DeskGrid.Core.Models;
@@ -202,17 +203,18 @@ public partial class ControlCenterWindow : Window
         _viewModel.RefreshInstantStates();
         UpdateVolumeFillBrush();
 
-        // Ensure layout is measured before initial placement
+        // Place off-screen before Show() so layout is measured without flashing and without setting
+        // Window.Opacity < 1 (which forces WS_EX_LAYERED on AllowsTransparency="False" and breaks Win11 Acrylic).
         if (!IsVisible)
         {
-            Opacity = 0.0;
+            Left = -32000;
+            Top = -32000;
             Show();
         }
 
         ApplyDwmAcrylicChrome();
         UpdateLayout();
         PositionAnchoredAboveDock();
-        Opacity = 1.0;
 
         Activate();
         Focus();
@@ -275,10 +277,29 @@ public partial class ControlCenterWindow : Window
 
     public void ClosePermanently()
     {
+        if (_isClosingPermanently)
+            return;
         _isClosingPermanently = true;
         FlushThrottledBrightness();
         _brightnessThrottleTimer.Stop();
+        if (IsVisible)
+            try { Hide(); } catch { }
+        DetachWindowChrome();
         try { Close(); } catch { }
+    }
+
+    private void DetachWindowChrome()
+    {
+        try
+        {
+            if (WindowChrome.GetWindowChrome(this) is not null)
+                WindowChrome.SetWindowChrome(this, null);
+            ClearValue(WindowChrome.WindowChromeProperty);
+        }
+        catch
+        {
+            // Best-effort cleanup during teardown
+        }
     }
 
     private async Task RefreshBrightnessAndRepositionAsync(DisplayMonitorInfo monitor)
@@ -345,6 +366,8 @@ public partial class ControlCenterWindow : Window
         _brightnessThrottleTimer.Stop();
         _brightnessThrottleTimer.Tick -= OnBrightnessThrottleTimerTick;
         _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        DataContext = null;
+        DetachWindowChrome();
         SourceInitialized -= OnSourceInitialized;
         Deactivated -= OnWindowDeactivated;
         SizeChanged -= OnWindowSizeChanged;

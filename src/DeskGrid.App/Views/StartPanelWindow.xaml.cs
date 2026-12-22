@@ -7,6 +7,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
+using System.Windows.Shell;
 using System.Windows.Threading;
 using DeskGrid.App.Helpers;
 using DeskGrid.Core.Models;
@@ -504,14 +505,17 @@ public partial class StartPanelWindow : Window
 
         if (!IsVisible)
         {
-            Opacity = 0.0;
+            // Place off-screen before Show() instead of setting Opacity = 0:
+            // changing Window.Opacity on AllowsTransparency="False" forces WS_EX_LAYERED on the HWND,
+            // which breaks Win11 DWMWA_SYSTEMBACKDROP_TYPE (DWMSBT_TRANSIENTWINDOW) and renders solid grey.
+            Left = -32000;
+            Top = -32000;
             Show();
         }
 
         ApplyDwmAcrylicChrome();
         UpdateLayout();
         PositionNearDock();
-        Opacity = 1.0;
 
         Activate();
         SearchBox.Focus();
@@ -584,7 +588,24 @@ public partial class StartPanelWindow : Window
         CancelRootIconLoads();
         CancelPickerIconLoads();
         ReleaseVisualReferences();
+        if (IsVisible)
+            try { Hide(); } catch { }
+        DetachWindowChrome();
         try { Close(); } catch { }
+    }
+
+    private void DetachWindowChrome()
+    {
+        try
+        {
+            if (WindowChrome.GetWindowChrome(this) is not null)
+                WindowChrome.SetWindowChrome(this, null);
+            ClearValue(WindowChrome.WindowChromeProperty);
+        }
+        catch
+        {
+            // Best-effort cleanup during teardown
+        }
     }
 
     /// <summary>Drops the visual trees and item lists early so closed panels are collected promptly.</summary>
@@ -619,6 +640,8 @@ public partial class StartPanelWindow : Window
         StopCategoryToastTimer();
         _pendingCategoryUndo = null;
         ResetCategoryToastVisual();
+        _dragCandidate = null;
+        _dragEntry = null;
         _rootEntries.Clear();
         _pickerEntries.Clear();
         _pickerFiltered.Clear();
@@ -679,6 +702,9 @@ public partial class StartPanelWindow : Window
 
     private void ApplyThemeResources()
     {
+        if (Application.Current is not null)
+            ThemePalette.ApplyToApplication(Application.Current, _config.Appearance.Theme);
+
         var dark = ThemePalette.IsDarkMode(_config.Appearance.Theme);
         if (_lastAppliedDarkTheme == dark)
             return;
@@ -1558,11 +1584,7 @@ public partial class StartPanelWindow : Window
         {
             Interval = TimeSpan.FromSeconds(canUndo ? 5 : 3)
         };
-        timer.Tick += (_, _) =>
-        {
-            StopCategoryToastTimer();
-            BeginHideCategoryToast(clearPending: true);
-        };
+        timer.Tick += OnCategoryToastTimerTick;
         _categoryToastTimer = timer;
         timer.Start();
 
@@ -1600,6 +1622,12 @@ public partial class StartPanelWindow : Window
         ScrollSelectedChipIntoView();
     }
 
+    private void OnCategoryToastTimerTick(object? sender, EventArgs e)
+    {
+        StopCategoryToastTimer();
+        BeginHideCategoryToast(clearPending: true);
+    }
+
     private void StopCategoryToastTimer()
     {
         var timer = _categoryToastTimer;
@@ -1607,6 +1635,7 @@ public partial class StartPanelWindow : Window
         if (timer is not null)
         {
             timer.Stop();
+            timer.Tick -= OnCategoryToastTimerTick;
         }
     }
 
@@ -1745,13 +1774,22 @@ public partial class StartPanelWindow : Window
         else if (e.Key == Key.Space)
         {
             e.Handled = true;
-            if (sender is TextBox box && box.Text.Length < box.MaxLength)
-            {
-                var caret = box.CaretIndex;
-                box.Text = box.Text.Insert(caret, " ");
-                box.CaretIndex = caret + 1;
-            }
+            if (sender is TextBox box)
+                InsertSpaceInTextBox(box);
         }
+    }
+
+    private static void InsertSpaceInTextBox(TextBox box)
+    {
+        var text = box.Text ?? string.Empty;
+        var start = Math.Clamp(box.SelectionStart, 0, text.Length);
+        var length = Math.Clamp(box.SelectionLength, 0, text.Length - start);
+        if (box.MaxLength > 0 && text.Length - length >= box.MaxLength)
+            return;
+
+        box.Text = string.Concat(text.AsSpan(0, start), " ", text.AsSpan(start + length));
+        box.SelectionStart = start + 1;
+        box.SelectionLength = 0;
     }
 
     private void OnTileRenameLostFocus(object sender, KeyboardFocusChangedEventArgs e)
@@ -1888,12 +1926,8 @@ public partial class StartPanelWindow : Window
         {
             // Insert manually so the key never bubbles to the RadioButton and toggles it.
             e.Handled = true;
-            if (sender is TextBox box && box.Text.Length < box.MaxLength)
-            {
-                var caret = box.CaretIndex;
-                box.Text = box.Text.Insert(caret, " ");
-                box.CaretIndex = caret + 1;
-            }
+            if (sender is TextBox box)
+                InsertSpaceInTextBox(box);
         }
     }
 
@@ -4799,6 +4833,7 @@ public partial class StartPanelWindow : Window
         CancelRootIconLoads();
         CancelPickerIconLoads();
         ReleaseVisualReferences();
+        DetachWindowChrome();
         SourceInitialized -= OnSourceInitialized;
         Deactivated -= OnWindowDeactivated;
         SizeChanged -= OnWindowSizeChanged;
