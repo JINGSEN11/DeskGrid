@@ -62,6 +62,8 @@ internal static partial class NativeMethods
     public const uint WM_LBUTTONDBLCLK = 0x0203;
     public const uint WM_RBUTTONDOWN = 0x0204;
     public const uint WM_RBUTTONUP = 0x0205;
+    public const uint WM_MOUSEWHEEL = 0x020A;
+    public const uint LLMHF_INJECTED = 0x00000001;
     public const uint WM_USER = 0x0400;
     public const uint BM_CLICK = 0x00F5;
     public const uint GUI_INMENUMODE = 0x00000004;
@@ -109,6 +111,9 @@ internal static partial class NativeMethods
     public const byte VK_SPACE = 0x20;
     public const byte VK_B = 0x42;
     public const byte VK_LWIN = 0x5B;
+    public const byte VK_CONTROL = 0x11;
+    public const byte VK_LEFT = 0x25;
+    public const byte VK_RIGHT = 0x27;
     public const byte VK_APPS = 0x5D;
     public const byte VK_D = 0x44;
     public const byte VK_R = 0x52;

@@ -493,6 +493,31 @@ public static class SystemShellActionService
         }
     }
 
+    /// <summary>
+    /// Switches the Windows virtual desktop by synthesizing Ctrl+Win+Left/Right.
+    /// Direction &lt; 0 = previous (left), otherwise next (right). Windows itself stops at the
+    /// first/last desktop, so there is no wrap-around.
+    /// </summary>
+    public static bool SwitchVirtualDesktop(int direction)
+    {
+        var arrowVk = direction < 0 ? NativeMethods.VK_LEFT : NativeMethods.VK_RIGHT;
+        try
+        {
+            NativeMethods.keybd_event(NativeMethods.VK_LWIN, 0, 0, 0);
+            NativeMethods.keybd_event(NativeMethods.VK_CONTROL, 0, 0, 0);
+            NativeMethods.keybd_event(arrowVk, 0, 0, 0);
+            NativeMethods.keybd_event(arrowVk, 0, NativeMethods.KEYEVENTF_KEYUP, 0);
+            NativeMethods.keybd_event(NativeMethods.VK_CONTROL, 0, NativeMethods.KEYEVENTF_KEYUP, 0);
+            NativeMethods.keybd_event(NativeMethods.VK_LWIN, 0, NativeMethods.KEYEVENTF_KEYUP, 0);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[SystemShellActionService] SwitchVirtualDesktop failed: {ex.Message}");
+            return false;
+        }
+    }
+
     public static bool ToggleDesktop()
     {
         object? shellInstance = null;

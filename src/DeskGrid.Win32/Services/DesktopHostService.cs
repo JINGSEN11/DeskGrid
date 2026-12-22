@@ -21,6 +21,22 @@ public sealed class GlobalMouseButtonEventArgs : EventArgs
     public bool IsRightButton { get; }
 }
 
+public sealed class GlobalMouseWheelEventArgs : EventArgs
+{
+    public GlobalMouseWheelEventArgs(int screenX, int screenY, int wheelDelta)
+    {
+        ScreenX = screenX;
+        ScreenY = screenY;
+        WheelDelta = wheelDelta;
+    }
+
+    public int ScreenX { get; }
+    public int ScreenY { get; }
+
+    /// <summary>Signed wheel delta: positive = scrolled up, negative = scrolled down (one notch = ±120).</summary>
+    public int WheelDelta { get; }
+}
+
 public sealed class DesktopHostService : IDisposable
 {
     private static readonly ConcurrentDictionary<nint, byte> HookedDockHwnds = new();
@@ -36,6 +52,7 @@ public sealed class DesktopHostService : IDisposable
 
     public event EventHandler? EmptyDesktopDoubleClicked;
     public event EventHandler<GlobalMouseButtonEventArgs>? GlobalMouseButtonDown;
+    public event EventHandler<GlobalMouseWheelEventArgs>? GlobalMouseWheel;
 
     public static (nint DesktopHostParent, nint DefView, nint SysListView) FindDesktopShellWindows()
     {
@@ -453,8 +470,22 @@ public sealed class DesktopHostService : IDisposable
             var msg = (uint)wParam;
             var isLeftDown = msg == NativeMethods.WM_LBUTTONDOWN;
             var isRightDown = msg == NativeMethods.WM_RBUTTONDOWN;
+            var isWheel = msg == NativeMethods.WM_MOUSEWHEEL;
 
-            if (isLeftDown || isRightDown)
+            if (isWheel)
+            {
+                var hookStruct = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
+                var delta = unchecked((short)(hookStruct.mouseData >> 16));
+                if (delta != 0 &&
+                    (hookStruct.flags & NativeMethods.LLMHF_INJECTED) == 0 &&
+                    GlobalMouseWheel is not null)
+                {
+                    var pt = hookStruct.pt;
+                    _dispatcher?.BeginInvoke(DispatcherPriority.Input, () =>
+                        GlobalMouseWheel?.Invoke(this, new GlobalMouseWheelEventArgs(pt.X, pt.Y, delta)));
+                }
+            }
+            else if (isLeftDown || isRightDown)
             {
                 var hookStruct = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
                 var pt = hookStruct.pt;
@@ -537,5 +568,6 @@ public sealed class DesktopHostService : IDisposable
         _dispatcher = null;
         EmptyDesktopDoubleClicked = null;
         GlobalMouseButtonDown = null;
+        GlobalMouseWheel = null;
     }
 }

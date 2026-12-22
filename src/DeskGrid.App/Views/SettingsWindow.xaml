@@ -470,6 +470,12 @@
                                       Checked="OnSettingChanged"
                                       Unchecked="OnSettingChanged"/>
 
+                            <CheckBox x:Name="WheelDesktopSwitchCheck"
+                                      Content="在 Dock 胶囊上滚动鼠标滚轮切换虚拟桌面（上滚切到左侧，下滚切到右侧，不循环）"
+                                      Margin="0,0,0,10"
+                                      Checked="OnSettingChanged"
+                                      Unchecked="OnSettingChanged"/>
+
                             <CheckBox x:Name="ShowDockDesktopIconsButtonCheck"
                                       Content="{DynamicResource StrSettingsDockShowDesktopIconsToggleButton}"
                                       Margin="0,0,0,10"

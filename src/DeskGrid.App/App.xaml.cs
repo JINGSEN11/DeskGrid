@@ -42,6 +42,7 @@ public partial class App : Application
     private SystemTrayTaskbarRecoveryCoordinator _trayRecoveryCoordinator = null!;
     private CustomSystemTrayService _customSystemTrayService = null!;
     private readonly StartMenuForegroundWatcher _startMenuForegroundWatcher = new();
+    private readonly DockWheelSwitchAccumulator _dockWheelSwitchAccumulator = new();
     private StartMenuTaskbarGuardCoordinator _startMenuGuardCoordinator = null!;
     private readonly ProcessMemoryTrimmer _memoryTrimmer = new();
     private TaskbarService _taskbarService = null!;
@@ -201,6 +202,32 @@ public partial class App : Application
         if (_config.Behavior.DoubleClickDesktopToToggleBoxes)
             ToggleAllBoxesVisibility();
     });
+
+    private void OnGlobalMouseWheel(object? sender, GlobalMouseWheelEventArgs e)
+    {
+        if (!_config.Dock.EnableWheelDesktopSwitch)
+            return;
+
+        var isOverDockPill = false;
+        foreach (var dock in _dockWindows)
+        {
+            if (dock.IsScreenPointOnDockPill(e.ScreenX, e.ScreenY))
+            {
+                isOverDockPill = true;
+                break;
+            }
+        }
+
+        if (!isOverDockPill)
+        {
+            _dockWheelSwitchAccumulator.Reset();
+            return;
+        }
+
+        var direction = _dockWheelSwitchAccumulator.OnWheel(e.WheelDelta, Environment.TickCount64);
+        if (direction is int desktopDirection)
+            SystemShellActionService.SwitchVirtualDesktop(desktopDirection);
+    }
     private void OnFollowMouseTimerTick(object? sender, EventArgs e) => OnFollowMouseTick();
     private void OnEdgeRevealTimerTick(object? sender, EventArgs e) => OnEdgeRevealTick();
     private void OnTrayPeekMonitorTimerTick(object? sender, EventArgs e) => OnTrayPeekMonitorTick();
@@ -218,6 +245,7 @@ public partial class App : Application
         _windowTracker.WindowsChanged += OnWindowTrackerWindowsChanged;
         _fullscreenMonitor.FullscreenMonitorsChanged += OnFullscreenMonitorsChanged;
         _desktopHost.EmptyDesktopDoubleClicked += OnEmptyDesktopDoubleClicked;
+        _desktopHost.GlobalMouseWheel += OnGlobalMouseWheel;
 
         // Prime cached monitor geometry once at startup (zero GDI enumeration during timer ticks)
         DisplayMonitorService.RefreshMonitors();
@@ -2310,6 +2338,7 @@ public partial class App : Application
             try { _windowTracker.WindowsChanged -= OnWindowTrackerWindowsChanged; } catch { }
             try { _fullscreenMonitor.FullscreenMonitorsChanged -= OnFullscreenMonitorsChanged; } catch { }
             try { _desktopHost.EmptyDesktopDoubleClicked -= OnEmptyDesktopDoubleClicked; } catch { }
+            try { _desktopHost.GlobalMouseWheel -= OnGlobalMouseWheel; } catch { }
 
             try { CloseAndClearAllDockWindows(); } catch { }
             foreach (var boxWin in _boxWindows.Values.ToList())

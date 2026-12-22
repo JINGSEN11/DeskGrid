@@ -1210,8 +1210,29 @@ public partial class DockWindow : Window
         UpdateCachedDockPillZone(dipWidth, dipHeight);
     }
 
-    public DockMonitorZone GetIntellihideDockZone()
+    /// <summary>
+    /// Returns true when the given physical screen point (e.g. the mouse-wheel hook cursor position)
+    /// lies on the visible Dock pill. Hidden / click-through / tray-peek states return false so the
+    /// wheel is only captured where the user actually sees the Dock.
+    /// </summary>
+    public bool IsScreenPointOnDockPill(int screenX, int screenY)
     {
+        if (_isClosed || !IsVisible || !IsHitTestVisible || _isIntellihideSoftHidden || _isTrayPeekDodging)
+            return false;
+        if (IsFullscreenHidden && !IsTemporarilyRevealed)
+            return false;
+
+        if (IsLoaded && TryGetElementPhysicalBounds(DockPill, out var livePillRect))
+        {
+            _cachedDockPillPhysicalRect = livePillRect;
+            return livePillRect.Contains(screenX, screenY);
+        }
+
+        return _cachedDockPillPhysicalRect is { IsEmpty: false } cachedPillRect &&
+               cachedPillRect.Contains(screenX, screenY);
+    }
+
+    public DockMonitorZone GetIntellihideDockZone()    {
         if (!_isClosed && IsVisible && IsLoaded && TryGetElementPhysicalBounds(DockPill, out var livePillRect))
         {
             _cachedDockPillPhysicalRect = livePillRect;
