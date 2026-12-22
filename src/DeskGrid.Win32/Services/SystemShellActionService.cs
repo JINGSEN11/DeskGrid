@@ -596,6 +596,39 @@ public static class SystemShellActionService
 
     public static bool OpenVolumeMixer() => LaunchShellUri("ms-settings:apps-volume");
 
+    /// <summary>Opens the Windows Settings app (ms-settings:) — used by the Start panel settings button.</summary>
+    public static bool OpenSystemSettings() => LaunchShellUri("ms-settings:");
+
+    /// <summary>
+    /// Synchronously hides a popup/menu window at the Win32 level. Used right before exiting so
+    /// a WPF ContextMenu popup disappears immediately even if the UI thread is about to block.
+    /// </summary>
+    public static void HideWindowImmediately(nint hwnd)
+    {
+        if (hwnd == 0)
+            return;
+        try
+        {
+            NativeMethods.ShowWindow(hwnd, NativeMethods.SW_HIDE);
+            NativeMethods.SetWindowPos(
+                hwnd,
+                0,
+                0,
+                0,
+                0,
+                0,
+                NativeMethods.SWP_NOMOVE |
+                NativeMethods.SWP_NOSIZE |
+                NativeMethods.SWP_NOZORDER |
+                NativeMethods.SWP_NOACTIVATE |
+                NativeMethods.SWP_HIDEWINDOW);
+        }
+        catch
+        {
+            // Best-effort hide
+        }
+    }
+
     private static bool LaunchShellUri(string uri)
     {
         try

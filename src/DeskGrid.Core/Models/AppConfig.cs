@@ -83,6 +83,7 @@ public sealed class StartMenuConfig
     public const int MinIconSize = 20;
     public const int MaxIconSize = 44;
     public const int DefaultIconSize = 30;
+    public const int MaxCategoryCount = 8;
 
     /// <summary>
     /// When true, the Dock Start button opens the custom Start panel.
@@ -95,6 +96,13 @@ public sealed class StartMenuConfig
 
     public List<StartMenuItem> Items { get; set; } = [];
 
+    /// <summary>
+    /// User-defined categories shown as tabs next to the "Apps" tab in the Start panel.
+    /// Items reference a category via <see cref="StartMenuItem.CategoryId"/>; items without
+    /// a category (or with an orphaned id) are shown on the "Apps" tab.
+    /// </summary>
+    public List<StartMenuCategory> Categories { get; set; } = [];
+
     public static int ClampIconSize(int value) => Math.Clamp(value, MinIconSize, MaxIconSize);
 }
 
@@ -106,6 +114,19 @@ public sealed class StartMenuItem
     public string? Arguments { get; set; }
     public string? AppKey { get; set; }
     public BoxItemKind Kind { get; set; } = BoxItemKind.Application;
+
+    /// <summary>Category tab this item belongs to; null/empty means the "Apps" tab.</summary>
+    public string? CategoryId { get; set; }
+}
+
+/// <summary>
+/// A user-defined Start panel category (tab). Colors are fixed by the two-tone
+/// "convex" tab design (active tint vs. strip contrast), not per-category.
+/// </summary>
+public sealed class StartMenuCategory
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Name { get; set; } = string.Empty;
 }
 
 public sealed class AppearanceSettings
