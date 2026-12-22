@@ -1701,7 +1701,9 @@ public partial class StartPanelWindow : Window
         _tileRenameBox = box;
         _tileRenameParent = parent;
         _tileRenameIndex = index;
-        parent.Children[index] = box;
+        // UIElementCollection's indexer setter cannot overwrite an occupied slot; detach then insert.
+        parent.Children.RemoveAt(index);
+        parent.Children.Insert(index, box);
         box.KeyDown += OnTileRenameKeyDown;
         box.LostKeyboardFocus += OnTileRenameLostFocus;
         entry.Tile.ToolTip = null;
@@ -1802,7 +1804,8 @@ public partial class StartPanelWindow : Window
                     _tileRenameIndex < _tileRenameParent.Children.Count &&
                     ReferenceEquals(_tileRenameParent.Children[_tileRenameIndex], box))
                 {
-                    _tileRenameParent.Children[_tileRenameIndex] = entry.Name;
+                    _tileRenameParent.Children.RemoveAt(_tileRenameIndex);
+                    _tileRenameParent.Children.Insert(_tileRenameIndex, entry.Name);
                 }
             }
         }
