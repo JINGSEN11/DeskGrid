@@ -766,4 +766,141 @@ public sealed class CustomSystemTrayTests
         AssertEx.Equal(TrayMatchSource.ProcessMetadata, oneDriveWins.MatchSource);
         AssertEx.Equal(9901, oneDriveWins.MatchedProcessId);
     }
+
+    [TestFact]
+    public void SystemTrayCatalogMatcher_EmptyTooltipResidualMatching_MatchesNtqqPrefersZoneAndPreventsDoubleConsume()
+    {
+        var settings = new[]
+        {
+            // System / excluded processes with empty InitialTooltip must be ignored
+            new NotifyIconSettingRecord("sys1", @"C:\Windows\explorer.exe", @"C:\Windows\explorer.exe", "", "Microsoft", 1, true),
+            new NotifyIconSettingRecord("sys2", @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe", @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe", "", "Microsoft", 1, true),
+            // Already matched by Pass 1 non-empty tooltip
+            new NotifyIconSettingRecord("steam1", @"D:\Apps\Steam\steam.exe", @"D:\Apps\Steam\steam.exe", "Steam", "", 1, true, "Steam", "Steam Client"),
+            // Duplicate subkeys for NTQQ (Pinned, empty InitialTooltip, IconSnapshot=true)
+            new NotifyIconSettingRecord("qq-old", @"D:\Apps\QQ\QQ.exe", @"D:\Apps\QQ\QQ.exe", "", "Tencent", 1, false, "QQ", "QQ"),
+            new NotifyIconSettingRecord("qq-live", @"D:\Apps\QQ\QQ.exe", @"D:\Apps\QQ\QQ.exe", "", "Tencent", 1, true, "QQ", "QQ"),
+            // Overflow empty-tooltip app (IsPromoted != 1)
+            new NotifyIconSettingRecord("ovf1", @"D:\Apps\Snipaste\Snipaste.exe", @"D:\Apps\Snipaste\Snipaste.exe", "", "", -1, true, "Snipaste", "Snipaste"),
+            // Stopped app with empty tooltip must never match
+            new NotifyIconSettingRecord("dead1", @"D:\Apps\StoppedApp\StoppedApp.exe", @"D:\Apps\StoppedApp\StoppedApp.exe", "", "", 1, true, "StoppedApp", "StoppedApp")
+        };
+
+        var running = new[]
+        {
+            new RunningProcessSnapshot(100, "explorer", @"C:\Windows\explorer.exe"),
+            new RunningProcessSnapshot(101, "msedge", @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"),
+            new RunningProcessSnapshot(200, "steam", @"D:\Apps\Steam\steam.exe", "Steam", "Steam Client"),
+            new RunningProcessSnapshot(201, "QQ", @"D:\Apps\QQ\QQ.exe", "QQ", "QQ"),
+            new RunningProcessSnapshot(202, "Snipaste", @"D:\Apps\Snipaste\Snipaste.exe", "Snipaste", "Snipaste")
+        };
+
+        var rawItems = new[]
+        {
+            new RawTrayItemDescriptor("Pinned:1", "Steam", "Steam", TrayItemZone.Pinned, 0),
+            new RawTrayItemDescriptor("Pinned:2", "", "", TrayItemZone.Pinned, 1),
+            new RawTrayItemDescriptor("Overflow:1", "", "", TrayItemZone.Overflow, 0),
+            // Extra empty-tooltip item after QQ & Snipaste are consumed must remain None (no double-consume of qq-old or system hosts)
+            new RawTrayItemDescriptor("Pinned:3", "", "", TrayItemZone.Pinned, 2)
+        };
+
+        var matched = SystemTrayCatalogMatcher.MatchAllTrayItems(rawItems, settings, running);
+        AssertEx.Equal(4, matched.Count);
+
+        AssertEx.Equal(TrayMatchSource.ExactTooltip, matched[0].MatchSource);
+        AssertEx.Equal(200, matched[0].MatchedProcessId);
+
+        // Pinned empty item picks qq-live (IsPromoted==1 + HasIconSnapshot==true)
+        AssertEx.Equal(TrayMatchSource.EmptyTooltipResidual, matched[1].MatchSource);
+        AssertEx.Equal(201, matched[1].MatchedProcessId);
+        AssertEx.Equal("qq-live", matched[1].Setting?.SubKeyName);
+
+        // Overflow empty item picks ovf1 (IsPromoted!=1)
+        AssertEx.Equal(TrayMatchSource.EmptyTooltipResidual, matched[2].MatchSource);
+        AssertEx.Equal(202, matched[2].MatchedProcessId);
+        AssertEx.Equal("ovf1", matched[2].Setting?.SubKeyName);
+
+        // Third empty item must NOT double-consume qq-old or pick explorer/msedge/StoppedApp
+        AssertEx.Equal(TrayMatchSource.None, matched[3].MatchSource);
+        AssertEx.True(matched[3].MatchedProcessId is null);
+    }
+
+    [TestFact]
+    public void SystemTrayCatalogMatcher_EmptyTooltipResidualMatching_CrossZoneFallbackRequiresUniqueCandidate()
+    {
+        var settingsSingle = new[]
+        {
+            new NotifyIconSettingRecord("qq-ovf", @"D:\Apps\QQ\QQ.exe", @"D:\Apps\QQ\QQ.exe", "", "Tencent", -1, true, "QQ", "QQ")
+        };
+        var settingsAmbiguous = new[]
+        {
+            new NotifyIconSettingRecord("qq-ovf", @"D:\Apps\QQ\QQ.exe", @"D:\Apps\QQ\QQ.exe", "", "Tencent", -1, true, "QQ", "QQ"),
+            new NotifyIconSettingRecord("app2-ovf", @"D:\Apps\AppTwo\AppTwo.exe", @"D:\Apps\AppTwo\AppTwo.exe", "", "", -1, true, "AppTwo", "AppTwo")
+        };
+        var running = new[]
+        {
+            new RunningProcessSnapshot(301, "QQ", @"D:\Apps\QQ\QQ.exe", "QQ", "QQ"),
+            new RunningProcessSnapshot(302, "AppTwo", @"D:\Apps\AppTwo\AppTwo.exe", "AppTwo", "AppTwo")
+        };
+
+        // Pinned empty item with no IsPromoted==1 candidate falls back when exactly 1 unconsumed running candidate exists
+        var uniqueFallback = SystemTrayCatalogMatcher.MatchAllTrayItems(
+            [new RawTrayItemDescriptor("Pinned:1", "", "", TrayItemZone.Pinned, 0)],
+            settingsSingle,
+            running);
+        AssertEx.Equal(TrayMatchSource.EmptyTooltipResidual, uniqueFallback[0].MatchSource);
+        AssertEx.Equal(301, uniqueFallback[0].MatchedProcessId);
+
+        // When 2 unconsumed cross-zone candidates exist, must stay None instead of guessing
+        var ambiguousFallback = SystemTrayCatalogMatcher.MatchAllTrayItems(
+            [new RawTrayItemDescriptor("Pinned:1", "", "", TrayItemZone.Pinned, 0)],
+            settingsAmbiguous,
+            running);
+        AssertEx.Equal(TrayMatchSource.None, ambiguousFallback[0].MatchSource);
+    }
+
+    [TestFact]
+    public void SystemTrayCatalogMatcher_DisplayTitleBackfillAndSessionRuntimeHints_WorkEndToEnd()
+    {
+        var emptyRaw = new RawTrayItemDescriptor("Pinned:42.7", "", "", TrayItemZone.Pinned, 0);
+
+        // 1. Setting.ProductName wins first
+        var sProd = new NotifyIconSettingRecord("k1", @"D:\Apps\QQ\QQ.exe", @"D:\Apps\QQ\QQ.exe", "", "", 1, true, ProductName: "QQ", FileDescription: "QQ Client");
+        var meta1 = new MatchedTrayItemMetadata(sProd, @"D:\Apps\QQ\QQ.exe", 401, "QQ", TrayMatchSource.EmptyTooltipResidual);
+        AssertEx.Equal("QQ", CustomSystemTrayService.BuildEntry(emptyRaw, null, meta1, null).DisplayTitle);
+
+        // 2. Running process ProductName when Setting.ProductName is blank
+        var sNoProd = new NotifyIconSettingRecord("k2", @"D:\Apps\AppA\AppA.exe", @"D:\Apps\AppA\AppA.exe", "", "", 1, true, ProductName: null, FileDescription: "AppA Desc");
+        var meta2 = new MatchedTrayItemMetadata(sNoProd, @"D:\Apps\AppA\AppA.exe", 402, "AppA", TrayMatchSource.EmptyTooltipResidual);
+        var proc2 = new RunningProcessSnapshot(402, "AppA", @"D:\Apps\AppA\AppA.exe", ProductName: "AppA Pro", FileDescription: "AppA Proc Desc");
+        AssertEx.Equal("AppA Pro", CustomSystemTrayService.BuildEntry(emptyRaw, null, meta2, null, [proc2]).DisplayTitle);
+
+        // 3. FileDescription when both ProductNames are blank
+        var proc3 = new RunningProcessSnapshot(403, "AppB", @"D:\Apps\AppB\AppB.exe", ProductName: null, FileDescription: "AppB Helper");
+        var meta3 = new MatchedTrayItemMetadata(null, @"D:\Apps\AppB\AppB.exe", 403, "AppB", TrayMatchSource.DynamicStatusRule);
+        AssertEx.Equal("AppB Helper", CustomSystemTrayService.BuildEntry(emptyRaw, null, meta3, null, [proc3]).DisplayTitle);
+
+        // 4. EXE filename stem when all metadata is blank
+        var proc4 = new RunningProcessSnapshot(404, "QQ", @"D:\Apps\QQ\QQ.exe");
+        var meta4 = new MatchedTrayItemMetadata(null, @"D:\Apps\QQ\QQ.exe", 404, "QQ", TrayMatchSource.DynamicStatusRule);
+        AssertEx.Equal("QQ", CustomSystemTrayService.BuildEntry(emptyRaw, null, meta4, null, [proc4]).DisplayTitle);
+
+        // 5. Unmatched stays empty so UI can apply its localized fallback
+        var metaNone = new MatchedTrayItemMetadata(null, null, null, null, TrayMatchSource.None);
+        AssertEx.Equal(string.Empty, CustomSystemTrayService.BuildEntry(emptyRaw, null, metaNone, null).DisplayTitle);
+
+        // 6. Session runtime-key hint matches only while learned process is running and respects bounded capacity
+        using var shellIconService = new ShellIconService();
+        using var trayService = new CustomSystemTrayService(shellIconService);
+        trayService.RememberSessionRuntimeExeHint(emptyRaw.RuntimeKey, @"D:\Apps\QQ\QQ.exe");
+
+        var hitRunning = trayService.TryMatchFromSessionRuntimeHint(emptyRaw, [sProd], [proc4]);
+        AssertEx.True(hitRunning is not null);
+        AssertEx.Equal(404, hitRunning!.MatchedProcessId);
+        AssertEx.Equal(@"D:\Apps\QQ\QQ.exe", hitRunning.ResolvedExecutablePath);
+        AssertEx.Equal("k1", hitRunning.Setting?.SubKeyName);
+
+        var missStopped = trayService.TryMatchFromSessionRuntimeHint(emptyRaw, [sProd], []);
+        AssertEx.True(missStopped is null, "Runtime-key session hint must not match once the process has exited.");
+    }
 }

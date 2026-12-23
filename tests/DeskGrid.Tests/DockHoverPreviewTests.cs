@@ -237,6 +237,44 @@ public sealed class DockHoverPreviewTests
         AssertEx.Equal(DockClickActionKind.ActivateWindow, primaryMinimized.Action);
         AssertEx.Equal((nint)1001, primaryMinimized.WindowHandle);
 
+        // Edge cases: all windows minimized -> falls back to first window; second window active -> minimizes second; empty -> Launch
+        var allMinimized = new DockSlotItem
+        {
+            Id = "all-min",
+            AppKey = "all-min",
+            DisplayName = "all-min",
+            TargetPath = @"C:\Apps\all-min.exe",
+            IsPinned = true,
+            RunningWindows =
+            [
+                new RunningWindowInfo { Handle = (nint)2000, ProcessName = "all-min", ExecutablePath = @"C:\Apps\all-min.exe", AppKey = "all-min", Title = "W1", IsActive = false, IsMinimized = true },
+                new RunningWindowInfo { Handle = (nint)2001, ProcessName = "all-min", ExecutablePath = @"C:\Apps\all-min.exe", AppKey = "all-min", Title = "W2", IsActive = false, IsMinimized = true }
+            ]
+        };
+        var primaryAllMinimized = DockManager.DecidePrimaryWindowAction(allMinimized);
+        AssertEx.Equal(DockClickActionKind.ActivateWindow, primaryAllMinimized.Action);
+        AssertEx.Equal((nint)2000, primaryAllMinimized.WindowHandle);
+
+        var secondActive = new DockSlotItem
+        {
+            Id = "second-active",
+            AppKey = "second-active",
+            DisplayName = "second-active",
+            TargetPath = @"C:\Apps\second-active.exe",
+            IsPinned = true,
+            RunningWindows =
+            [
+                new RunningWindowInfo { Handle = (nint)3000, ProcessName = "second-active", ExecutablePath = @"C:\Apps\second-active.exe", AppKey = "second-active", Title = "W1", IsActive = false, IsMinimized = false },
+                new RunningWindowInfo { Handle = (nint)3001, ProcessName = "second-active", ExecutablePath = @"C:\Apps\second-active.exe", AppKey = "second-active", Title = "W2", IsActive = true, IsMinimized = false }
+            ]
+        };
+        var primarySecondActive = DockManager.DecidePrimaryWindowAction(secondActive);
+        AssertEx.Equal(DockClickActionKind.MinimizeWindow, primarySecondActive.Action);
+        AssertEx.Equal((nint)3001, primarySecondActive.WindowHandle);
+
+        var noWindows = CreateSlot("idle-app", windowCount: 0);
+        AssertEx.Equal(DockClickActionKind.Launch, DockManager.DecidePrimaryWindowAction(noWindows).Action);
+
         // Global mouse-down must NOT prematurely dismiss when clicking the active anchor tile itself
         var popupBounds = new PhysicalRect(200, 700, 600, 860);
         var anchorTileBounds = new PhysicalRect(350, 900, 410, 960);

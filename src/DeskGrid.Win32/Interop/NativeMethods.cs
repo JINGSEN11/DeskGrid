@@ -64,6 +64,7 @@ internal static partial class NativeMethods
     public const uint WM_RBUTTONUP = 0x0205;
     public const uint WM_MOUSEWHEEL = 0x020A;
     public const uint LLMHF_INJECTED = 0x00000001;
+    public const uint LLMHF_LOWER_IL_INJECTED = 0x00000002;
     public const uint WM_USER = 0x0400;
     public const uint BM_CLICK = 0x00F5;
     public const uint GUI_INMENUMODE = 0x00000004;
@@ -107,17 +108,23 @@ internal static partial class NativeMethods
     public const uint WINEVENT_OUTOFCONTEXT = 0x0000;
     public const uint WINEVENT_SKIPOWNPROCESS = 0x0002;
 
+    public const byte VK_SHIFT = 0x10;
+    public const byte VK_CONTROL = 0x11;
+    public const byte VK_MENU = 0x12;
     public const byte VK_ESCAPE = 0x1B;
     public const byte VK_SPACE = 0x20;
-    public const byte VK_B = 0x42;
-    public const byte VK_LWIN = 0x5B;
-    public const byte VK_CONTROL = 0x11;
     public const byte VK_LEFT = 0x25;
     public const byte VK_RIGHT = 0x27;
+    public const byte VK_B = 0x42;
+    public const byte VK_LWIN = 0x5B;
+    public const byte VK_RWIN = 0x5C;
+    public const byte VK_LCONTROL = 0xA2;
     public const byte VK_APPS = 0x5D;
     public const byte VK_D = 0x44;
     public const byte VK_R = 0x52;
+    public const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
     public const uint KEYEVENTF_KEYUP = 0x0002;
+    public const uint INPUT_KEYBOARD = 1;
     public const int ASFW_ANY = -1;
 
     public const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
@@ -1054,8 +1061,58 @@ internal static partial class NativeMethods
         public string DeviceKey;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct INPUT
+    {
+        public uint type;
+        public INPUTUNION u;
+    }
+
+    [StructLayout(LayoutKind.Explicit)]
+    public struct INPUTUNION
+    {
+        [FieldOffset(0)] public MOUSEINPUT mi;
+        [FieldOffset(0)] public KEYBDINPUT ki;
+        [FieldOffset(0)] public HARDWAREINPUT hi;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MOUSEINPUT
+    {
+        public int dx;
+        public int dy;
+        public uint mouseData;
+        public uint dwFlags;
+        public uint time;
+        public nuint dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct KEYBDINPUT
+    {
+        public ushort wVk;
+        public ushort wScan;
+        public uint dwFlags;
+        public uint time;
+        public nuint dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct HARDWAREINPUT
+    {
+        public uint uMsg;
+        public ushort wParamL;
+        public ushort wParamH;
+    }
+
     [DllImport("user32.dll", SetLastError = true)]
     public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, nuint dwExtraInfo);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern uint SendInput(uint cInputs, INPUT[] pInputs, int cbSize);
+
+    [DllImport("user32.dll")]
+    public static extern short GetAsyncKeyState(int vKey);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "EnumDisplayDevicesW")]
     [return: MarshalAs(UnmanagedType.Bool)]

@@ -27,6 +27,7 @@
     <sys:String x:Key="StrSettingsDockMultiMonitorFollowMouse">Follow Mouse Display</sys:String>
     <sys:String x:Key="StrSettingsDockScaleLabel">Dock Size Scale</sys:String>
     <sys:String x:Key="StrSettingsDockWindowThumbnailPreview">Live window thumbnail previews (falls back to compact text list when disabled)</sys:String>
+    <sys:String x:Key="StrSettingsDockWheelDesktopSwitch">Switch virtual desktops by scrolling over the Dock pill (scroll up for left, down for right, no wrap-around)</sys:String>
     <sys:String x:Key="StrSettingsDockShowDesktopIconsToggleButton">Show desktop files toggle button on Dock</sys:String>
     <sys:String x:Key="StrSettingsDockShowSystemTrayButton">Show System Tray button on Dock (quick-peek native tray while taskbar is hidden)</sys:String>
     <sys:String x:Key="StrSettingsDockAutoHideIntellihide">Auto-hide Dock when overlapped by windows, split-screen, or fullscreen (Intellihide)</sys:String>

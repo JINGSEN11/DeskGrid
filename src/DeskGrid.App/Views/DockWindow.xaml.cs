@@ -45,6 +45,7 @@ public partial class DockWindow : Window
     private readonly Action<FrameworkElement, FrameworkElement, DisplayMonitorInfo>? _onToggleStartPanel;
     private readonly Func<Window, bool>? _isStartPanelOpenOnDock;
     private readonly Action? _onHideStartPanel;
+    private readonly Action? _requestMemoryTrim;
 
     private readonly DispatcherTimer _clockTimer;
     private readonly DispatcherTimer _hoverPreviewOpenTimer;
@@ -107,6 +108,7 @@ public partial class DockWindow : Window
     private bool _reorderCommittedDuringDrag;
 
     public event EventHandler? DockZoneChanged;
+    public event EventHandler? WheelHitStateChanged;
 
     public DisplayMonitorInfo TargetMonitor => _targetMonitor;
     public bool IsClosed => _isClosed;
@@ -162,7 +164,8 @@ public partial class DockWindow : Window
         Action<DisplayMonitorInfo>? onOpenStartMenu = null,
         Action<FrameworkElement, FrameworkElement, DisplayMonitorInfo>? onToggleStartPanel = null,
         Func<Window, bool>? isStartPanelOpenOnDock = null,
-        Action? onHideStartPanel = null)
+        Action? onHideStartPanel = null,
+        Action? requestMemoryTrim = null)
     {
         InitializeComponent();
 
@@ -188,6 +191,7 @@ public partial class DockWindow : Window
         _onToggleStartPanel = onToggleStartPanel;
         _isStartPanelOpenOnDock = isStartPanelOpenOnDock;
         _onHideStartPanel = onHideStartPanel;
+        _requestMemoryTrim = requestMemoryTrim;
         _targetMonitor = targetMonitor ?? DisplayMonitorService.GetPrimaryMonitor();
         Topmost = _appConfig.Dock.LayerMode != DockLayerMode.DesktopOnly;
         WindowStartupLocation = WindowStartupLocation.Manual;
@@ -256,6 +260,7 @@ public partial class DockWindow : Window
             {
                 _windowTracker.RegisterExcludedWindow(_registeredHwnd);
                 DwmPeekService.TryExcludeWindowFromPeek(_registeredHwnd);
+                NotifyWheelHitStateChanged();
             }
 
             // Pre-position HWND directly onto target monitor in physical coordinates before WPF completes layout/DPI negotiation
@@ -428,6 +433,7 @@ public partial class DockWindow : Window
         _activePopupAnchorTile = null;
         _activePopupOpenedByClick = false;
         DockZoneChanged = null;
+        WheelHitStateChanged = null;
     }
 
     public void SetTargetMonitor(DisplayMonitorInfo monitor, bool smoothTransition = false)
@@ -1053,7 +1059,29 @@ public partial class DockWindow : Window
             var activeSlot = snapshot.PinnedSlots.FirstOrDefault(s => string.Equals(s.Id, _activePopupSlotId, StringComparison.Ordinal))
                 ?? snapshot.RunningOnlySlots.FirstOrDefault(s => string.Equals(s.Id, _activePopupSlotId, StringComparison.Ordinal));
             if (activeSlot is null || activeSlot.RunningCount == 0)
+            {
                 DismissActiveWindowPopup();
+            }
+            else
+            {
+                if (_activePeekWindowHandle != 0 &&
+                    (!activeSlot.RunningWindows.Any(w => w.Handle == _activePeekWindowHandle) ||
+                     !DwmPeekService.IsWindowAlive(_activePeekWindowHandle)))
+                {
+                    CancelThumbnailPeek();
+                }
+                else if (_pendingThumbnailPeekHandle != 0 &&
+                         (!activeSlot.RunningWindows.Any(w => w.Handle == _pendingThumbnailPeekHandle) ||
+                          !DwmPeekService.IsWindowAlive(_pendingThumbnailPeekHandle)))
+                {
+                    _thumbnailPeekTimer.Stop();
+                    _pendingThumbnailPeekHandle = 0;
+                }
+            }
+        }
+        else if (_activePeekWindowHandle != 0 || _pendingThumbnailPeekHandle != 0)
+        {
+            CancelThumbnailPeek();
         }
         if (pinnedChanged || runningChanged || metricsChanged || prevDividerVis != RunningDivider.Visibility)
         {
@@ -1210,29 +1238,60 @@ public partial class DockWindow : Window
         UpdateCachedDockPillZone(dipWidth, dipHeight);
     }
 
+    private void NotifyWheelHitStateChanged() =>
+        WheelHitStateChanged?.Invoke(this, EventArgs.Empty);
+
     /// <summary>
-    /// Returns true when the given physical screen point (e.g. the mouse-wheel hook cursor position)
-    /// lies on the visible Dock pill. Hidden / click-through / tray-peek states return false so the
-    /// wheel is only captured where the user actually sees the Dock.
+    /// Exports this Dock's HWND and cached physical pill rectangle when it can safely accept
+    /// mouse-wheel virtual desktop switching (visible, hit-testable, not soft-hidden, not dodging,
+    /// and no interactive overlay/popup/drag active).
     /// </summary>
-    public bool IsScreenPointOnDockPill(int screenX, int screenY)
+    public bool TryGetWheelHitTarget(out WheelHitTarget target)
     {
+        target = default;
         if (_isClosed || !IsVisible || !IsHitTestVisible || _isIntellihideSoftHidden || _isTrayPeekDodging)
             return false;
         if (IsFullscreenHidden && !IsTemporarilyRevealed)
             return false;
+        if (HasActiveOverlay)
+            return false;
+
+        var hwnd = _registeredHwnd != 0 ? _registeredHwnd : new WindowInteropHelper(this).Handle;
+        if (hwnd == 0)
+            return false;
+
+        if (_cachedDockPillPhysicalRect is { IsEmpty: false } cachedPillRect)
+        {
+            target = new WheelHitTarget(hwnd, cachedPillRect);
+            return true;
+        }
 
         if (IsLoaded && TryGetElementPhysicalBounds(DockPill, out var livePillRect))
         {
             _cachedDockPillPhysicalRect = livePillRect;
-            return livePillRect.Contains(screenX, screenY);
+            target = new WheelHitTarget(hwnd, livePillRect);
+            return true;
         }
 
-        return _cachedDockPillPhysicalRect is { IsEmpty: false } cachedPillRect &&
-               cachedPillRect.Contains(screenX, screenY);
+        return false;
     }
 
-    public DockMonitorZone GetIntellihideDockZone()    {
+    /// <summary>
+    /// Returns true when the given physical screen point (e.g. the mouse-wheel hook cursor position)
+    /// lies on the visible, unobstructed Dock pill with no active overlay. Hidden / click-through /
+    /// tray-peek / occluded (e.g. DesktopOnly behind normal windows) states return false.
+    /// </summary>
+    public bool IsScreenPointOnDockPill(int screenX, int screenY)
+    {
+        if (!TryGetWheelHitTarget(out var target))
+            return false;
+
+        return target.PillRect.Contains(screenX, screenY) &&
+               DesktopHostService.IsCursorOverWindow(target.Hwnd, screenX, screenY);
+    }
+
+    public DockMonitorZone GetIntellihideDockZone()
+    {
         if (!_isClosed && IsVisible && IsLoaded && TryGetElementPhysicalBounds(DockPill, out var livePillRect))
         {
             _cachedDockPillPhysicalRect = livePillRect;
@@ -1283,6 +1342,7 @@ public partial class DockWindow : Window
         {
             _cachedDockPillPhysicalRect = nextPillRect;
             DockZoneChanged?.Invoke(this, EventArgs.Empty);
+            NotifyWheelHitStateChanged();
         }
     }
 
@@ -1460,6 +1520,7 @@ public partial class DockWindow : Window
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
         };
         BeginAnimation(OpacityProperty, anim);
+        NotifyWheelHitStateChanged();
     }
 
     private void HideBackToFullscreenQuietly()
@@ -1511,9 +1572,11 @@ public partial class DockWindow : Window
 
         if (shouldDodge)
         {
+            DismissActiveWindowPopup();
             PinnedPanel.SmoothResetScales();
             RunningPanel.SmoothResetScales();
             SyncClickThroughState();
+            NotifyWheelHitStateChanged();
 
             if (!IsDockVisuallyShown)
                 return;
@@ -1538,6 +1601,7 @@ public partial class DockWindow : Window
         else
         {
             SyncClickThroughState();
+            NotifyWheelHitStateChanged();
 
             if (!IsDockVisuallyShown || (IsFullscreenHidden && !IsTemporarilyRevealed))
                 return;
@@ -1582,6 +1646,7 @@ public partial class DockWindow : Window
 
         ApplyClockSettings();
         RepositionDock();
+        NotifyWheelHitStateChanged();
     }
 
     private void CancelFadeAnimation()
@@ -1627,6 +1692,7 @@ public partial class DockWindow : Window
         _isIntellihideSoftHidden = true;
         Opacity = 0.0;
         SyncClickThroughState();
+        NotifyWheelHitStateChanged();
     }
 
     public void HideDock()
@@ -1650,6 +1716,7 @@ public partial class DockWindow : Window
         }
         if (IsVisible)
             Hide();
+        NotifyWheelHitStateChanged();
     }
 
     private int GetHighDpiDockIconRequestPixels(double iconSize)
@@ -1755,6 +1822,7 @@ public partial class DockWindow : Window
             }
 
             _isDragging = true;
+            NotifyWheelHitStateChanged();
             _pendingRefreshAfterDrag = false;
             _reorderCommittedDuringDrag = false;
             _dragSourcePinnedIndex = candidate.IsPinned ? FindPinnedTileIndex(candidate.Id) : -1;
@@ -1798,6 +1866,7 @@ public partial class DockWindow : Window
                 _dragSourcePinnedIndex = -1;
                 _reorderCommittedDuringDrag = false;
                 _pendingRefreshAfterDrag = false;
+                NotifyWheelHitStateChanged();
 
                 if (needsRefresh)
                     RefreshDock();
@@ -2043,6 +2112,7 @@ public partial class DockWindow : Window
             popup.ThumbnailPeekEnded -= OnPopupThumbnailPeekEnded;
             popup.ThumbnailPeekCanceled -= OnPopupThumbnailPeekCanceled;
             try { popup.Dismiss(); } catch { }
+            _requestMemoryTrim?.Invoke();
         }
 
         UpdateGlobalMouseDismissSubscription();
@@ -2235,9 +2305,6 @@ public partial class DockWindow : Window
 
         if (_activePeekWindowHandle == targetHandle)
             return true;
-
-        if (_activePeekWindowHandle != 0)
-            EndActiveAeroPeek();
 
         var dockHwnd = _registeredHwnd != 0 ? _registeredHwnd : new WindowInteropHelper(this).Handle;
         if (!DwmPeekService.TrySetWindowPeek(enable: true, targetHandle, dockHwnd))
@@ -2457,16 +2524,13 @@ public partial class DockWindow : Window
                 _activePopupAnchorTile = null;
                 _activePopupOpenedByClick = false;
                 _hoverPreviewCloseTimer.Stop();
+                _requestMemoryTrim?.Invoke();
             }
             UpdateGlobalMouseDismissSubscription();
         };
         UpdateGlobalMouseDismissSubscription();
 
         popup.Show();
-
-        var popupHwnd = new WindowInteropHelper(popup).Handle;
-        if (popupHwnd != 0)
-            DwmPeekService.TryExcludeWindowFromPeek(popupHwnd);
     }
 
     private static SolidColorBrush CreateFrozenBrush(Color color)
@@ -2859,6 +2923,8 @@ public partial class DockWindow : Window
             _desktopHost.GlobalMouseButtonDown -= OnGlobalMouseButtonDown;
             _globalMouseDismissSubscribed = false;
         }
+
+        NotifyWheelHitStateChanged();
     }
 
     private void UnsubscribeGlobalMouseDismiss()

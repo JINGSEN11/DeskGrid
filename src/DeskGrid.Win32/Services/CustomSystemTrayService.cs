@@ -59,6 +59,7 @@ public sealed class CustomSystemTrayService : IDisposable
     private const int DefaultMaxSnapshotCacheEntries = 48;
     private const int DefaultMaxFileMetaCacheEntries = 128;
     private const int DefaultMaxSessionTooltipHints = 32;
+    private const int DefaultMaxSessionRuntimeHints = 32;
     private static readonly TimeSpan RegistryCacheTtl = TimeSpan.FromSeconds(20);
 
     private static readonly HashSet<string> NonMainWindowClasses = new(StringComparer.OrdinalIgnoreCase)
@@ -98,6 +99,7 @@ public sealed class CustomSystemTrayService : IDisposable
 
     private readonly object _sessionHintLock = new();
     private readonly Dictionary<string, string> _sessionTooltipExeHints = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _sessionRuntimeExeHints = new(StringComparer.OrdinalIgnoreCase);
 
     private volatile bool _disposed;
 
@@ -158,20 +160,37 @@ public sealed class CustomSystemTrayService : IDisposable
             var runningProcesses = CollectRunningProcessSnapshots();
 
             var entries = new List<TrayIconEntry>(rawItems.Count + 8);
-            var matchedMetaForDedup = new List<MatchedTrayItemMetadata>(rawItems.Count);
+            var pass1Matches = new List<(RawTrayItemDescriptor Raw, MatchedTrayItemMetadata Metadata)>(rawItems.Count);
+            var pass1RuntimeIds = new List<int[]?>(rawItems.Count);
 
+            // Pass 1: Match all non-empty tooltips and live session hints first so consumed apps are recorded.
             foreach (var (raw, runtimeId) in rawItems)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var meta = SystemTrayCatalogMatcher.MatchTrayItem(raw, settings, runningProcesses);
                 if (meta.MatchSource == TrayMatchSource.None)
                 {
-                    meta = TryMatchFromSessionTooltipHint(raw, settings, runningProcesses) ?? meta;
+                    meta = TryMatchFromSessionRuntimeHint(raw, settings, runningProcesses)
+                           ?? TryMatchFromSessionTooltipHint(raw, settings, runningProcesses)
+                           ?? meta;
                 }
+
+                pass1Matches.Add((raw, meta));
+                pass1RuntimeIds.Add(runtimeId);
+            }
+
+            // Pass 2: Residual matching for empty-tooltip items (e.g. NTQQ with empty szTip).
+            SystemTrayCatalogMatcher.ApplyEmptyTooltipResidualMatching(pass1Matches, settings, runningProcesses);
+
+            var matchedMetaForDedup = new List<MatchedTrayItemMetadata>(pass1Matches.Count);
+            for (var i = 0; i < pass1Matches.Count; i++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var (raw, meta) = pass1Matches[i];
                 matchedMetaForDedup.Add(meta);
 
                 var icon = await ResolveIconAsync(meta, targetIconPx, cancellationToken).ConfigureAwait(false);
-                entries.Add(BuildEntry(raw, runtimeId, meta, icon));
+                entries.Add(BuildEntry(raw, pass1RuntimeIds[i], meta, icon, runningProcesses));
             }
 
             // 3. Cold-start fallback when Explorer hasn't instantiated TopLevelWindowForOverflowXamlIsland yet
@@ -185,7 +204,7 @@ public sealed class CustomSystemTrayService : IDisposable
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     var icon = await ResolveIconAsync(meta, targetIconPx, cancellationToken).ConfigureAwait(false);
-                    entries.Add(BuildEntry(raw, runtimeId: null, meta, icon));
+                    entries.Add(BuildEntry(raw, runtimeId: null, meta, icon, runningProcesses));
                 }
             }
 
@@ -200,7 +219,7 @@ public sealed class CustomSystemTrayService : IDisposable
     public Task<bool> InvokeLeftClickAsync(TrayIconEntry entry)
     {
         ArgumentNullException.ThrowIfNull(entry);
-        return Task.Run(() =>
+        return Task.Run(async () =>
         {
             if (_disposed)
                 return false;
@@ -214,11 +233,16 @@ public sealed class CustomSystemTrayService : IDisposable
                 if (element is null)
                     return TryActivateProcessMainWindowCore(entry.MatchedProcessId, entry.ResolvedExecutablePath);
 
+                var shouldLearnRuntimeHint = ShouldLearnSessionHint(entry);
+                var beforeFg = shouldLearnRuntimeHint ? NativeMethods.GetForegroundWindow() : 0;
+
                 NativeMethods.AllowSetForegroundWindow(NativeMethods.ASFW_ANY);
                 if (element.TryGetCurrentPattern(InvokePattern.Pattern, out var invokeObj) &&
                     invokeObj is InvokePattern invoke)
                 {
                     invoke.Invoke();
+                    if (shouldLearnRuntimeHint)
+                        await ObserveForegroundAndRememberSessionHintAsync(entry, beforeFg).ConfigureAwait(false);
                     return true;
                 }
             }
@@ -244,6 +268,8 @@ public sealed class CustomSystemTrayService : IDisposable
             if (_disposed)
                 return false;
 
+            var shouldLearnRuntimeHint = ShouldLearnSessionHint(entry);
+            var beforeFg = shouldLearnRuntimeHint ? NativeMethods.GetForegroundWindow() : 0;
             var invoked = false;
             if (entry.HasNativeUiaElement)
             {
@@ -268,6 +294,13 @@ public sealed class CustomSystemTrayService : IDisposable
             if (invoked)
             {
                 await Task.Delay(90).ConfigureAwait(false);
+                if (shouldLearnRuntimeHint)
+                {
+                    var learned = TryCaptureAdoptedForegroundHint(entry, beforeFg);
+                    if (!learned)
+                        await ObserveForegroundAndRememberSessionHintAsync(entry, beforeFg, maxPolls: 3).ConfigureAwait(false);
+                }
+
                 if (IsProcessCurrentlyForeground(entry.MatchedProcessId, entry.ResolvedExecutablePath))
                     return true;
             }
@@ -406,9 +439,13 @@ public sealed class CustomSystemTrayService : IDisposable
                         {
                             targetPids.Add(fgPid);
                             if (entry.MatchSource == TrayMatchSource.None ||
+                                string.IsNullOrWhiteSpace(entry.RawTooltip) ||
                                 string.IsNullOrWhiteSpace(entry.ResolvedExecutablePath))
                             {
-                                RememberSessionTooltipExeHint(entry.RawTooltip, TryQueryProcessImagePath(fgPid));
+                                var fgExePath = TryQueryProcessImagePath(fgPid);
+                                RememberSessionTooltipExeHint(entry.RawTooltip, fgExePath);
+                                if (ShouldLearnSessionHint(entry))
+                                    RememberSessionRuntimeExeHint(entry.RuntimeKey, fgExePath);
                             }
                         }
 
@@ -737,7 +774,141 @@ public sealed class CustomSystemTrayService : IDisposable
         lock (_sessionHintLock)
         {
             _sessionTooltipExeHints.Clear();
+            _sessionRuntimeExeHints.Clear();
         }
+    }
+
+    private static bool ShouldLearnSessionHint(TrayIconEntry entry) =>
+        entry.MatchSource == TrayMatchSource.None || string.IsNullOrWhiteSpace(entry.RawTooltip);
+
+    private async Task ObserveForegroundAndRememberSessionHintAsync(
+        TrayIconEntry entry,
+        nint beforeFg,
+        int maxPolls = 5)
+    {
+        for (var i = 0; i < maxPolls && !_disposed; i++)
+        {
+            await Task.Delay(50).ConfigureAwait(false);
+            if (TryCaptureAdoptedForegroundHint(entry, beforeFg))
+                return;
+        }
+    }
+
+    private bool TryCaptureAdoptedForegroundHint(TrayIconEntry entry, nint beforeFg)
+    {
+        var currentFg = NativeMethods.GetForegroundWindow();
+        if (currentFg == 0 || currentFg == beforeFg)
+            return false;
+
+        NativeMethods.GetWindowThreadProcessId(currentFg, out var fgPid);
+        var fgClass = NativeMethods.GetWindowClassName(currentFg);
+        var ownPid = (uint)Environment.ProcessId;
+        if (!NativeContextMenuRelocationCalculator.ShouldAdoptForegroundProcessId(
+                beforeFg,
+                currentFg,
+                fgPid,
+                fgClass,
+                ownPid))
+        {
+            return false;
+        }
+
+        var fgExePath = TryQueryProcessImagePath(fgPid);
+        if (string.IsNullOrWhiteSpace(fgExePath))
+            return false;
+
+        RememberSessionRuntimeExeHint(entry.RuntimeKey, fgExePath);
+        RememberSessionTooltipExeHint(entry.RawTooltip, fgExePath);
+        return true;
+    }
+
+    internal void RememberSessionRuntimeExeHint(string? runtimeKey, string? exePath)
+    {
+        if (string.IsNullOrWhiteSpace(runtimeKey) || string.IsNullOrWhiteSpace(exePath))
+            return;
+
+        lock (_sessionHintLock)
+        {
+            if (!_sessionRuntimeExeHints.ContainsKey(runtimeKey) &&
+                _sessionRuntimeExeHints.Count >= DefaultMaxSessionRuntimeHints)
+            {
+                _sessionRuntimeExeHints.Clear();
+            }
+
+            _sessionRuntimeExeHints[runtimeKey] = exePath;
+        }
+    }
+
+    internal MatchedTrayItemMetadata? TryMatchFromSessionRuntimeHint(
+        RawTrayItemDescriptor raw,
+        IReadOnlyList<NotifyIconSettingRecord> settings,
+        IReadOnlyList<RunningProcessSnapshot> runningProcesses)
+    {
+        if (string.IsNullOrWhiteSpace(raw.RuntimeKey))
+            return null;
+
+        string? hintedExePath;
+        lock (_sessionHintLock)
+        {
+            if (!_sessionRuntimeExeHints.TryGetValue(raw.RuntimeKey, out hintedExePath) ||
+                string.IsNullOrWhiteSpace(hintedExePath))
+            {
+                return null;
+            }
+        }
+
+        var hintedStem = Path.GetFileNameWithoutExtension(hintedExePath);
+        RunningProcessSnapshot? matchedProc = null;
+        foreach (var proc in runningProcesses)
+        {
+            if (!string.IsNullOrWhiteSpace(proc.ExecutablePath) &&
+                proc.ExecutablePath.Equals(hintedExePath, StringComparison.OrdinalIgnoreCase))
+            {
+                matchedProc = proc;
+                break;
+            }
+
+            if (matchedProc is null &&
+                !string.IsNullOrEmpty(hintedStem) &&
+                proc.ProcessName.Equals(hintedStem, StringComparison.OrdinalIgnoreCase))
+            {
+                matchedProc = proc;
+            }
+        }
+
+        // Only apply a runtime-key hint while the learned process is still running.
+        if (matchedProc is null)
+            return null;
+
+        NotifyIconSettingRecord? matchedSetting = null;
+        foreach (var setting in settings)
+        {
+            if (string.IsNullOrWhiteSpace(setting.ResolvedExecutablePath))
+                continue;
+
+            var exactMatch = setting.ResolvedExecutablePath.Equals(hintedExePath, StringComparison.OrdinalIgnoreCase);
+            var stemMatch = !exactMatch && !string.IsNullOrEmpty(hintedStem) &&
+                            Path.GetFileNameWithoutExtension(setting.ResolvedExecutablePath)
+                                .Equals(hintedStem, StringComparison.OrdinalIgnoreCase);
+            if (!exactMatch && !stemMatch)
+                continue;
+
+            if (matchedSetting is null ||
+                (exactMatch && !matchedSetting.ResolvedExecutablePath.Equals(hintedExePath, StringComparison.OrdinalIgnoreCase)) ||
+                (setting.HasIconSnapshot && !matchedSetting.HasIconSnapshot))
+            {
+                matchedSetting = setting;
+            }
+        }
+
+        return new MatchedTrayItemMetadata(
+            Setting: matchedSetting,
+            ResolvedExecutablePath: !string.IsNullOrWhiteSpace(matchedSetting?.ResolvedExecutablePath)
+                ? matchedSetting.ResolvedExecutablePath
+                : hintedExePath,
+            MatchedProcessId: matchedProc.ProcessId,
+            MatchedProcessName: matchedProc.ProcessName,
+            MatchSource: TrayMatchSource.DynamicStatusRule);
     }
 
     private void RememberSessionTooltipExeHint(string? rawTooltip, string? exePath)
@@ -1434,18 +1605,20 @@ public sealed class CustomSystemTrayService : IDisposable
         return pids;
     }
 
-    private static TrayIconEntry BuildEntry(
+    internal static TrayIconEntry BuildEntry(
         RawTrayItemDescriptor raw,
         int[]? runtimeId,
         MatchedTrayItemMetadata meta,
-        BitmapSource? icon)
+        BitmapSource? icon,
+        IReadOnlyList<RunningProcessSnapshot>? runningProcesses = null)
     {
+        var displayTitle = SystemTrayCatalogMatcher.ResolveDisplayTitle(raw, meta, runningProcesses);
         return new TrayIconEntry
         {
             RuntimeKey = raw.RuntimeKey,
             RuntimeId = runtimeId,
             RawTooltip = raw.RawTooltip,
-            DisplayTitle = raw.DisplayTitle,
+            DisplayTitle = displayTitle,
             Zone = raw.Zone,
             MatchSource = meta.MatchSource,
             RegistrySubKeyName = meta.Setting?.SubKeyName,

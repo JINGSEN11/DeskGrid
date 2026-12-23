@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
@@ -104,6 +105,7 @@ public partial class WindowListPopup : Window
         UpdateHeaderTitle();
         PopulateWindowItems();
 
+        SourceInitialized += OnPopupSourceInitialized;
         Loaded += OnPopupLoaded;
         ContentRendered += OnPopupContentRendered;
         SizeChanged += OnPopupGeometryChanged;
@@ -722,6 +724,16 @@ public partial class WindowListPopup : Window
         return geometry;
     }
 
+    private void OnPopupSourceInitialized(object? sender, EventArgs e)
+    {
+        if (_closing)
+            return;
+
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd != 0)
+            DwmPeekService.TryExcludeWindowFromPeek(hwnd);
+    }
+
     private void OnPopupLoaded(object sender, RoutedEventArgs e)
     {
         if (_closing)
@@ -886,7 +898,10 @@ public partial class WindowListPopup : Window
     private void OnPopupIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
         if (!IsVisible)
+        {
+            RaiseThumbnailPeekCanceled();
             ReleaseAllThumbnails();
+        }
     }
 
     private void OnPopupClosing(object? sender, CancelEventArgs e)
@@ -899,6 +914,7 @@ public partial class WindowListPopup : Window
     protected override void OnClosed(EventArgs e)
     {
         _closing = true;
+        SourceInitialized -= OnPopupSourceInitialized;
         Loaded -= OnPopupLoaded;
         ContentRendered -= OnPopupContentRendered;
         SizeChanged -= OnPopupGeometryChanged;

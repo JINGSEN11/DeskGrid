@@ -139,6 +139,7 @@ public partial class App : Application
         };
         DispatcherUnhandledException += (_, args) =>
         {
+            try { DwmPeekService.EnsurePeekEnded(); } catch { }
             try { StopBackgroundServicesBeforeExit(requestTaskbarExitRestore: false); } catch { }
             // Explorer restore calls have no timeout; run them off the UI thread.
             _ = Task.Run(RestoreSystemStateCore);
@@ -205,8 +206,20 @@ public partial class App : Application
 
     private void OnGlobalMouseWheel(object? sender, GlobalMouseWheelEventArgs e)
     {
-        if (!_config.Dock.EnableWheelDesktopSwitch)
+        if (!_config.ShowDock || !_config.Dock.Enabled || !_config.Dock.EnableWheelDesktopSwitch)
+        {
+            _dockWheelSwitchAccumulator.Reset();
             return;
+        }
+
+        if (SystemShellActionService.IsAnyDesktopSwitchModifierPressed())
+        {
+            _dockWheelSwitchAccumulator.Reset();
+            return;
+        }
+
+        if (e.ResetAccumulatorBeforeHandling)
+            _dockWheelSwitchAccumulator.Reset();
 
         var isOverDockPill = false;
         foreach (var dock in _dockWindows)
@@ -225,9 +238,13 @@ public partial class App : Application
         }
 
         var direction = _dockWheelSwitchAccumulator.OnWheel(e.WheelDelta, Environment.TickCount64);
-        if (direction is int desktopDirection)
-            SystemShellActionService.SwitchVirtualDesktop(desktopDirection);
+        if (direction is int desktopDirection &&
+            SystemShellActionService.SwitchVirtualDesktop(desktopDirection))
+        {
+            RequestMemoryTrim();
+        }
     }
+
     private void OnFollowMouseTimerTick(object? sender, EventArgs e) => OnFollowMouseTick();
     private void OnEdgeRevealTimerTick(object? sender, EventArgs e) => OnEdgeRevealTick();
     private void OnTrayPeekMonitorTimerTick(object? sender, EventArgs e) => OnTrayPeekMonitorTick();
@@ -712,6 +729,7 @@ public partial class App : Application
     {
         if (_config is not null && _config.Dock.AutoHideOnFullscreen)
             SyncFullscreenStateToDocks();
+        SyncWheelHitTargetsToDesktopHost();
     }
 
     private void ToggleDockClockVisibility()
@@ -776,11 +794,13 @@ public partial class App : Application
             anchorDockPill,
             monitor,
             _config.Dock.DockEdge);
+        SyncWheelHitTargetsToDesktopHost();
     }
 
     private void HideControlCenter()
     {
         _controlCenterWindow?.HidePanel();
+        SyncWheelHitTargetsToDesktopHost();
     }
 
     private bool IsControlCenterOpenOnDock(Window dockWindow) =>
@@ -837,11 +857,13 @@ public partial class App : Application
         }
 
         _startPanelWindow.OpenAnchored(anchorButton, monitor, _config.Dock.DockEdge, anchorDockPill);
+        SyncWheelHitTargetsToDesktopHost();
     }
 
     private void HideStartPanel()
     {
         _startPanelWindow?.HidePanel();
+        SyncWheelHitTargetsToDesktopHost();
     }
 
     private bool IsStartPanelOpenOnDock(Window dockWindow) =>
@@ -851,6 +873,7 @@ public partial class App : Application
     {
         if (_config is not null && _config.Dock.AutoHideOnFullscreen)
             SyncFullscreenStateToDocks();
+        SyncWheelHitTargetsToDesktopHost();
     }
 
     private DateTime _lastOverlayCleanupUtc = DateTime.MinValue;
@@ -884,6 +907,7 @@ public partial class App : Application
     {
         if (_config is not null && _config.Dock.AutoHideOnFullscreen)
             SyncFullscreenStateToDocks();
+        SyncWheelHitTargetsToDesktopHost();
     }
 
     private void OpenStartMenuFromDock(DisplayMonitorInfo targetMonitor)
@@ -1029,7 +1053,8 @@ public partial class App : Application
                 onShowOwnTrayMenuAt: (originX, originY) =>
                     Dispatcher.BeginInvoke(
                         DispatcherPriority.Background,
-                        () => _trayController?.ShowTrayMenuAt(originX, originY)));
+                        () => _trayController?.ShowTrayMenuAt(originX, originY)),
+                requestMemoryTrim: RequestMemoryTrim);
             popup.Closed += (_, _) =>
             {
                 if (ReferenceEquals(_systemTrayPopupWindow, popup))
@@ -1045,6 +1070,7 @@ public partial class App : Application
             targetMonitor,
             _config.Dock.DockEdge,
             _config.Dock.AutoHideSystemTaskbar);
+        SyncWheelHitTargetsToDesktopHost();
     }
 
     private void OpenNativeSystemTrayEscapeHatch(FrameworkElement? triggerButton, DisplayMonitorInfo? targetMonitor)
@@ -1206,6 +1232,8 @@ public partial class App : Application
             _desktopHost.GlobalMouseButtonDown += OnTrayPeekGlobalMouseButtonDown;
             _trayPeekGlobalClickSubscribed = true;
         }
+
+        SyncWheelHitTargetsToDesktopHost();
     }
 
     private void StopTrayPeekMonitor()
@@ -1219,6 +1247,8 @@ public partial class App : Application
             _desktopHost.GlobalMouseButtonDown -= OnTrayPeekGlobalMouseButtonDown;
             _trayPeekGlobalClickSubscribed = false;
         }
+
+        SyncWheelHitTargetsToDesktopHost();
     }
 
     private void OnTrayOverflowWinEventSignal()
@@ -1519,14 +1549,48 @@ public partial class App : Application
             OpenStartMenuFromDock,
             ToggleStartPanel,
             IsStartPanelOpenOnDock,
-            HideStartPanel);
+            HideStartPanel,
+            requestMemoryTrim: RequestMemoryTrim);
         dock.DockZoneChanged += OnDockZoneChanged;
+        dock.WheelHitStateChanged += OnDockWheelHitStateChanged;
         return dock;
     }
 
     private void OnDockZoneChanged(object? sender, EventArgs e)
     {
         SyncDockZonesToFullscreenMonitor(refreshNow: false);
+        SyncWheelHitTargetsToDesktopHost();
+    }
+
+    private void OnDockWheelHitStateChanged(object? sender, EventArgs e)
+    {
+        SyncWheelHitTargetsToDesktopHost();
+    }
+
+    private void SyncWheelHitTargetsToDesktopHost()
+    {
+        if (_config is null ||
+            !_config.ShowDock ||
+            !_config.Dock.Enabled ||
+            !_config.Dock.EnableWheelDesktopSwitch ||
+            _dockWindows.Count == 0)
+        {
+            _desktopHost.UpdateWheelHitTargets([]);
+            _dockWheelSwitchAccumulator.Reset();
+            return;
+        }
+
+        List<WheelHitTarget>? targets = null;
+        foreach (var dock in _dockWindows)
+        {
+            if (dock.TryGetWheelHitTarget(out var target))
+            {
+                targets ??= new List<WheelHitTarget>(_dockWindows.Count);
+                targets.Add(target);
+            }
+        }
+
+        _desktopHost.UpdateWheelHitTargets(targets is { Count: > 0 } ? targets.ToArray() : []);
     }
 
     private List<DockMonitorZone> BuildCurrentDockMonitorZones()
@@ -1569,6 +1633,7 @@ public partial class App : Application
             try
             {
                 dock.DockZoneChanged -= OnDockZoneChanged;
+                dock.WheelHitStateChanged -= OnDockWheelHitStateChanged;
                 var wasClosed = dock.IsClosed;
                 dock.CleanupBeforeClose();
                 if (!wasClosed)
@@ -1582,6 +1647,7 @@ public partial class App : Application
 
         _dockWindows.Clear();
         _fullscreenMonitor.UpdateDockZones([]);
+        SyncWheelHitTargetsToDesktopHost();
         _shellService.PruneDeadWindowEntries();
     }
 
@@ -1653,6 +1719,7 @@ public partial class App : Application
             }
 
             UpdateDockMonitorTimers();
+            SyncWheelHitTargetsToDesktopHost();
             _memoryTrimmer.RequestTrim();
         });
     }
@@ -2148,6 +2215,7 @@ public partial class App : Application
 
         ApplySystemSettings();
         SyncDesktopWatcherState();
+        SyncWheelHitTargetsToDesktopHost();
         _controlCenterWindow?.SyncLiveState();
         _startPanelWindow?.SyncLiveState();
         _systemTrayPopupWindow?.SyncThemeLive();
@@ -2218,6 +2286,7 @@ public partial class App : Application
         ApplyConfiguredNativeIconVisibility(retryIfNotReady: false);
         ApplySystemSettings();
         SyncDesktopWatcherState();
+        SyncWheelHitTargetsToDesktopHost();
         _memoryTrimmer.RequestTrim();
     }
 
@@ -2246,6 +2315,7 @@ public partial class App : Application
     /// </summary>
     private void StopBackgroundServicesBeforeExit(bool requestTaskbarExitRestore)
     {
+        try { DwmPeekService.EnsurePeekEnded(); } catch { }
         try { CancelStartMenuTaskbarGuard(); } catch { }
         try { StopStartMenuTaskbarWatch(); } catch { }
         try { _trayRecoveryCoordinator?.CancelPendingRecovery(); } catch { }
@@ -2265,8 +2335,9 @@ public partial class App : Application
     /// </summary>
     private void RestoreSystemStateCore()
     {
-        // Safety red line: always restore native taskbar and desktop icons on exit,
+        // Safety red line: always restore native taskbar, desktop icons, and end any active Aero Peek on exit,
         // WITHOUT overwriting _config.HideNativeDesktopIcons so user preference persists next launch.
+        try { DwmPeekService.EnsurePeekEnded(); } catch { }
         try { _taskbarService?.RestoreIfHidden(); } catch { }
         try { _nativeIcons?.SetIconsVisible(true); } catch { }
     }

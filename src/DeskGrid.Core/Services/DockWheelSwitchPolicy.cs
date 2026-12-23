@@ -10,6 +10,7 @@ public static class DockWheelSwitchPolicy
 {
     public const int WheelNotchDelta = 120;
     public const int SwitchCooldownMs = 300;
+    public const int IdleResetMs = 450;
     public const int PreviousDesktop = -1;
     public const int NextDesktop = 1;
 
@@ -25,32 +26,43 @@ public sealed class DockWheelSwitchAccumulator
 {
     private int _accumulatedDelta;
     private long? _lastSwitchAtMs;
+    private long? _lastWheelAtMs;
 
-    public void Reset() => _accumulatedDelta = 0;
+    public void Reset()
+    {
+        _accumulatedDelta = 0;
+        _lastWheelAtMs = null;
+    }
 
     /// <summary>
     /// Feeds one wheel delta. Returns <see cref="DockWheelSwitchPolicy.PreviousDesktop"/> (-1) or
     /// <see cref="DockWheelSwitchPolicy.NextDesktop"/> (+1) when a full notch has accumulated and the
-    /// cooldown has elapsed; otherwise null. Notches consumed during the cooldown are dropped rather
-    /// than queued, so fast scrolling does not keep switching after the wheel stops.
+    /// cooldown has elapsed; otherwise null. All deltas received during cooldown are discarded and
+    /// clear any remainder so free-spin wheels or touchpad inertia cannot queue delayed or reversed
+    /// switches; fractional remainders also decay after <see cref="DockWheelSwitchPolicy.IdleResetMs"/>.
     /// </summary>
     public int? OnWheel(int wheelDelta, long nowMs)
     {
         if (wheelDelta == 0)
             return null;
 
+        if (_lastSwitchAtMs is long last && nowMs - last < DockWheelSwitchPolicy.SwitchCooldownMs)
+        {
+            _accumulatedDelta = 0;
+            _lastWheelAtMs = nowMs;
+            return null;
+        }
+
+        if (_lastWheelAtMs is long lastWheel && nowMs - lastWheel >= DockWheelSwitchPolicy.IdleResetMs)
+            _accumulatedDelta = 0;
+
+        _lastWheelAtMs = nowMs;
         _accumulatedDelta += wheelDelta;
         if (Math.Abs(_accumulatedDelta) < DockWheelSwitchPolicy.WheelNotchDelta)
             return null;
 
         var direction = DockWheelSwitchPolicy.MapDirection(_accumulatedDelta);
-        _accumulatedDelta += _accumulatedDelta > 0
-            ? -DockWheelSwitchPolicy.WheelNotchDelta
-            : DockWheelSwitchPolicy.WheelNotchDelta;
-
-        if (_lastSwitchAtMs is long last && nowMs - last < DockWheelSwitchPolicy.SwitchCooldownMs)
-            return null;
-
+        _accumulatedDelta = 0;
         _lastSwitchAtMs = nowMs;
         return direction;
     }
