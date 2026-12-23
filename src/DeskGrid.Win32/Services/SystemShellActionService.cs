@@ -493,6 +493,69 @@ public static class SystemShellActionService
         }
     }
 
+    /// <summary>
+    /// Returns true if any physical modifier key (Ctrl, Shift, Alt, Left/Right Win) is currently held.
+    /// </summary>
+    public static bool IsAnyDesktopSwitchModifierPressed() =>
+        IsVirtualKeyDown(NativeMethods.VK_CONTROL) ||
+        IsVirtualKeyDown(NativeMethods.VK_SHIFT) ||
+        IsVirtualKeyDown(NativeMethods.VK_MENU) ||
+        IsVirtualKeyDown(NativeMethods.VK_LWIN) ||
+        IsVirtualKeyDown(NativeMethods.VK_RWIN);
+
+    private static bool IsVirtualKeyDown(int vk) =>
+        (NativeMethods.GetAsyncKeyState(vk) & 0x8000) != 0;
+
+    /// <summary>
+    /// Switches the Windows virtual desktop by atomically synthesizing Ctrl+Win+Left/Right via SendInput.
+    /// Direction &lt; 0 = previous (left), otherwise next (right). Windows itself stops at the
+    /// first/last desktop, so there is no wrap-around. Skips injection if any physical modifier key is held.
+    /// </summary>
+    public static bool SwitchVirtualDesktop(int direction)
+    {
+        if (IsAnyDesktopSwitchModifierPressed())
+            return false;
+
+        var arrowVk = (ushort)(direction < 0 ? NativeMethods.VK_LEFT : NativeMethods.VK_RIGHT);
+        try
+        {
+            var inputs = new NativeMethods.INPUT[]
+            {
+                CreateKeyInput(NativeMethods.VK_LWIN, NativeMethods.KEYEVENTF_EXTENDEDKEY),
+                CreateKeyInput(NativeMethods.VK_LCONTROL, 0),
+                CreateKeyInput(arrowVk, NativeMethods.KEYEVENTF_EXTENDEDKEY),
+                CreateKeyInput(arrowVk, NativeMethods.KEYEVENTF_EXTENDEDKEY | NativeMethods.KEYEVENTF_KEYUP),
+                CreateKeyInput(NativeMethods.VK_LCONTROL, NativeMethods.KEYEVENTF_KEYUP),
+                CreateKeyInput(NativeMethods.VK_LWIN, NativeMethods.KEYEVENTF_EXTENDEDKEY | NativeMethods.KEYEVENTF_KEYUP)
+            };
+
+            var sent = NativeMethods.SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<NativeMethods.INPUT>());
+            return sent == inputs.Length;
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[SystemShellActionService] SwitchVirtualDesktop failed: {ex.Message}");
+            return false;
+        }
+    }
+
+    private static NativeMethods.INPUT CreateKeyInput(ushort vk, uint flags) =>
+        new()
+        {
+            type = NativeMethods.INPUT_KEYBOARD,
+            u = new NativeMethods.INPUTUNION
+            {
+                ki = new NativeMethods.KEYBDINPUT
+                {
+                    wVk = vk,
+                    wScan = 0,
+                    dwFlags = flags,
+                    time = 0,
+                    dwExtraInfo = 0
+                }
+            }
+        };
+
     public static bool ToggleDesktop()
     {
         object? shellInstance = null;

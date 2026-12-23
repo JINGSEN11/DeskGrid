@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Threading;
+using DeskGrid.Core.Services;
 using DeskGrid.Win32.Interop;
 
 namespace DeskGrid.Win32.Services;
@@ -21,6 +22,28 @@ public sealed class GlobalMouseButtonEventArgs : EventArgs
     public bool IsRightButton { get; }
 }
 
+public readonly record struct WheelHitTarget(nint Hwnd, PhysicalRect PillRect);
+
+public sealed class GlobalMouseWheelEventArgs : EventArgs
+{
+    public GlobalMouseWheelEventArgs(int screenX, int screenY, int wheelDelta, bool resetAccumulatorBeforeHandling = false)
+    {
+        ScreenX = screenX;
+        ScreenY = screenY;
+        WheelDelta = wheelDelta;
+        ResetAccumulatorBeforeHandling = resetAccumulatorBeforeHandling;
+    }
+
+    public int ScreenX { get; }
+    public int ScreenY { get; }
+
+    /// <summary>Signed wheel delta: positive = scrolled up, negative = scrolled down (one notch = ±120).</summary>
+    public int WheelDelta { get; }
+
+    /// <summary>True when at least one off-Dock or modifier-held wheel event occurred since the last Dock hit.</summary>
+    public bool ResetAccumulatorBeforeHandling { get; }
+}
+
 public sealed class DesktopHostService : IDisposable
 {
     private static readonly ConcurrentDictionary<nint, byte> HookedDockHwnds = new();
@@ -32,10 +55,26 @@ public sealed class DesktopHostService : IDisposable
     private long _lastClickTick;
     private NativeMethods.POINT _lastClickPoint;
     private Dispatcher? _dispatcher;
+    private WheelHitTarget[] _wheelHitTargets = [];
+    private int _wheelScrolledOutsideDock;
     private bool _disposed;
 
     public event EventHandler? EmptyDesktopDoubleClicked;
     public event EventHandler<GlobalMouseButtonEventArgs>? GlobalMouseButtonDown;
+    public event EventHandler<GlobalMouseWheelEventArgs>? GlobalMouseWheel;
+
+    /// <summary>
+    /// Atomically publishes the current set of interactive Dock pill targets for lock-free
+    /// synchronous hit-testing inside the low-level mouse wheel hook. Pass empty when the feature
+    /// is disabled or all Docks are hidden/blocked by overlays.
+    /// </summary>
+    public void UpdateWheelHitTargets(WheelHitTarget[]? targets)
+    {
+        var snapshot = targets is { Length: > 0 } ? targets : [];
+        Volatile.Write(ref _wheelHitTargets, snapshot);
+        if (snapshot.Length == 0)
+            Volatile.Write(ref _wheelScrolledOutsideDock, 1);
+    }
 
     public static (nint DesktopHostParent, nint DefView, nint SysListView) FindDesktopShellWindows()
     {
@@ -453,8 +492,46 @@ public sealed class DesktopHostService : IDisposable
             var msg = (uint)wParam;
             var isLeftDown = msg == NativeMethods.WM_LBUTTONDOWN;
             var isRightDown = msg == NativeMethods.WM_RBUTTONDOWN;
+            var isWheel = msg == NativeMethods.WM_MOUSEWHEEL;
 
-            if (isLeftDown || isRightDown)
+            if (isWheel)
+            {
+                var targets = Volatile.Read(ref _wheelHitTargets);
+                if (targets.Length > 0 && GlobalMouseWheel is not null)
+                {
+                    var hookStruct = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
+                    var delta = unchecked((short)(hookStruct.mouseData >> 16));
+                    const uint injectedMask = NativeMethods.LLMHF_INJECTED | NativeMethods.LLMHF_LOWER_IL_INJECTED;
+                    if (delta != 0 && (hookStruct.flags & injectedMask) == 0)
+                    {
+                        var pt = hookStruct.pt;
+                        var hitDock = false;
+                        for (var i = 0; i < targets.Length; i++)
+                        {
+                            var target = targets[i];
+                            if (target.PillRect.Contains(pt.X, pt.Y) &&
+                                IsCursorOverWindow(target.Hwnd, pt.X, pt.Y))
+                            {
+                                hitDock = true;
+                                break;
+                            }
+                        }
+
+                        if (hitDock && !SystemShellActionService.IsAnyDesktopSwitchModifierPressed())
+                        {
+                            var resetBeforeHandling = Interlocked.Exchange(ref _wheelScrolledOutsideDock, 0) != 0;
+                            _dispatcher?.BeginInvoke(DispatcherPriority.Input, () =>
+                                GlobalMouseWheel?.Invoke(
+                                    this,
+                                    new GlobalMouseWheelEventArgs(pt.X, pt.Y, delta, resetBeforeHandling)));
+                            return (nint)1;
+                        }
+
+                        Volatile.Write(ref _wheelScrolledOutsideDock, 1);
+                    }
+                }
+            }
+            else if (isLeftDown || isRightDown)
             {
                 var hookStruct = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
                 var pt = hookStruct.pt;
@@ -534,8 +611,10 @@ public sealed class DesktopHostService : IDisposable
         if (_disposed) return;
         _disposed = true;
         StopEmptyDesktopDoubleClickMonitor();
+        UpdateWheelHitTargets([]);
         _dispatcher = null;
         EmptyDesktopDoubleClicked = null;
         GlobalMouseButtonDown = null;
+        GlobalMouseWheel = null;
     }
 }

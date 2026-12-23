@@ -98,6 +98,7 @@ public partial class SystemTrayPopupWindow : Window
     private readonly Action? _onDismissed;
     private readonly Action<FrameworkElement?, DisplayMonitorInfo?>? _onOpenNativeTray;
     private readonly Action<int, int>? _onShowOwnTrayMenuAt;
+    private readonly Action? _requestMemoryTrim;
     private readonly PopupLifecycleGuard _lifecycleGuard = new();
     private readonly DispatcherTimer _singleClickTimer;
 
@@ -123,7 +124,8 @@ public partial class SystemTrayPopupWindow : Window
         Action<DateTime>? onDeactivatedUtc = null,
         Action? onDismissed = null,
         Action<FrameworkElement?, DisplayMonitorInfo?>? onOpenNativeTray = null,
-        Action<int, int>? onShowOwnTrayMenuAt = null)
+        Action<int, int>? onShowOwnTrayMenuAt = null,
+        Action? requestMemoryTrim = null)
     {
         _trayService = trayService ?? throw new ArgumentNullException(nameof(trayService));
         _isDarkTheme = isDarkTheme ?? throw new ArgumentNullException(nameof(isDarkTheme));
@@ -133,6 +135,7 @@ public partial class SystemTrayPopupWindow : Window
         _onDismissed = onDismissed;
         _onOpenNativeTray = onOpenNativeTray;
         _onShowOwnTrayMenuAt = onShowOwnTrayMenuAt;
+        _requestMemoryTrim = requestMemoryTrim;
 
         _singleClickTimer = new DispatcherTimer(DispatcherPriority.Input)
         {
@@ -214,7 +217,10 @@ public partial class SystemTrayPopupWindow : Window
 
         ClearAnchorReferences();
         if (wasVisible)
+        {
             _onDismissed?.Invoke();
+            _requestMemoryTrim?.Invoke();
+        }
 
         if (shouldScheduleRelease)
         {
@@ -238,6 +244,7 @@ public partial class SystemTrayPopupWindow : Window
             try { Hide(); } catch { }
         DetachWindowChrome();
         try { Close(); } catch { }
+        _requestMemoryTrim?.Invoke();
     }
 
     private void DetachWindowChrome()

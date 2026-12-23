@@ -189,6 +189,7 @@ public sealed class DockConfig
     public bool ClockShowSeconds { get; set; } = false;
     public bool ClockShowDate { get; set; } = true;
     public bool EnableWindowThumbnailPreview { get; set; } = true;
+    public bool EnableWheelDesktopSwitch { get; set; } = true;
     public List<DockPinnedItem> PinnedItems { get; set; } = [];
 }
 

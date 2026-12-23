@@ -61,6 +61,7 @@ public static class FirstRunInitializer
                 ClockShowSeconds = false,
                 ClockShowDate = true,
                 EnableWindowThumbnailPreview = true,
+                EnableWheelDesktopSwitch = true,
                 PinnedItems = BuildDefaultPinnedItems()
             },
             Boxes = []

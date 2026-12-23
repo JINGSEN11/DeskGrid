@@ -19,7 +19,8 @@ public enum TrayMatchSource
     ProcessMetadata = 4,
     BuiltInSystemRule = 5,
     ColdStartInferred = 6,
-    DynamicStatusRule = 7
+    DynamicStatusRule = 7,
+    EmptyTooltipResidual = 8
 }
 
 public sealed record NotifyIconSettingRecord(
@@ -488,6 +489,367 @@ public static class SystemTrayCatalogMatcher
         }
 
         return -1;
+    }
+
+    /// <summary>
+    /// Runs standard first-pass matching for all tray descriptors followed by second-pass
+    /// residual matching for empty-tooltip items (e.g. NTQQ registering with an empty <c>szTip</c>).
+    /// </summary>
+    public static IReadOnlyList<MatchedTrayItemMetadata> MatchAllTrayItems(
+        IReadOnlyList<RawTrayItemDescriptor> rawItems,
+        IReadOnlyList<NotifyIconSettingRecord> settings,
+        IReadOnlyList<RunningProcessSnapshot> runningProcesses)
+    {
+        if (rawItems is null || rawItems.Count == 0)
+            return [];
+
+        settings ??= [];
+        runningProcesses ??= [];
+
+        var pairs = new (RawTrayItemDescriptor Raw, MatchedTrayItemMetadata Metadata)[rawItems.Count];
+        for (var i = 0; i < rawItems.Count; i++)
+        {
+            var raw = rawItems[i];
+            pairs[i] = (raw, MatchTrayItem(raw, settings, runningProcesses));
+        }
+
+        ApplyEmptyTooltipResidualMatching(pairs, settings, runningProcesses);
+
+        var results = new MatchedTrayItemMetadata[pairs.Length];
+        for (var i = 0; i < pairs.Length; i++)
+            results[i] = pairs[i].Metadata;
+        return results;
+    }
+
+    /// <summary>
+    /// Second-pass residual matching for UIA tray items whose <see cref="RawTrayItemDescriptor.RawTooltip"/>
+    /// is empty and whose first-pass match returned <see cref="TrayMatchSource.None"/>.
+    /// Candidates are restricted to <paramref name="settings"/> entries with an empty
+    /// <see cref="NotifyIconSettingRecord.InitialTooltip"/>, a currently running process not in
+    /// <see cref="ColdStartExcludedProcesses"/>, and not already consumed by any matched item.
+    /// Prefers same-zone candidates (<c>Pinned</c> -> <c>IsPromoted == 1</c>, <c>Overflow</c> ->
+    /// <c>IsPromoted != 1</c>), falling back to cross-zone only when exactly one unconsumed running
+    /// candidate remains.
+    /// </summary>
+    public static void ApplyEmptyTooltipResidualMatching(
+        IList<(RawTrayItemDescriptor Raw, MatchedTrayItemMetadata Metadata)> items,
+        IReadOnlyList<NotifyIconSettingRecord> settings,
+        IReadOnlyList<RunningProcessSnapshot> runningProcesses)
+    {
+        if (items is null || items.Count == 0 || settings is null || settings.Count == 0 ||
+            runningProcesses is null || runningProcesses.Count == 0)
+        {
+            return;
+        }
+
+        var hasUnmatchedEmpty = false;
+        for (var i = 0; i < items.Count; i++)
+        {
+            if (items[i].Metadata.MatchSource == TrayMatchSource.None &&
+                string.IsNullOrWhiteSpace(items[i].Raw.RawTooltip))
+            {
+                hasUnmatchedEmpty = true;
+                break;
+            }
+        }
+
+        if (!hasUnmatchedEmpty)
+            return;
+
+        var runningByPath = new Dictionary<string, RunningProcessSnapshot>(StringComparer.OrdinalIgnoreCase);
+        var runningByName = new Dictionary<string, RunningProcessSnapshot>(StringComparer.OrdinalIgnoreCase);
+        foreach (var proc in runningProcesses)
+        {
+            if (!string.IsNullOrWhiteSpace(proc.ExecutablePath) && !runningByPath.ContainsKey(proc.ExecutablePath))
+                runningByPath[proc.ExecutablePath] = proc;
+
+            var stem = NormalizeProcessName(proc.ProcessName);
+            if (!string.IsNullOrEmpty(stem) && !runningByName.ContainsKey(stem))
+                runningByName[stem] = proc;
+        }
+
+        var consumedSubKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var consumedExePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var consumedStems = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        for (var i = 0; i < items.Count; i++)
+        {
+            var meta = items[i].Metadata;
+            if (meta.MatchSource == TrayMatchSource.None)
+                continue;
+
+            MarkResidualCandidateConsumed(meta.Setting?.SubKeyName, meta.ResolvedExecutablePath, meta.MatchedProcessName, consumedSubKeys, consumedExePaths, consumedStems);
+        }
+
+        // Pre-filter empty-tooltip settings backed by a currently running non-excluded process.
+        var eligible = new List<(NotifyIconSettingRecord Setting, RunningProcessSnapshot Process, string IdentityKey)>();
+        foreach (var setting in settings)
+        {
+            if (!string.IsNullOrWhiteSpace(setting.InitialTooltip))
+                continue;
+
+            var proc = FindMatchingRunningProcess(setting.ResolvedExecutablePath, runningByPath, runningByName);
+            if (proc is null)
+                continue;
+
+            var procStem = NormalizeProcessName(proc.ProcessName);
+            var exeStem = ExtractExeStem(setting.ResolvedExecutablePath);
+            if ((string.IsNullOrEmpty(procStem) && string.IsNullOrEmpty(exeStem)) ||
+                (!string.IsNullOrEmpty(procStem) && ColdStartExcludedProcesses.Contains(procStem)) ||
+                (!string.IsNullOrEmpty(exeStem) && ColdStartExcludedProcesses.Contains(exeStem)))
+            {
+                continue;
+            }
+
+            var identityKey = !string.IsNullOrWhiteSpace(setting.ResolvedExecutablePath)
+                ? setting.ResolvedExecutablePath
+                : (!string.IsNullOrWhiteSpace(proc.ExecutablePath) ? proc.ExecutablePath : procStem);
+
+            eligible.Add((setting, proc, identityKey));
+        }
+
+        if (eligible.Count == 0)
+            return;
+
+        for (var i = 0; i < items.Count; i++)
+        {
+            var (raw, meta) = items[i];
+            if (meta.MatchSource != TrayMatchSource.None || !string.IsNullOrWhiteSpace(raw.RawTooltip))
+                continue;
+
+            var sameZoneBest = PickBestResidualCandidate(
+                eligible,
+                raw.Zone,
+                requireSameZone: true,
+                consumedSubKeys,
+                consumedExePaths,
+                consumedStems,
+                out _);
+
+            NotifyIconSettingRecord? chosen = sameZoneBest;
+            if (chosen is null)
+            {
+                var fallbackBest = PickBestResidualCandidate(
+                    eligible,
+                    raw.Zone,
+                    requireSameZone: false,
+                    consumedSubKeys,
+                    consumedExePaths,
+                    consumedStems,
+                    out var distinctCandidateCount);
+
+                // Cross-zone fallback is allowed only when a unique unconsumed running candidate remains.
+                if (distinctCandidateCount == 1)
+                    chosen = fallbackBest;
+            }
+
+            if (chosen is null)
+                continue;
+
+            var matched = BuildResultFromSetting(chosen, TrayMatchSource.EmptyTooltipResidual, runningByPath, runningByName);
+            items[i] = (raw, matched);
+            MarkResidualCandidateConsumed(
+                chosen.SubKeyName,
+                matched.ResolvedExecutablePath,
+                matched.MatchedProcessName,
+                consumedSubKeys,
+                consumedExePaths,
+                consumedStems);
+        }
+    }
+
+    /// <summary>
+    /// Resolves a user-facing display title for a tray entry when its live tooltip is empty,
+    /// falling back in priority order:
+    /// <c>Setting.ProductName</c> -> running process <c>ProductName</c> ->
+    /// <c>Setting.FileDescription</c> -> running process <c>FileDescription</c> -> EXE stem.
+    /// </summary>
+    public static string ResolveDisplayTitle(
+        RawTrayItemDescriptor raw,
+        MatchedTrayItemMetadata meta,
+        IReadOnlyList<RunningProcessSnapshot>? runningProcesses = null)
+    {
+        ArgumentNullException.ThrowIfNull(raw);
+        ArgumentNullException.ThrowIfNull(meta);
+
+        if (!string.IsNullOrWhiteSpace(raw.DisplayTitle))
+            return raw.DisplayTitle.Trim();
+
+        if (meta.MatchSource == TrayMatchSource.None &&
+            meta.Setting is null &&
+            !meta.MatchedProcessId.HasValue &&
+            string.IsNullOrWhiteSpace(meta.ResolvedExecutablePath) &&
+            string.IsNullOrWhiteSpace(meta.MatchedProcessName))
+        {
+            return string.Empty;
+        }
+
+        RunningProcessSnapshot? matchedProc = null;
+        if (runningProcesses is { Count: > 0 })
+        {
+            if (meta.MatchedProcessId.HasValue)
+            {
+                foreach (var proc in runningProcesses)
+                {
+                    if (proc.ProcessId == meta.MatchedProcessId.Value)
+                    {
+                        matchedProc = proc;
+                        break;
+                    }
+                }
+            }
+
+            if (matchedProc is null && !string.IsNullOrWhiteSpace(meta.ResolvedExecutablePath))
+            {
+                foreach (var proc in runningProcesses)
+                {
+                    if (!string.IsNullOrWhiteSpace(proc.ExecutablePath) &&
+                        proc.ExecutablePath.Equals(meta.ResolvedExecutablePath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        matchedProc = proc;
+                        break;
+                    }
+                }
+            }
+
+            if (matchedProc is null && !string.IsNullOrWhiteSpace(meta.MatchedProcessName))
+            {
+                var targetStem = NormalizeProcessName(meta.MatchedProcessName);
+                foreach (var proc in runningProcesses)
+                {
+                    if (NormalizeProcessName(proc.ProcessName).Equals(targetStem, StringComparison.OrdinalIgnoreCase))
+                    {
+                        matchedProc = proc;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(meta.Setting?.ProductName))
+            return meta.Setting.ProductName.Trim();
+
+        if (!string.IsNullOrWhiteSpace(matchedProc?.ProductName))
+            return matchedProc.ProductName.Trim();
+
+        if (!string.IsNullOrWhiteSpace(meta.Setting?.FileDescription))
+            return meta.Setting.FileDescription.Trim();
+
+        if (!string.IsNullOrWhiteSpace(matchedProc?.FileDescription))
+            return matchedProc.FileDescription.Trim();
+
+        var exeStem = ExtractExeStem(meta.ResolvedExecutablePath);
+        if (!string.IsNullOrEmpty(exeStem))
+            return exeStem;
+
+        var procName = NormalizeProcessName(meta.MatchedProcessName);
+        return procName;
+    }
+
+    private static NotifyIconSettingRecord? PickBestResidualCandidate(
+        List<(NotifyIconSettingRecord Setting, RunningProcessSnapshot Process, string IdentityKey)> eligible,
+        TrayItemZone zone,
+        bool requireSameZone,
+        HashSet<string> consumedSubKeys,
+        HashSet<string> consumedExePaths,
+        HashSet<string> consumedStems,
+        out int distinctIdentityCount)
+    {
+        var seenIdentities = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        NotifyIconSettingRecord? best = null;
+        var bestScore = int.MinValue;
+
+        foreach (var (setting, proc, identityKey) in eligible)
+        {
+            if (IsResidualCandidateConsumed(setting, proc, consumedSubKeys, consumedExePaths, consumedStems))
+                continue;
+
+            var matchesZone = zone switch
+            {
+                TrayItemZone.Pinned => setting.IsPromoted == 1,
+                TrayItemZone.Overflow => setting.IsPromoted != 1,
+                _ => false
+            };
+
+            if (requireSameZone && !matchesZone)
+                continue;
+
+            seenIdentities.Add(identityKey);
+
+            var score = 0;
+            if (matchesZone)
+                score += 100;
+            if (setting.HasIconSnapshot)
+                score += 40;
+            if (!string.IsNullOrWhiteSpace(setting.ResolvedExecutablePath))
+                score += 20;
+
+            if (best is null || score > bestScore)
+            {
+                best = setting;
+                bestScore = score;
+            }
+        }
+
+        distinctIdentityCount = seenIdentities.Count;
+        return best;
+    }
+
+    private static bool IsResidualCandidateConsumed(
+        NotifyIconSettingRecord setting,
+        RunningProcessSnapshot proc,
+        HashSet<string> consumedSubKeys,
+        HashSet<string> consumedExePaths,
+        HashSet<string> consumedStems)
+    {
+        if (!string.IsNullOrWhiteSpace(setting.SubKeyName) && consumedSubKeys.Contains(setting.SubKeyName))
+            return true;
+
+        if (!string.IsNullOrWhiteSpace(setting.ResolvedExecutablePath) &&
+            consumedExePaths.Contains(setting.ResolvedExecutablePath))
+        {
+            return true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(proc.ExecutablePath) &&
+            consumedExePaths.Contains(proc.ExecutablePath))
+        {
+            return true;
+        }
+
+        var exeStem = ExtractExeStem(setting.ResolvedExecutablePath);
+        if (!string.IsNullOrEmpty(exeStem) && consumedStems.Contains(exeStem))
+            return true;
+
+        var procStem = NormalizeProcessName(proc.ProcessName);
+        if (!string.IsNullOrEmpty(procStem) && consumedStems.Contains(procStem))
+            return true;
+
+        return false;
+    }
+
+    private static void MarkResidualCandidateConsumed(
+        string? subKeyName,
+        string? resolvedExePath,
+        string? processName,
+        HashSet<string> consumedSubKeys,
+        HashSet<string> consumedExePaths,
+        HashSet<string> consumedStems)
+    {
+        if (!string.IsNullOrWhiteSpace(subKeyName))
+            consumedSubKeys.Add(subKeyName);
+
+        if (!string.IsNullOrWhiteSpace(resolvedExePath))
+        {
+            consumedExePaths.Add(resolvedExePath);
+            var exeStem = ExtractExeStem(resolvedExePath);
+            if (!string.IsNullOrEmpty(exeStem))
+                consumedStems.Add(exeStem);
+        }
+
+        var procStem = NormalizeProcessName(processName);
+        if (!string.IsNullOrEmpty(procStem))
+            consumedStems.Add(procStem);
     }
 
     /// <summary>

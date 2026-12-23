@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
@@ -73,6 +74,9 @@ public partial class WindowListPopup : Window
 
     public event EventHandler? PointerEntered;
     public event EventHandler? PointerLeft;
+    public event EventHandler<nint>? ThumbnailPeekStarted;
+    public event EventHandler? ThumbnailPeekEnded;
+    public event EventHandler? ThumbnailPeekCanceled;
 
     public bool IsPointerOverPopup => !_closing && IsVisible && IsMouseOver;
     public int ActiveThumbnailCount => _thumbnailService.ActiveThumbnailCount;
@@ -101,6 +105,7 @@ public partial class WindowListPopup : Window
         UpdateHeaderTitle();
         PopulateWindowItems();
 
+        SourceInitialized += OnPopupSourceInitialized;
         Loaded += OnPopupLoaded;
         ContentRendered += OnPopupContentRendered;
         SizeChanged += OnPopupGeometryChanged;
@@ -114,7 +119,10 @@ public partial class WindowListPopup : Window
         MouseLeave += (_, _) =>
         {
             if (!_closing)
+            {
+                RaiseThumbnailPeekCanceled();
                 PointerLeft?.Invoke(this, EventArgs.Empty);
+            }
         };
         Closing += OnPopupClosing;
     }
@@ -384,6 +392,7 @@ public partial class WindowListPopup : Window
         {
             e.Handled = true;
             pointerPressedOnCard = false;
+            RaiseThumbnailPeekCanceled();
             HandleCloseWindowClicked(win.Handle, entry);
         };
 
@@ -392,6 +401,7 @@ public partial class WindowListPopup : Window
             card.Background = win.IsActive ? CardActiveHoverBackgroundBrush : CardHoverBackgroundBrush;
             card.BorderBrush = win.IsActive ? CardActiveHoverBorderBrush : CardHoverBorderBrush;
             AnimateCardScale(entry, CardHoverScale);
+            RaiseThumbnailPeekStarted(win.Handle);
         };
 
         card.MouseLeave += (_, _) =>
@@ -400,11 +410,13 @@ public partial class WindowListPopup : Window
             card.Background = win.IsActive ? CardActiveBackgroundBrush : CardBackgroundBrush;
             card.BorderBrush = win.IsActive ? CardActiveBorderBrush : CardBorderBrush;
             AnimateCardScale(entry, 1.0);
+            RaiseThumbnailPeekEnded();
         };
 
         card.MouseLeftButtonDown += (_, _) =>
         {
             pointerPressedOnCard = !closeBtn.IsMouseOver;
+            RaiseThumbnailPeekCanceled();
         };
 
         card.MouseLeftButtonUp += (_, _) =>
@@ -485,6 +497,7 @@ public partial class WindowListPopup : Window
         {
             e.Handled = true;
             pointerPressedOnRow = false;
+            RaiseThumbnailPeekCanceled();
             HandleCloseWindowClicked(win.Handle, thumbnailEntry: null, compactRow: row);
         };
 
@@ -492,16 +505,19 @@ public partial class WindowListPopup : Window
         {
             if (!win.IsActive)
                 row.Background = HoverRowBrush;
+            RaiseThumbnailPeekStarted(win.Handle);
         };
         row.MouseLeave += (_, _) =>
         {
             pointerPressedOnRow = false;
             if (!win.IsActive)
                 row.Background = Brushes.Transparent;
+            RaiseThumbnailPeekEnded();
         };
         row.MouseLeftButtonDown += (_, _) =>
         {
             pointerPressedOnRow = !closeBtn.IsMouseOver;
+            RaiseThumbnailPeekCanceled();
         };
         row.MouseLeftButtonUp += (_, _) =>
         {
@@ -561,6 +577,24 @@ public partial class WindowListPopup : Window
 
         if (_enableThumbnailPreview)
             ScheduleThumbnailSync();
+    }
+
+    private void RaiseThumbnailPeekStarted(nint windowHandle)
+    {
+        if (!_closing)
+            ThumbnailPeekStarted?.Invoke(this, windowHandle);
+    }
+
+    private void RaiseThumbnailPeekEnded()
+    {
+        if (!_closing)
+            ThumbnailPeekEnded?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void RaiseThumbnailPeekCanceled()
+    {
+        if (!_closing)
+            ThumbnailPeekCanceled?.Invoke(this, EventArgs.Empty);
     }
 
     private void AnimateCardScale(ThumbnailCardEntry entry, double targetScale)
@@ -688,6 +722,16 @@ public partial class WindowListPopup : Window
         if (geometry.CanFreeze)
             geometry.Freeze();
         return geometry;
+    }
+
+    private void OnPopupSourceInitialized(object? sender, EventArgs e)
+    {
+        if (_closing)
+            return;
+
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd != 0)
+            DwmPeekService.TryExcludeWindowFromPeek(hwnd);
     }
 
     private void OnPopupLoaded(object sender, RoutedEventArgs e)
@@ -854,18 +898,23 @@ public partial class WindowListPopup : Window
     private void OnPopupIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
         if (!IsVisible)
+        {
+            RaiseThumbnailPeekCanceled();
             ReleaseAllThumbnails();
+        }
     }
 
     private void OnPopupClosing(object? sender, CancelEventArgs e)
     {
         _closing = true;
+        ThumbnailPeekCanceled?.Invoke(this, EventArgs.Empty);
         ReleaseAllThumbnails();
     }
 
     protected override void OnClosed(EventArgs e)
     {
         _closing = true;
+        SourceInitialized -= OnPopupSourceInitialized;
         Loaded -= OnPopupLoaded;
         ContentRendered -= OnPopupContentRendered;
         SizeChanged -= OnPopupGeometryChanged;
@@ -890,6 +939,9 @@ public partial class WindowListPopup : Window
         _onRepositionRequested = null;
         PointerEntered = null;
         PointerLeft = null;
+        ThumbnailPeekStarted = null;
+        ThumbnailPeekEnded = null;
+        ThumbnailPeekCanceled = null;
         base.OnClosed(e);
     }
 

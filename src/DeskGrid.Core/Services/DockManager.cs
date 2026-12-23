@@ -223,6 +223,24 @@ public sealed class DockManager
         return new DockClickDecision(DockClickActionKind.ActivateWindow, single.Handle);
     }
 
+    /// <summary>
+    /// Primary-window click semantics for a multi-window app when its hover-opened preview is already
+    /// visible: mirror the single-window toggle — minimize when one of its windows is foreground,
+    /// otherwise bring forward the most relevant (first non-minimized) window.
+    /// </summary>
+    public static DockClickDecision DecidePrimaryWindowAction(DockSlotItem slot)
+    {
+        if (slot.RunningWindows.Count == 0)
+            return new DockClickDecision(DockClickActionKind.Launch);
+
+        var active = slot.RunningWindows.FirstOrDefault(w => w.IsActive && !w.IsMinimized);
+        if (active is not null)
+            return new DockClickDecision(DockClickActionKind.MinimizeWindow, active.Handle);
+
+        var target = slot.RunningWindows.FirstOrDefault(w => !w.IsMinimized) ?? slot.RunningWindows[0];
+        return new DockClickDecision(DockClickActionKind.ActivateWindow, target.Handle);
+    }
+
     public bool PinItem(string targetPath, string? displayName = null, string? resolvedExecutablePath = null)
     {
         if (string.IsNullOrWhiteSpace(targetPath))
