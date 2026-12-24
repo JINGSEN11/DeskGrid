@@ -45,6 +45,7 @@ public partial class App : Application
     private readonly DockWheelSwitchAccumulator _dockWheelSwitchAccumulator = new();
     private StartMenuTaskbarGuardCoordinator _startMenuGuardCoordinator = null!;
     private readonly ProcessMemoryTrimmer _memoryTrimmer = new();
+    private readonly DispatcherExceptionClassifier _dispatcherExceptionClassifier = new();
     private TaskbarService _taskbarService = null!;
     private TrayIconController? _trayController;
 
@@ -88,6 +89,7 @@ public partial class App : Application
     private bool _backgroundMonitorsStarted;
     private bool _firstRunPromptShown;
     private int _shutdownRequested;
+    private int _showingRecoverableUiErrorDialog;
     private Task? _exitRestoreTask;
 
     protected override void OnStartup(StartupEventArgs e)
@@ -140,16 +142,7 @@ public partial class App : Application
                 // Best-effort restore on process exit
             }
         };
-        DispatcherUnhandledException += (_, args) =>
-        {
-            try { DwmPeekService.EnsurePeekEnded(); } catch { }
-            try { StopBackgroundServicesBeforeExit(requestTaskbarExitRestore: false); } catch { }
-            // Explorer restore calls have no timeout; run them off the UI thread.
-            _ = Task.Run(RestoreSystemStateCore);
-            LogError("DispatcherUnhandledException", args.Exception);
-            MessageBox.Show($"DeskGrid 遇到意外错误并已保护系统状态：{args.Exception.Message}", "DeskGrid", MessageBoxButton.OK, MessageBoxImage.Error);
-            args.Handled = true;
-        };
+        DispatcherUnhandledException += OnDispatcherUnhandledException;
 
         var hadPersistedConfig = _configService.HasPersistedConfig();
         _config = _configService.LoadOrCreate(() =>
@@ -2190,6 +2183,46 @@ public partial class App : Application
             var centeredTop = workArea.Top + (workArea.Height - height) / 2.0;
             window.Top = Math.Round(Math.Clamp(centeredTop, workArea.Top, maxTop));
         }
+    }
+
+    private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs args)
+    {
+        var severity = _dispatcherExceptionClassifier.Evaluate(args.Exception, Environment.TickCount64);
+        if (severity == DispatcherExceptionSeverity.RecoverableUi)
+        {
+            LogError("DispatcherUnhandledException[RecoverableUi]", args.Exception);
+            args.Handled = true;
+
+            if (Interlocked.CompareExchange(ref _showingRecoverableUiErrorDialog, 1, 0) == 0)
+            {
+                try
+                {
+                    MessageBox.Show(
+                        $"操作未能完成：{args.Exception.Message}",
+                        "DeskGrid",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Warning);
+                }
+                finally
+                {
+                    Volatile.Write(ref _showingRecoverableUiErrorDialog, 0);
+                }
+            }
+
+            return;
+        }
+
+        try { DwmPeekService.EnsurePeekEnded(); } catch { }
+        try { StopBackgroundServicesBeforeExit(requestTaskbarExitRestore: false); } catch { }
+        // Explorer restore calls have no timeout; run them off the UI thread.
+        _ = Task.Run(RestoreSystemStateCore);
+        LogError("DispatcherUnhandledException[FatalOrUnknown]", args.Exception);
+        MessageBox.Show(
+            $"DeskGrid 遇到意外错误并已保护系统状态：{args.Exception.Message}",
+            "DeskGrid",
+            MessageBoxButton.OK,
+            MessageBoxImage.Error);
+        args.Handled = true;
     }
 
     private string? LogError(string context, Exception ex)

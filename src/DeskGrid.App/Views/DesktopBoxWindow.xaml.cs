@@ -163,12 +163,12 @@ public partial class DesktopBoxWindow : Window
     private ContextMenu? _activeContextMenu;
     private ScrollViewer? _cachedListScrollViewer;
 
+    private readonly BoxRefreshDeferralStateMachine _refreshDeferral = new();
     private string? _currentSubfolderPath;
     private bool _hasRenderedFirstFrame;
     private bool _isClosed;
     private bool _isHoverExpanded;
     private bool _isContextMenuOpen;
-    private bool _isRenaming;
     private string? _selectedItemId;
     private BoxItem? _selectedItem;
     private Point _dragStartPoint;
@@ -176,8 +176,7 @@ public partial class DesktopBoxWindow : Window
     private Border? _dragCandidateBorder;
     private DesktopBoxListItem? _dragCandidateListItem;
     private DesktopBoxListItem? _renamingListItem;
-    private bool _isDraggingItem;
-    private bool _pendingRefreshAfterDrag;
+    private Action<bool>? _activeGridRenameFinisher;
     private int _dragSourceItemIndex = -1;
     private int _pulseGeneration;
 
@@ -254,7 +253,7 @@ public partial class DesktopBoxWindow : Window
     private void OnHoverCollapseTimerTick(object? sender, EventArgs e)
     {
         _hoverCollapseTimer.Stop();
-        if (!_isClosed && _box.IsCollapsed && _isHoverExpanded && !IsMouseOver && !_isContextMenuOpen && !_isRenaming)
+        if (!_isClosed && _box.IsCollapsed && _isHoverExpanded && !IsMouseOver && !_isContextMenuOpen && !_refreshDeferral.IsRenaming)
         {
             _isHoverExpanded = false;
             ApplyCollapseVisuals();
@@ -323,6 +322,8 @@ public partial class DesktopBoxWindow : Window
         _dragCandidateBorder = null;
         _dragCandidateListItem = null;
         _renamingListItem = null;
+        _activeGridRenameFinisher = null;
+        _refreshDeferral.Reset();
     }
 
     private void CancelAndDisposeIconLoads(bool recreate)
@@ -499,18 +500,14 @@ public partial class DesktopBoxWindow : Window
         if (_isClosed)
             return;
 
-        if (_isDraggingItem)
-        {
-            _pendingRefreshAfterDrag = true;
+        if (!_refreshDeferral.TryBeginRefresh())
             return;
-        }
 
         CancelAndDisposeIconLoads(recreate: true);
         if (_renamingListItem is not null)
         {
             _renamingListItem.IsRenaming = false;
             _renamingListItem = null;
-            _isRenaming = false;
         }
 
         var items = LoadCurrentItems();
@@ -905,13 +902,12 @@ public partial class DesktopBoxWindow : Window
                 _dragStartPoint = e.GetPosition(this);
                 _dragCandidate = item;
                 _dragCandidateBorder = border;
-                _isDraggingItem = false;
             }
         };
 
         border.MouseLeftButtonUp += (_, _) =>
         {
-            if (!_isDraggingItem)
+            if (!_refreshDeferral.IsDragging)
             {
                 _dragCandidate = null;
                 _dragCandidateBorder = null;
@@ -920,8 +916,13 @@ public partial class DesktopBoxWindow : Window
 
         border.MouseMove += (_, e) =>
         {
-            if (e.LeftButton != MouseButtonState.Pressed || _dragCandidate is null || _isDraggingItem)
+            if (e.LeftButton != MouseButtonState.Pressed ||
+                _dragCandidate is null ||
+                _refreshDeferral.IsDragging ||
+                _refreshDeferral.IsRenaming)
+            {
                 return;
+            }
 
             var current = e.GetPosition(this);
             var thresholdX = Math.Max(5.0, SystemParameters.MinimumHorizontalDragDistance);
@@ -934,8 +935,7 @@ public partial class DesktopBoxWindow : Window
 
             var candidate = _dragCandidate;
             var draggedBorder = _dragCandidateBorder;
-            _isDraggingItem = true;
-            _pendingRefreshAfterDrag = false;
+            _refreshDeferral.BeginDrag();
             _dragSourceItemIndex = FindItemTileIndex(candidate.Id);
 
             if (draggedBorder is not null)
@@ -958,14 +958,11 @@ public partial class DesktopBoxWindow : Window
                     draggedBorder.Opacity = 1.0;
 
                 HideReorderDropIndicator();
-                var needsRefresh = _pendingRefreshAfterDrag;
                 _dragCandidate = null;
                 _dragCandidateBorder = null;
-                _isDraggingItem = false;
                 _dragSourceItemIndex = -1;
-                _pendingRefreshAfterDrag = false;
 
-                if (needsRefresh)
+                if (_refreshDeferral.EndDrag())
                     RefreshItems();
             }
         };
@@ -1043,12 +1040,11 @@ public partial class DesktopBoxWindow : Window
         _dragCandidate = vm.Item;
         _dragCandidateBorder = row;
         _dragCandidateListItem = vm;
-        _isDraggingItem = false;
     }
 
     private void OnListRowMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
-        if (!_isDraggingItem)
+        if (!_refreshDeferral.IsDragging)
         {
             _dragCandidate = null;
             _dragCandidateBorder = null;
@@ -1061,8 +1057,8 @@ public partial class DesktopBoxWindow : Window
         if (sender is not Border row ||
             e.LeftButton != MouseButtonState.Pressed ||
             _dragCandidate is null ||
-            _isDraggingItem ||
-            _isRenaming)
+            _refreshDeferral.IsDragging ||
+            _refreshDeferral.IsRenaming)
         {
             return;
         }
@@ -1078,8 +1074,7 @@ public partial class DesktopBoxWindow : Window
 
         var candidate = _dragCandidate;
         var draggedVm = _dragCandidateListItem;
-        _isDraggingItem = true;
-        _pendingRefreshAfterDrag = false;
+        _refreshDeferral.BeginDrag();
         _dragSourceItemIndex = FindCurrentListItemIndex(candidate.Id);
 
         if (draggedVm is not null)
@@ -1102,15 +1097,12 @@ public partial class DesktopBoxWindow : Window
                 draggedVm.RowOpacity = 1.0;
 
             HideReorderDropIndicator();
-            var needsRefresh = _pendingRefreshAfterDrag;
             _dragCandidate = null;
             _dragCandidateBorder = null;
             _dragCandidateListItem = null;
-            _isDraggingItem = false;
             _dragSourceItemIndex = -1;
-            _pendingRefreshAfterDrag = false;
 
-            if (needsRefresh)
+            if (_refreshDeferral.EndDrag())
                 RefreshItems();
         }
     }
@@ -1177,6 +1169,7 @@ public partial class DesktopBoxWindow : Window
     {
         if (_box.Mode == BoxMode.FolderPortal && item.Kind == BoxItemKind.Folder && Directory.Exists(item.TargetPath))
         {
+            CancelActiveInlineRenameIfAny();
             UnselectAll();
             _currentSubfolderPath = item.TargetPath;
             ApplyVisualSettings();
@@ -1199,6 +1192,7 @@ public partial class DesktopBoxWindow : Window
         if (string.IsNullOrWhiteSpace(_currentSubfolderPath) || string.IsNullOrWhiteSpace(_box.FolderPath))
             return;
 
+        CancelActiveInlineRenameIfAny();
         UnselectAll();
         var parent = Directory.GetParent(_currentSubfolderPath)?.FullName;
         var root = Path.GetFullPath(_box.FolderPath).TrimEnd('\\', '/');
@@ -1278,6 +1272,21 @@ public partial class DesktopBoxWindow : Window
         menu.IsOpen = true;
     }
 
+    private void CancelActiveInlineRenameIfAny()
+    {
+        if (_activeGridRenameFinisher is not null)
+        {
+            var finisher = _activeGridRenameFinisher;
+            _activeGridRenameFinisher = null;
+            finisher(false);
+        }
+
+        if (_renamingListItem is not null)
+        {
+            FinishListInlineRename(_renamingListItem, save: false);
+        }
+    }
+
     private void BeginInlineRename(BoxItem item)
     {
         if (_box.ViewMode == BoxViewMode.List)
@@ -1286,12 +1295,14 @@ public partial class DesktopBoxWindow : Window
             return;
         }
 
+        CancelActiveInlineRenameIfAny();
+
         var tile = ItemsWrapPanel.Children.OfType<Border>()
             .FirstOrDefault(b => b.Tag is BoxItem bi && bi.Id == item.Id);
         if (tile?.Child is not StackPanel stack || stack.Children.Count < 2)
             return;
 
-        _isRenaming = true;
+        _refreshDeferral.BeginRename();
         var initialText = _box.Mode == BoxMode.FolderPortal
             ? Path.GetFileName(item.TargetPath)
             : item.DisplayName;
@@ -1305,24 +1316,35 @@ public partial class DesktopBoxWindow : Window
             MinWidth = 60
         };
 
-        var originalLabel = stack.Children[1];
-        stack.Children[1] = tb;
-        tb.Focus();
-        tb.SelectAll();
+        // Disconnect the existing label visual before inserting the TextBox: WPF's
+        // UIElementCollection indexer throws ArgumentException ("index already in use")
+        // when overwriting an occupied visual child slot directly.
+        stack.Children.RemoveAt(1);
+        stack.Children.Insert(1, tb);
 
         var committed = false;
+        Action<bool>? finishAction = null;
         void Finish(bool save)
         {
             if (committed) return;
             committed = true;
-            _isRenaming = false;
+            if (ReferenceEquals(_activeGridRenameFinisher, finishAction))
+                _activeGridRenameFinisher = null;
 
             if (save && !string.IsNullOrWhiteSpace(tb.Text))
                 CommitItemRename(item, tb.Text.Trim());
 
-            stack.Children[1] = originalLabel;
-            RefreshItems();
+            // Do not re-insert originalLabel into the old StackPanel (it may already be
+            // detached/obsolete). Release the rename deferral guard and rebuild via RefreshItems.
+            if (_refreshDeferral.EndRename(forceRefresh: true))
+                RefreshItems();
         }
+
+        finishAction = Finish;
+        _activeGridRenameFinisher = finishAction;
+
+        tb.Focus();
+        tb.SelectAll();
 
         tb.KeyDown += (_, e) =>
         {
@@ -1330,19 +1352,34 @@ public partial class DesktopBoxWindow : Window
             else if (e.Key == Key.Escape) { Finish(false); e.Handled = true; }
         };
         tb.LostFocus += (_, _) => Finish(true);
+
+        if (!tb.IsKeyboardFocused)
+        {
+            _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+            {
+                if (_isClosed || committed || !tb.IsLoaded || tb.IsKeyboardFocused)
+                    return;
+
+                tb.Focus();
+                tb.SelectAll();
+            });
+        }
     }
 
     private void BeginListInlineRename(BoxItem item)
     {
+        if (_activeGridRenameFinisher is not null)
+            CancelActiveInlineRenameIfAny();
+
+        if (_renamingListItem is not null && !string.Equals(_renamingListItem.Id, item.Id, StringComparison.Ordinal))
+            FinishListInlineRename(_renamingListItem, save: false);
+
         var vm = FindCurrentListItem(item.Id);
         if (vm is null)
             return;
 
-        if (_renamingListItem is not null && !ReferenceEquals(_renamingListItem, vm))
-            FinishListInlineRename(_renamingListItem, save: false);
-
         ItemsListBox.ScrollIntoView(vm);
-        _isRenaming = true;
+        _refreshDeferral.BeginRename();
         _renamingListItem = vm;
         vm.EditText = _box.Mode == BoxMode.FolderPortal
             ? Path.GetFileName(item.TargetPath)
@@ -1358,12 +1395,12 @@ public partial class DesktopBoxWindow : Window
         vm.IsRenaming = false;
         if (ReferenceEquals(_renamingListItem, vm))
             _renamingListItem = null;
-        _isRenaming = false;
 
         if (save && !string.IsNullOrWhiteSpace(vm.EditText))
             CommitItemRename(vm.Item, vm.EditText.Trim());
 
-        RefreshItems();
+        if (_refreshDeferral.EndRename(forceRefresh: true))
+            RefreshItems();
     }
 
     private void CommitItemRename(BoxItem item, string newName)
@@ -1449,7 +1486,7 @@ public partial class DesktopBoxWindow : Window
 
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (_isRenaming)
+        if (_refreshDeferral.IsRenaming)
             return;
 
         if (e.Key == Key.Escape)
@@ -1805,6 +1842,7 @@ public partial class DesktopBoxWindow : Window
         if (_box.ViewMode == viewMode)
             return;
 
+        CancelActiveInlineRenameIfAny();
         CancelAndDisposeIconLoads(recreate: true);
         HideReorderDropIndicator();
         _box.ViewMode = viewMode;
@@ -2117,7 +2155,7 @@ public partial class DesktopBoxWindow : Window
 
                 if (computed && newIndex != oldIndex)
                 {
-                    _pendingRefreshAfterDrag = true;
+                    _refreshDeferral.MarkRefreshPending();
                     _boxManager.ReorderItem(_box.Id, oldIndex, newIndex);
                 }
             }
