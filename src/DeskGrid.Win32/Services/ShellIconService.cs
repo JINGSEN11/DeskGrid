@@ -246,6 +246,9 @@ public sealed class ShellIconService : IFileOperationsService, IDisposable
         if (UwpAppIdentity.TryExtractAumidFromAppsFolderPath(path, out var aumid))
             return BuildAumidCacheKey(aumid, requestPx);
 
+        if (MsixAppIdentity.TryParseWindowsAppsExecutable(path, out var packageInfo))
+            return $"msix:{packageInfo.PackageFullName.ToLowerInvariant()}\\{packageInfo.RelativeExecutablePath.ToLowerInvariant()}|{requestPx}";
+
         var normalized = SystemShellCatalog.TryNormalizeShellPath(path, out var canonicalShellPath)
             ? canonicalShellPath
             : path;
@@ -315,6 +318,11 @@ public sealed class ShellIconService : IFileOperationsService, IDisposable
             var lowerAumid = aumid.ToLowerInvariant();
             prefix = $"aumid:{lowerAumid}|";
             secondaryInFlightPrefix = $"win-aumid:{lowerAumid}|";
+        }
+        else if (MsixAppIdentity.TryParseWindowsAppsExecutable(path, out var packageInfo))
+        {
+            normalizedPath = packageInfo.NormalizedExecutablePath;
+            prefix = $"msix:{packageInfo.PackageFullName.ToLowerInvariant()}\\{packageInfo.RelativeExecutablePath.ToLowerInvariant()}|";
         }
         else
         {
@@ -692,6 +700,13 @@ public sealed class ShellIconService : IFileOperationsService, IDisposable
         {
             icon = TryGetAppsFolderIcon(canonicalAppsFolderPath, requestPx);
         }
+        else if (MsixAppIdentity.IsWindowsAppsExecutablePath(path))
+        {
+            icon = TryGetPackagedAppIcon(path, requestPx)
+                ?? TryGetShellItemBitmap(path, requestPx)
+                ?? TryGetShellImageListIcon(path, requestPx)
+                ?? TryGetShGetFileInfoIcon(path, requestPx);
+        }
         else
         {
             icon = TryGetShellItemBitmap(path, requestPx)
@@ -756,6 +771,14 @@ public sealed class ShellIconService : IFileOperationsService, IDisposable
             || ext.Equals(".ps1", StringComparison.OrdinalIgnoreCase)
             || ext.Equals(".vbs", StringComparison.OrdinalIgnoreCase)
             || ext.Equals(".appref-ms", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static BitmapSource? TryGetPackagedAppIcon(string executablePath, int pixelSize)
+    {
+        if (!MsixAppIdentity.TryResolvePackageLogoPath(executablePath, pixelSize, out var logoPath))
+            return null;
+
+        return IconBitmapConverter.LoadImageFileToPbgra32(logoPath, maxPixelSize: pixelSize);
     }
 
     private static BitmapSource? TryGetAppsFolderIcon(string canonicalAppsFolderPath, int pixelSize)

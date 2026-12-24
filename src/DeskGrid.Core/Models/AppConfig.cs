@@ -62,6 +62,25 @@ public enum DockLayerMode
     DesktopOnly
 }
 
+public enum DropShelfPreferredEdge
+{
+    Auto,
+    Left,
+    Right
+}
+
+public sealed class DropShelfSettings
+{
+    public const int MinAutoCollapseDelayMs = 100;
+    public const int MaxAutoCollapseDelayMs = 3000;
+    public const int DefaultAutoCollapseDelayMs = 400;
+
+    public bool IsEnabled { get; set; } = true;
+    public DropShelfPreferredEdge PreferredEdge { get; set; } = DropShelfPreferredEdge.Auto;
+    public int AutoCollapseDelayMs { get; set; } = DefaultAutoCollapseDelayMs;
+    public List<string> PinnedPaths { get; set; } = [];
+}
+
 public sealed class AppConfig
 {
     public int SchemaVersion { get; set; } = 2;
@@ -72,6 +91,7 @@ public sealed class AppConfig
     public BehaviorSettings Behavior { get; set; } = new();
     public DockConfig Dock { get; set; } = new();
     public StartMenuConfig StartMenu { get; set; } = new();
+    public DropShelfSettings DropShelf { get; set; } = new();
     public List<BoxConfig> Boxes { get; set; } = [];
 }
 

@@ -191,6 +191,28 @@ public static class DisplayMonitorService
             NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
     }
 
+    public static bool MoveAndResizeWindowPhysical(
+        Window window,
+        int physicalLeft,
+        int physicalTop,
+        int physicalWidth,
+        int physicalHeight,
+        bool topmost = true)
+    {
+        var hwnd = new WindowInteropHelper(window).Handle;
+        if (hwnd == 0 || !NativeMethods.IsWindow(hwnd))
+            return false;
+
+        return NativeMethods.SetWindowPos(
+            hwnd,
+            topmost ? NativeMethods.HWND_TOPMOST : 0,
+            physicalLeft,
+            physicalTop,
+            Math.Max(1, physicalWidth),
+            Math.Max(1, physicalHeight),
+            NativeMethods.SWP_NOACTIVATE | (topmost ? 0u : NativeMethods.SWP_NOZORDER));
+    }
+
     public static void SetWindowTopmostNoActivate(Window window, bool topmost)
     {
         var hwnd = new WindowInteropHelper(window).Handle;

@@ -313,6 +313,30 @@ public sealed class ConfigService
         config.Dock.BaseIconSize = Math.Clamp(config.Dock.BaseIconSize, 32, 64);
         config.Dock.MagnificationScale = Math.Clamp(config.Dock.MagnificationScale, 1.0, 1.8);
         config.Dock.MagnificationRadius = Math.Clamp(config.Dock.MagnificationRadius, 60, 260);
+        config.DropShelf ??= new DropShelfSettings();
+        config.DropShelf.PreferredEdge = Enum.IsDefined(config.DropShelf.PreferredEdge)
+            ? config.DropShelf.PreferredEdge
+            : DropShelfPreferredEdge.Auto;
+        config.DropShelf.AutoCollapseDelayMs = Math.Clamp(
+            config.DropShelf.AutoCollapseDelayMs,
+            DropShelfSettings.MinAutoCollapseDelayMs,
+            DropShelfSettings.MaxAutoCollapseDelayMs);
+        config.DropShelf.PinnedPaths ??= [];
+        var seenPinnedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var cleanPinnedPaths = new List<string>(config.DropShelf.PinnedPaths.Count);
+        foreach (var rawPinnedPath in config.DropShelf.PinnedPaths)
+        {
+            if (string.IsNullOrWhiteSpace(rawPinnedPath))
+                continue;
+
+            var cleanedPath = BoxManager.CleanTargetPath(rawPinnedPath).Trim();
+            if (string.IsNullOrWhiteSpace(cleanedPath))
+                continue;
+
+            if (seenPinnedPaths.Add(cleanedPath))
+                cleanPinnedPaths.Add(cleanedPath);
+        }
+        config.DropShelf.PinnedPaths = cleanPinnedPaths;
 
         var hasDefaultInbox = false;
         foreach (var box in config.Boxes)

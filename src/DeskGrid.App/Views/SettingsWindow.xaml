@@ -276,6 +276,30 @@
                         <CheckBox x:Name="DoubleClickDesktopCheck" Content="双击桌面空白处一键隐藏 / 恢复所有桌面盒子" Margin="0,4,0,8" Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
                         <CheckBox x:Name="GridSnapCheck" Content="拖拽与缩放盒子时启用网格与边缘吸附对齐" Margin="0,4,0,12" Checked="OnSettingChanged" Unchecked="OnSettingChanged"/>
 
+                        <Separator Margin="0,4,0,14"/>
+                        <TextBlock Text="边缘文件暂存屉 (Drop Shelf)" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                        <CheckBox x:Name="EnableDropShelfCheck"
+                                  Content="启用边缘文件暂存屉（拖拽文件到屏幕边缘自动滑出）"
+                                  Margin="0,4,0,8"
+                                  Checked="OnSettingChanged"
+                                  Unchecked="OnSettingChanged"/>
+                        <Grid x:Name="DropShelfEdgeRow" Margin="24,0,0,12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="120"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="停靠边缘" VerticalAlignment="Center"/>
+                            <ComboBox x:Name="DropShelfEdgeCombo"
+                                      Grid.Column="1"
+                                      Width="220"
+                                      HorizontalAlignment="Left"
+                                      SelectionChanged="OnSettingChanged">
+                                <ComboBoxItem Content="自动（避让 Dock）" Tag="Auto"/>
+                                <ComboBoxItem Content="左侧边缘" Tag="Left"/>
+                                <ComboBoxItem Content="右侧边缘" Tag="Right"/>
+                            </ComboBox>
+                        </Grid>
+
                         <Border Background="{DynamicResource DgSettingsCardBackgroundBrush}"
                                 BorderBrush="{DynamicResource DgSettingsCardBorderBrush}"
                                 BorderThickness="1"

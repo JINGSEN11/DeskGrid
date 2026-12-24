@@ -171,6 +171,7 @@ public partial class SettingsWindow : Window
         _config.Dock.PinnedItems ??= [];
         _config.StartMenu ??= new StartMenuConfig();
         _config.StartMenu.Items ??= [];
+        _config.DropShelf ??= new DropShelfSettings();
         _config.Boxes ??= [];
     }
 
@@ -343,6 +344,15 @@ public partial class SettingsWindow : Window
         AutoRouteNewDesktopIconsCheck.IsChecked = _config.Behavior.AutoRouteNewDesktopIconsToInbox;
         DoubleClickDesktopCheck.IsChecked = _config.Behavior.DoubleClickDesktopToToggleBoxes;
         GridSnapCheck.IsChecked = _config.Behavior.EnableGridSnap;
+
+        EnableDropShelfCheck.IsChecked = _config.DropShelf.IsEnabled;
+        DropShelfEdgeRow.IsEnabled = _config.DropShelf.IsEnabled;
+        DropShelfEdgeCombo.SelectedIndex = _config.DropShelf.PreferredEdge switch
+        {
+            DropShelfPreferredEdge.Left => 1,
+            DropShelfPreferredEdge.Right => 2,
+            _ => 0
+        };
 
         ShowDockCheck.IsChecked = _config.ShowDock;
         DockOptionsPanel.IsEnabled = _config.ShowDock;
@@ -554,6 +564,15 @@ public partial class SettingsWindow : Window
         _config.Behavior.AutoRouteNewDesktopIconsToInbox = AutoRouteNewDesktopIconsCheck.IsChecked == true;
         _config.Behavior.DoubleClickDesktopToToggleBoxes = DoubleClickDesktopCheck.IsChecked == true;
         _config.Behavior.EnableGridSnap = GridSnapCheck.IsChecked == true;
+
+        _config.DropShelf.IsEnabled = EnableDropShelfCheck.IsChecked == true;
+        DropShelfEdgeRow.IsEnabled = _config.DropShelf.IsEnabled;
+        if (DropShelfEdgeCombo.SelectedItem is ComboBoxItem shelfEdgeItem &&
+            shelfEdgeItem.Tag is string shelfEdgeTag &&
+            Enum.TryParse<DropShelfPreferredEdge>(shelfEdgeTag, out var shelfPreferredEdge))
+        {
+            _config.DropShelf.PreferredEdge = shelfPreferredEdge;
+        }
 
         _config.ShowDock = ShowDockCheck.IsChecked == true;
         _config.Dock.Enabled = _config.ShowDock;

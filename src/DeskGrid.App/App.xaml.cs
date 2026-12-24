@@ -58,6 +58,9 @@ public partial class App : Application
     private DateTime _lastSystemTrayPopupDeactivatedUtc = DateTime.MinValue;
     private SettingsWindow? _settingsWindow;
     private NotificationToastWindow? _activeToast;
+    private DropShelfService? _dropShelfService;
+    private DropShelfTriggerWindow? _dropShelfTriggerWindow;
+    private DropShelfWindow? _dropShelfWindow;
 
     private DispatcherTimer? _followMouseTimer;
     private DispatcherTimer? _edgeRevealTimer;
@@ -290,6 +293,8 @@ public partial class App : Application
             SpawnBoxWindow(box);
 
         ScheduleRebuildDockWindows(refreshDisplayCache: false);
+        EnsureDropShelfInitialized();
+        SyncDropShelfState();
 
         // Spawn System Tray
         _trayController ??= new TrayIconController(
@@ -1458,6 +1463,7 @@ public partial class App : Application
                 return;
 
             ScheduleRebuildDockWindows(refreshDisplayCache: true);
+            SyncDropShelfState();
         });
     }
 
@@ -1883,6 +1889,90 @@ public partial class App : Application
             if (!dock.IsClosed)
                 dock.RefreshDock();
         }
+
+        SyncDropShelfState();
+    }
+
+    private void EnsureDropShelfInitialized()
+    {
+        _config.DropShelf ??= new DropShelfSettings();
+        _config.DropShelf.PinnedPaths ??= [];
+
+        if (_dropShelfService is null)
+        {
+            _dropShelfService = new DropShelfService();
+            _dropShelfService.PinnedPathsChanged += OnDropShelfPinnedPathsChanged;
+        }
+
+        if (_dropShelfWindow is null)
+        {
+            _dropShelfWindow = new DropShelfWindow(_dropShelfService, _shellService, _config.DropShelf);
+            _dropShelfWindow.VisualStateChanged += OnDropShelfVisualStateChanged;
+        }
+        else
+        {
+            _dropShelfWindow.UpdateSettings(_config.DropShelf);
+        }
+
+        if (_dropShelfTriggerWindow is null)
+        {
+            _dropShelfTriggerWindow = new DropShelfTriggerWindow(
+                onDragEntered: () => _dropShelfWindow?.ExpandFromTrigger(),
+                onDropped: data => _dropShelfWindow?.AcceptDroppedData(data),
+                onDragEnded: () =>
+                {
+                    _dropShelfWindow?.NotifyTriggerDragLeft();
+                    SyncDropShelfTriggerVisibility();
+                });
+        }
+
+        _dropShelfService.RestorePinnedItems(_config.DropShelf.PinnedPaths);
+    }
+
+    private void OnDropShelfPinnedPathsChanged(object? sender, IReadOnlyList<string> pinnedPaths)
+    {
+        if (_config is null || _configService is null)
+            return;
+
+        _config.DropShelf ??= new DropShelfSettings();
+        _config.DropShelf.PinnedPaths = [.. pinnedPaths];
+        _configService.Save(_config);
+    }
+
+    private void OnDropShelfVisualStateChanged(object? sender, DropShelfVisualState state)
+    {
+        SyncDropShelfTriggerVisibility();
+    }
+
+    private void SyncDropShelfTriggerVisibility()
+    {
+        if (_config is null || _dropShelfTriggerWindow is null || _dropShelfWindow is null)
+            return;
+
+        if (_config.DropShelf.IsEnabled && _dropShelfTriggerWindow.IsDragActive)
+            return;
+
+        var showTrigger = _config.DropShelf.IsEnabled &&
+                          _dropShelfWindow.VisualState == DropShelfVisualState.Hidden;
+        _dropShelfTriggerWindow.SetTriggerActive(showTrigger);
+    }
+
+    private void SyncDropShelfState()
+    {
+        if (_config is null || _dropShelfWindow is null || _dropShelfTriggerWindow is null)
+            return;
+
+        _config.DropShelf ??= new DropShelfSettings();
+        var monitor = DisplayMonitorService.GetPrimaryMonitor();
+        var edge = DropShelfService.ResolveShelfEdge(_config.DropShelf.PreferredEdge, _config.Dock.DockEdge);
+
+        _dropShelfTriggerWindow.UpdatePlacement(monitor, edge);
+
+        _dropShelfWindow.ApplyTheme(_config.Appearance.Theme);
+        _dropShelfWindow.UpdatePlacement(monitor, edge);
+        _dropShelfWindow.RefreshStateFromSettings();
+
+        SyncDropShelfTriggerVisibility();
     }
 
     private void UpdateAllDockQuickToolStates()
@@ -2194,6 +2284,7 @@ public partial class App : Application
         if (needsDockRebuild)
         {
             ScheduleRebuildDockWindows(refreshDisplayCache: true);
+            SyncDropShelfState();
         }
         else if (desiredEnabled)
         {
@@ -2255,9 +2346,12 @@ public partial class App : Application
                 {
                     DisplayMonitorService.RefreshMonitors();
                     RepositionAllDocks();
+                    SyncDropShelfState();
                 }
             });
         }
+
+        SyncDropShelfState();
     }
 
     private void ReplaceConfigAndReload(AppConfig newConfig)
@@ -2283,6 +2377,8 @@ public partial class App : Application
             SpawnBoxWindow(box);
 
         ScheduleRebuildDockWindows(refreshDisplayCache: true);
+        EnsureDropShelfInitialized();
+        SyncDropShelfState();
         ApplyConfiguredNativeIconVisibility(retryIfNotReady: false);
         ApplySystemSettings();
         SyncDesktopWatcherState();
@@ -2338,6 +2434,7 @@ public partial class App : Application
         // Safety red line: always restore native taskbar, desktop icons, and end any active Aero Peek on exit,
         // WITHOUT overwriting _config.HideNativeDesktopIcons so user preference persists next launch.
         try { DwmPeekService.EnsurePeekEnded(); } catch { }
+        try { _dropShelfService?.CleanupTempDirectory(); } catch { }
         try { _taskbarService?.RestoreIfHidden(); } catch { }
         try { _nativeIcons?.SetIconsVisible(true); } catch { }
     }
@@ -2362,6 +2459,16 @@ public partial class App : Application
         try
         {
             StopBackgroundServicesBeforeExit(requestTaskbarExitRestore: true);
+
+            try { _dropShelfTriggerWindow?.Close(); } catch { }
+            _dropShelfTriggerWindow = null;
+            try { _dropShelfWindow?.Close(); } catch { }
+            _dropShelfWindow = null;
+            if (_dropShelfService is not null)
+            {
+                try { _dropShelfService.PinnedPathsChanged -= OnDropShelfPinnedPathsChanged; } catch { }
+                try { _dropShelfService.CleanupTempDirectory(); } catch { }
+            }
 
             if (_displaySettingsSubscribed)
             {

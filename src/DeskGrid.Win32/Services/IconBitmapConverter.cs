@@ -1,3 +1,4 @@
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
@@ -515,6 +516,34 @@ public static class IconBitmapConverter
 
             if (imageList is not null)
                 Marshal.ReleaseComObject(imageList);
+        }
+    }
+
+    /// <summary>
+    /// Decodes a raster image file (e.g. an MSIX package Logo PNG) into a detached, frozen
+    /// WPF Pbgra32 BitmapSource, preserving alpha and downscaling when larger than
+    /// <paramref name="maxPixelSize"/>.
+    /// </summary>
+    internal static BitmapSource? LoadImageFileToPbgra32(string filePath, int maxPixelSize = 0)
+    {
+        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
+            return null;
+
+        try
+        {
+            using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            var decoder = BitmapDecoder.Create(
+                stream,
+                BitmapCreateOptions.PreservePixelFormat | BitmapCreateOptions.IgnoreColorProfile,
+                BitmapCacheOption.OnLoad);
+            if (decoder.Frames.Count == 0)
+                return null;
+
+            return NormalizeToPbgra32(decoder.Frames[0], maxPixelSize);
+        }
+        catch
+        {
+            return null;
         }
     }
 

@@ -1,0 +1,370 @@
+<Window x:Class="DeskGrid.App.Views.DropShelfWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="DeskGrid 暂存屉"
+        Width="240"
+        Height="200"
+        WindowStartupLocation="Manual"
+        WindowStyle="SingleBorderWindow"
+        AllowsTransparency="False"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        Topmost="True"
+        AllowDrop="True"
+        Background="Transparent"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Ideal"
+        TextOptions.TextRenderingMode="Grayscale"
+        DragEnter="OnWindowDragEnter"
+        DragOver="OnWindowDragOver"
+        DragLeave="OnWindowDragLeave"
+        Drop="OnWindowDrop"
+        MouseEnter="OnWindowMouseEnter"
+        MouseLeave="OnWindowMouseLeave">
+
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="0"
+                      CornerRadius="0"
+                      GlassFrameThickness="-1"
+                      ResizeBorderThickness="0"
+                      UseAeroCaptionButtons="False"/>
+    </WindowChrome.WindowChrome>
+
+    <Window.Resources>
+        <SolidColorBrush x:Key="DsOuterTintBrush" Color="#1F141822"/>
+        <SolidColorBrush x:Key="DsOuterBorderBrush" Color="#3AFFFFFF"/>
+        <SolidColorBrush x:Key="DsCardBrush" Color="#1AFFFFFF"/>
+        <SolidColorBrush x:Key="DsCardHoverBrush" Color="#2CFFFFFF"/>
+        <SolidColorBrush x:Key="DsCardBorderBrush" Color="#26FFFFFF"/>
+        <SolidColorBrush x:Key="DsPinnedCardBorderBrush" Color="#7A0A84FF"/>
+        <SolidColorBrush x:Key="DsAccentBrush" Color="#FF0A84FF"/>
+        <SolidColorBrush x:Key="DsAccentTintBrush" Color="#330A84FF"/>
+        <SolidColorBrush x:Key="DsPrimaryTextBrush" Color="#FAFCFF"/>
+        <SolidColorBrush x:Key="DsSecondaryTextBrush" Color="#B8E6ECF5"/>
+        <SolidColorBrush x:Key="DsDangerHoverBrush" Color="#38FF453A"/>
+
+        <Style x:Key="DsItemCardStyle" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource DsCardBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource DsCardBorderBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="9"/>
+            <Setter Property="Padding" Value="7,6"/>
+            <Setter Property="Margin" Value="0,0,0,5"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsPinned}" Value="True">
+                    <Setter Property="BorderBrush" Value="{DynamicResource DsPinnedCardBorderBrush}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="DsPinButtonStyle" TargetType="Button">
+            <Setter Property="Width" Value="22"/>
+            <Setter Property="Height" Value="22"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Foreground" Value="{DynamicResource DsSecondaryTextBrush}"/>
+            <Setter Property="Opacity" Value="0.7"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="6">
+                            <Path x:Name="PinGlyph"
+                                  Width="11.5"
+                                  Height="11.5"
+                                  Stretch="Uniform"
+                                  HorizontalAlignment="Center"
+                                  VerticalAlignment="Center"
+                                  Stroke="{TemplateBinding Foreground}"
+                                  StrokeThickness="1.25"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round"
+                                  StrokeLineJoin="Round"
+                                  Fill="Transparent"
+                                  Data="M 9.5,1.8 L 14.2,6.5 L 12.8,7.9 L 11.4,6.8 L 8.6,9.6 L 9.4,11.6 L 8.1,12.9 L 5.6,10.4 L 2.0,14.0 L 5.6,10.4 L 3.1,7.9 L 4.4,6.6 L 6.4,7.4 L 9.2,4.6 L 8.1,3.2 Z"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <DataTrigger Binding="{Binding IsPinned}" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource DsAccentTintBrush}"/>
+                                <Setter TargetName="PinGlyph" Property="Fill" Value="{DynamicResource DsAccentBrush}"/>
+                                <Setter TargetName="PinGlyph" Property="Stroke" Value="{DynamicResource DsAccentBrush}"/>
+                            </DataTrigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource DsCardHoverBrush}"/>
+                            </Trigger>
+                            <MultiDataTrigger>
+                                <MultiDataTrigger.Conditions>
+                                    <Condition Binding="{Binding IsPinned}" Value="True"/>
+                                    <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource TemplatedParent}}" Value="True"/>
+                                </MultiDataTrigger.Conditions>
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource DsAccentTintBrush}"/>
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.88"/>
+                            </MultiDataTrigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsPinned}" Value="True">
+                    <Setter Property="Foreground" Value="{DynamicResource DsAccentBrush}"/>
+                    <Setter Property="Opacity" Value="1.0"/>
+                </DataTrigger>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Opacity" Value="1.0"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="DsHeaderButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="{DynamicResource DsCardBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource DsCardBorderBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Foreground" Value="{DynamicResource DsPrimaryTextBrush}"/>
+            <Setter Property="Padding" Value="8,3"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="7"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource DsCardHoverBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.78"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="DsRemoveButtonStyle" TargetType="Button">
+            <Setter Property="Width" Value="22"/>
+            <Setter Property="Height" Value="22"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Foreground" Value="{DynamicResource DsSecondaryTextBrush}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="6">
+                            <TextBlock Text="×"
+                                       FontSize="14"
+                                       FontWeight="SemiBold"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center"
+                                       Margin="0,-1,0,0"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource DsDangerHoverBrush}"/>
+                                <Setter Property="Foreground" Value="#FFFF6961"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Grid>
+        <!-- Expanded State -->
+        <Border x:Name="ExpandedRoot"
+                Background="{DynamicResource DsOuterTintBrush}"
+                BorderBrush="{DynamicResource DsOuterBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="12"
+                Padding="10"
+                Visibility="Visible">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <!-- Header -->
+                <Grid Grid.Row="0" Margin="0,0,0,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="暂存屉"
+                                   FontSize="13"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource DsPrimaryTextBrush}"
+                                   VerticalAlignment="Center"/>
+                        <Border Background="{DynamicResource DsAccentBrush}"
+                                CornerRadius="8"
+                                Padding="6,1"
+                                Margin="7,0,0,0"
+                                VerticalAlignment="Center">
+                            <TextBlock x:Name="CountBadgeText"
+                                       Text="0"
+                                       FontSize="10.5"
+                                       FontWeight="SemiBold"
+                                       Foreground="White"/>
+                        </Border>
+                    </StackPanel>
+                    <Button x:Name="ClearButton"
+                            Grid.Column="1"
+                            Content="清空"
+                            ToolTip="仅清空未固定项，保留已固定项"
+                            AutomationProperties.Name="清空未固定项"
+                            Style="{StaticResource DsHeaderButtonStyle}"
+                            Click="OnClearClick"
+                            Visibility="Collapsed"/>
+                </Grid>
+
+                <!-- Drag-All Handle -->
+                <Border x:Name="DragAllHandle"
+                        Grid.Row="1"
+                        Background="{DynamicResource DsAccentTintBrush}"
+                        BorderBrush="{DynamicResource DsAccentBrush}"
+                        BorderThickness="1"
+                        CornerRadius="9"
+                        Padding="8,6"
+                        Margin="0,0,0,8"
+                        Cursor="SizeAll"
+                        Visibility="Collapsed"
+                        PreviewMouseLeftButtonDown="OnDragAllMouseDown"
+                        PreviewMouseMove="OnDragAllMouseMove"
+                        PreviewMouseLeftButtonUp="OnDragMouseUp">
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <TextBlock Text="⋮⋮"
+                                   FontSize="11"
+                                   FontWeight="Bold"
+                                   Foreground="{DynamicResource DsPrimaryTextBrush}"
+                                   Margin="0,0,6,0"
+                                   VerticalAlignment="Center"/>
+                        <TextBlock x:Name="DragAllText"
+                                   Text="全部拖出"
+                                   FontSize="11.5"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource DsPrimaryTextBrush}"
+                                   VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- Empty Drop Zone -->
+                <Border x:Name="EmptyHintPanel"
+                        Grid.Row="2"
+                        Background="{DynamicResource DsCardBrush}"
+                        BorderBrush="{DynamicResource DsCardBorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="10"
+                        Padding="12,18"
+                        VerticalAlignment="Stretch">
+                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <TextBlock Text="松手放入暂存屉"
+                                   FontSize="12.5"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource DsPrimaryTextBrush}"
+                                   HorizontalAlignment="Center"/>
+                        <TextBlock Text="支持文件、文件夹、图片与文本"
+                                   FontSize="10.5"
+                                   Foreground="{DynamicResource DsSecondaryTextBrush}"
+                                   HorizontalAlignment="Center"
+                                   Margin="0,5,0,0"
+                                   TextAlignment="Center"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- Item List -->
+                <ScrollViewer x:Name="ItemsScrollViewer"
+                              Grid.Row="2"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled"
+                              Visibility="Collapsed">
+                    <ItemsControl x:Name="ShelfItemsControl">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Style="{StaticResource DsItemCardStyle}"
+                                        PreviewMouseLeftButtonDown="OnItemMouseDown"
+                                        PreviewMouseMove="OnItemMouseMove"
+                                        PreviewMouseLeftButtonUp="OnDragMouseUp">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="32"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Border Width="28"
+                                                Height="28"
+                                                CornerRadius="6"
+                                                ClipToBounds="True"
+                                                VerticalAlignment="Center">
+                                            <Image Source="{Binding Icon}"
+                                                   Width="28"
+                                                   Height="28"
+                                                   Stretch="Uniform"
+                                                   RenderOptions.BitmapScalingMode="HighQuality"/>
+                                        </Border>
+                                        <StackPanel Grid.Column="1" Margin="7,0,4,0" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding DisplayName}"
+                                                       FontSize="11.5"
+                                                       FontWeight="Medium"
+                                                       Foreground="{DynamicResource DsPrimaryTextBrush}"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       ToolTip="{Binding SourcePath}"/>
+                                            <TextBlock Text="{Binding MetaText}"
+                                                       FontSize="10"
+                                                       Foreground="{DynamicResource DsSecondaryTextBrush}"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       Margin="0,1,0,0"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2"
+                                                    Orientation="Horizontal"
+                                                    VerticalAlignment="Center">
+                                            <Button Style="{StaticResource DsPinButtonStyle}"
+                                                    Visibility="{Binding PinButtonVisibility}"
+                                                    Tag="{Binding Id}"
+                                                    Click="OnPinItemClick"
+                                                    ToolTip="{Binding PinToolTip}"
+                                                    AutomationProperties.Name="{Binding PinAutomationName}"
+                                                    Margin="0,0,2,0"
+                                                    VerticalAlignment="Center"/>
+                                            <Button Style="{StaticResource DsRemoveButtonStyle}"
+                                                    Tag="{Binding Id}"
+                                                    Click="OnRemoveItemClick"
+                                                    ToolTip="移出暂存屉"
+                                                    AutomationProperties.Name="移出暂存屉"
+                                                    VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </Grid>
+        </Border>
+
+        <!-- Collapsed Pill State -->
+        <Border x:Name="CollapsedPillRoot"
+                Background="{DynamicResource DsAccentBrush}"
+                BorderBrush="#66FFFFFF"
+                BorderThickness="1"
+                CornerRadius="4"
+                Visibility="Collapsed"
+                ToolTip="移入展开暂存屉"
+                Cursor="Hand"/>
+    </Grid>
+</Window>

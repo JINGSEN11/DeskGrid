@@ -247,14 +247,67 @@ public sealed class DesktopHostService : IDisposable
         }
     }
 
-    public static void ConfigureNoActivateToastWindow(Window window)
+    public static void ConfigureNoActivateToastWindow(Window window) =>
+        ConfigureNoActivateToolWindow(window);
+
+    /// <summary>
+    /// Applies WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE and removes WS_EX_APPWINDOW so floating
+    /// tool/trigger windows stay out of Alt+Tab and never steal foreground focus.
+    /// </summary>
+    public static void ConfigureNoActivateToolWindow(Window window)
     {
         var hwnd = new WindowInteropHelper(window).Handle;
         if (hwnd == 0) return;
 
         var exStyle = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE);
-        exStyle = (exStyle | NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE) & ~NativeMethods.WS_EX_APPWINDOW;
-        NativeMethods.SetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE, exStyle);
+        var updated = ComputeFloatingDockExStyle(exStyle);
+        if (updated != exStyle)
+            NativeMethods.SetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE, updated);
+    }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<nint, byte> HookedNoActivateHwnds = new();
+
+    public static void AttachNoActivateMessageHook(Window window)
+    {
+        var hwnd = new WindowInteropHelper(window).Handle;
+        if (hwnd == 0)
+            return;
+
+        if (!HookedNoActivateHwnds.TryAdd(hwnd, 0))
+            return;
+
+        var source = HwndSource.FromHwnd(hwnd);
+        if (source is null)
+        {
+            HookedNoActivateHwnds.TryRemove(hwnd, out _);
+            return;
+        }
+
+        source.AddHook(NoActivateWndProc);
+    }
+
+    public static void DetachNoActivateMessageHook(Window window)
+    {
+        var hwnd = new WindowInteropHelper(window).Handle;
+        if (hwnd == 0)
+            return;
+
+        if (!HookedNoActivateHwnds.TryRemove(hwnd, out _))
+            return;
+
+        var source = HwndSource.FromHwnd(hwnd);
+        source?.RemoveHook(NoActivateWndProc);
+    }
+
+    private static nint NoActivateWndProc(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
+    {
+        if (msg == NativeMethods.WM_MOUSEACTIVATE)
+        {
+            handled = true;
+            return NativeMethods.MA_NOACTIVATE;
+        }
+
+        return 0;
     }
 
     /// <summary>

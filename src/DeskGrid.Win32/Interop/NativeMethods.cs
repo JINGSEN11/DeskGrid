@@ -53,6 +53,8 @@ internal static partial class NativeMethods
 
     public const uint WM_CLOSE = 0x0010;
     public const uint WM_SETTINGCHANGE = 0x001A;
+    public const uint WM_MOUSEACTIVATE = 0x0021;
+    public const int MA_NOACTIVATE = 3;
     public const uint WM_WINDOWPOSCHANGING = 0x0046;
     public const uint WM_GETICON = 0x007F;
     public const uint WM_COMMAND = 0x0111;
