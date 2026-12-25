@@ -48,6 +48,8 @@ public partial class DropShelfWindow : Window
     private const double MinExpandedHeightDip = 164.0;
     private const double MaxExpandedHeightDip = 420.0;
     private const double ItemRowHeightDip = 52.0;
+    private const double ShelfSettleAmplitudeDip = 7.0;
+    private static readonly TimeSpan ShelfSettleDuration = TimeSpan.FromMilliseconds(280);
 
     private readonly DropShelfService _service;
     private readonly ShellIconService _shellIconService;
@@ -59,16 +61,36 @@ public partial class DropShelfWindow : Window
 
     private DisplayMonitorInfo? _currentMonitor;
     private ShelfEdge _currentEdge = ShelfEdge.Right;
+    private double _verticalAnchorRatio = DropShelfSettings.DefaultVerticalAnchor;
     private DropShelfVisualState _visualState = DropShelfVisualState.Hidden;
     private ThemePreference _themePreference = ThemePreference.System;
+    private bool? _appliedDarkTheme;
     private bool _isDraggingOut;
     private bool _isDragOverWindow;
     private Point? _dragStartPoint;
     private DropShelfItemView? _pendingDragItem;
     private bool _pendingDragAll;
 
+    private bool _isRepositioning;
+    private bool _repositionStarted;
+    private int _repositionStartCursorY;
+    private int _repositionStartTopPx;
+    private double _repositionAnchorRatio = DropShelfSettings.DefaultVerticalAnchor;
+    private int _repositionDragDirection = 1;
+    private int _lastRepositionTopPx;
+
+    private bool _isShelfSettling;
+    private long _settleStartTick;
+    private int _settleRestLeftPx;
+    private int _settleRestTopPx;
+    private int _settleWidthPx;
+    private int _settleHeightPx;
+    private double _settleAmplitudePx;
+    private int _settleDirection = 1;
+
     public DropShelfVisualState VisualState => _visualState;
     public event EventHandler<DropShelfVisualState>? VisualStateChanged;
+    public event EventHandler<double>? VerticalAnchorCommitted;
 
     public DropShelfWindow(
         DropShelfService service,
@@ -105,6 +127,8 @@ public partial class DropShelfWindow : Window
     private void OnClosed(object? sender, EventArgs e)
     {
         _autoCollapseTimer.Stop();
+        StopShelfSettleAnimation();
+        _isRepositioning = false;
         _service.ItemsChanged -= OnServiceItemsChanged;
         DesktopHostService.DetachNoActivateMessageHook(this);
         ReleaseUiReferences();
@@ -114,22 +138,34 @@ public partial class DropShelfWindow : Window
     {
         _themePreference = themePreference;
         var isDark = ThemePalette.IsDarkMode(themePreference);
-        // Layered transparent window: no DWM acrylic backdrop behind it, so use a slightly denser
-        // tinted surface that approximates the Start panel's frosted translucent black/white look.
-        Resources["DsOuterTintBrush"] = new SolidColorBrush(isDark ? Color.FromArgb(0xC8, 0x14, 0x18, 0x22) : Color.FromArgb(0xCC, 0xF5, 0xF7, 0xFC));
-        Resources["DsOuterBorderBrush"] = new SolidColorBrush(isDark ? Color.FromArgb(0x3A, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x4A, 0x18, 0x22, 0x33));
-        Resources["DsCardBrush"] = new SolidColorBrush(isDark ? Color.FromArgb(0x1C, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x52, 0xFF, 0xFF, 0xFF));
-        Resources["DsCardHoverBrush"] = new SolidColorBrush(isDark ? Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x78, 0xFF, 0xFF, 0xFF));
-        Resources["DsCardBorderBrush"] = new SolidColorBrush(isDark ? Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x26, 0x18, 0x22, 0x33));
-        Resources["DsPinnedCardBorderBrush"] = new SolidColorBrush(isDark ? Color.FromArgb(0x7A, 0x0A, 0x84, 0xFF) : Color.FromArgb(0x88, 0x0A, 0x84, 0xFF));
-        Resources["DsPrimaryTextBrush"] = new SolidColorBrush(isDark ? Color.FromRgb(0xFA, 0xFC, 0xFF) : Color.FromRgb(0x14, 0x19, 0x24));
-        Resources["DsSecondaryTextBrush"] = new SolidColorBrush(isDark ? Color.FromArgb(0xB8, 0xE6, 0xEC, 0xF5) : Color.FromArgb(0xB8, 0x30, 0x3A, 0x4A));
-        // Taskbar/Dock-style translucent glass capsule tokens (match ThemePalette.DgDockSurfaceBrush).
-        Resources["DsPillGlassSurfaceBrush"] = new SolidColorBrush(isDark ? Color.FromArgb(0x59, 0x12, 0x14, 0x1A) : Color.FromArgb(0x61, 0xFF, 0xFF, 0xFF));
-        Resources["DsPillGlassBorderBrush"] = new SolidColorBrush(isDark ? Color.FromArgb(0x3A, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x4A, 0x18, 0x22, 0x33));
+        if (_appliedDarkTheme != isDark)
+        {
+            _appliedDarkTheme = isDark;
+            // Layered transparent window: no DWM acrylic backdrop behind it, so use a slightly denser
+            // tinted surface that approximates the Start panel's frosted translucent black/white look.
+            // Frozen brushes avoid retaining unfrozen render resources and stop repeated allocations.
+            Resources["DsOuterTintBrush"] = CreateFrozenBrush(isDark ? Color.FromArgb(0xC8, 0x14, 0x18, 0x22) : Color.FromArgb(0xCC, 0xF5, 0xF7, 0xFC));
+            Resources["DsOuterBorderBrush"] = CreateFrozenBrush(isDark ? Color.FromArgb(0x3A, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x4A, 0x18, 0x22, 0x33));
+            Resources["DsCardBrush"] = CreateFrozenBrush(isDark ? Color.FromArgb(0x1C, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x52, 0xFF, 0xFF, 0xFF));
+            Resources["DsCardHoverBrush"] = CreateFrozenBrush(isDark ? Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x78, 0xFF, 0xFF, 0xFF));
+            Resources["DsCardBorderBrush"] = CreateFrozenBrush(isDark ? Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x26, 0x18, 0x22, 0x33));
+            Resources["DsPinnedCardBorderBrush"] = CreateFrozenBrush(isDark ? Color.FromArgb(0x7A, 0x0A, 0x84, 0xFF) : Color.FromArgb(0x88, 0x0A, 0x84, 0xFF));
+            Resources["DsPrimaryTextBrush"] = CreateFrozenBrush(isDark ? Color.FromRgb(0xFA, 0xFC, 0xFF) : Color.FromRgb(0x14, 0x19, 0x24));
+            Resources["DsSecondaryTextBrush"] = CreateFrozenBrush(isDark ? Color.FromArgb(0xB8, 0xE6, 0xEC, 0xF5) : Color.FromArgb(0xB8, 0x30, 0x3A, 0x4A));
+            // Taskbar/Dock-style translucent glass capsule tokens (match ThemePalette.DgDockSurfaceBrush).
+            Resources["DsPillGlassSurfaceBrush"] = CreateFrozenBrush(isDark ? Color.FromArgb(0x59, 0x12, 0x14, 0x1A) : Color.FromArgb(0x61, 0xFF, 0xFF, 0xFF));
+            Resources["DsPillGlassBorderBrush"] = CreateFrozenBrush(isDark ? Color.FromArgb(0x3A, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x4A, 0x18, 0x22, 0x33));
+        }
 
         ApplyCollapsedPillStyle();
         ApplyChrome();
+    }
+
+    private static SolidColorBrush CreateFrozenBrush(Color color)
+    {
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        return brush;
     }
 
     private void ApplyCollapsedPillStyle()
@@ -149,10 +185,11 @@ public partial class DropShelfWindow : Window
         DesktopHostService.AttachNoActivateMessageHook(this);
     }
 
-    public void UpdatePlacement(DisplayMonitorInfo monitor, ShelfEdge edge)
+    public void UpdatePlacement(DisplayMonitorInfo monitor, ShelfEdge edge, double verticalAnchorRatio = DropShelfSettings.DefaultVerticalAnchor)
     {
         _currentMonitor = monitor;
         _currentEdge = edge;
+        _verticalAnchorRatio = DropShelfLayoutCalculator.ClampAnchorRatio(verticalAnchorRatio);
         if (_visualState != DropShelfVisualState.Hidden)
             ApplyPlacementForCurrentState();
     }
@@ -171,6 +208,7 @@ public partial class DropShelfWindow : Window
         if (_visualState == DropShelfVisualState.Expanded &&
             !_isDraggingOut &&
             !_isDragOverWindow &&
+            !_isRepositioning &&
             !IsMouseOver)
         {
             StartAutoCollapseTimer();
@@ -180,6 +218,7 @@ public partial class DropShelfWindow : Window
     public void ForceHide()
     {
         _autoCollapseTimer.Stop();
+        StopShelfSettleAnimation();
         SetVisualState(DropShelfVisualState.Hidden);
     }
 
@@ -242,6 +281,15 @@ public partial class DropShelfWindow : Window
 
     private void SetVisualState(DropShelfVisualState nextState)
     {
+        if (_isRepositioning && nextState != DropShelfVisualState.Expanded)
+        {
+            _isRepositioning = false;
+            _repositionStarted = false;
+            if (Mouse.Captured is not null)
+                Mouse.Capture(null);
+        }
+
+        StopShelfSettleAnimation();
         var previousState = _visualState;
         _visualState = nextState;
 
@@ -293,6 +341,7 @@ public partial class DropShelfWindow : Window
         if (_currentMonitor is null)
             return;
 
+        StopShelfSettleAnimation();
         var widthDip = _visualState == DropShelfVisualState.CollapsedPill
             ? DropShelfLayoutCalculator.DefaultCollapsedPillWidthDip
             : DropShelfLayoutCalculator.DefaultExpandedWidthDip;
@@ -306,7 +355,8 @@ public partial class DropShelfWindow : Window
             _currentEdge,
             widthDip,
             heightDip,
-            edgeMarginDip: _visualState == DropShelfVisualState.CollapsedPill ? 0.0 : 4.0);
+            edgeMarginDip: _visualState == DropShelfVisualState.CollapsedPill ? 0.0 : 4.0,
+            verticalAnchorRatio: _verticalAnchorRatio);
 
         // Keep WPF's logical size in sync with the physical placement. Otherwise WPF can keep
         // its initial 240 DIP width: the overflow is hidden past the right screen edge, but on
@@ -459,7 +509,7 @@ public partial class DropShelfWindow : Window
     private void OnAutoCollapseTimerTick(object? sender, EventArgs e)
     {
         _autoCollapseTimer.Stop();
-        if (_isDraggingOut || _isDragOverWindow || IsMouseOver)
+        if (_isDraggingOut || _isDragOverWindow || _isRepositioning || IsMouseOver)
             return;
 
         SetVisualState(_service.Items.Count > 0
@@ -476,7 +526,7 @@ public partial class DropShelfWindow : Window
 
     private void OnWindowMouseLeave(object sender, MouseEventArgs e)
     {
-        if (_isDraggingOut || _isDragOverWindow)
+        if (_isDraggingOut || _isDragOverWindow || _isRepositioning)
             return;
 
         StartAutoCollapseTimer();
@@ -597,6 +647,206 @@ public partial class DropShelfWindow : Window
     private void OnClearClick(object sender, RoutedEventArgs e)
     {
         _service.Clear();
+    }
+
+    private void OnTitleDragMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (_visualState != DropShelfVisualState.Expanded ||
+            _currentMonitor is null ||
+            sender is not FrameworkElement dragArea)
+        {
+            return;
+        }
+
+        if (!DesktopHostService.TryGetCursorScreenPosition(out _, out var cursorY) ||
+            !DisplayMonitorService.TryGetWindowPhysicalRect(this, out var rect))
+        {
+            return;
+        }
+
+        e.Handled = true;
+        _autoCollapseTimer.Stop();
+        StopShelfSettleAnimation();
+        _isRepositioning = true;
+        _repositionStarted = false;
+        _repositionStartCursorY = cursorY;
+        _repositionStartTopPx = rect.Top;
+        _lastRepositionTopPx = rect.Top;
+        _repositionAnchorRatio = _verticalAnchorRatio;
+        _repositionDragDirection = 1;
+        dragArea.CaptureMouse();
+    }
+
+    private void OnTitleDragMouseMove(object sender, MouseEventArgs e)
+    {
+        if (!_isRepositioning ||
+            e.LeftButton != MouseButtonState.Pressed ||
+            _currentMonitor is null)
+        {
+            return;
+        }
+
+        if (!DesktopHostService.TryGetCursorScreenPosition(out _, out var cursorY))
+            return;
+
+        var deltaY = cursorY - _repositionStartCursorY;
+        if (!_repositionStarted)
+        {
+            if (Math.Abs(deltaY) < Math.Max(3.0, SystemParameters.MinimumVerticalDragDistance))
+                return;
+
+            _repositionStarted = true;
+        }
+
+        if (deltaY != 0)
+            _repositionDragDirection = Math.Sign(deltaY);
+
+        var work = _currentMonitor.WorkingAreaPx.Width > 0
+            ? _currentMonitor.WorkingAreaPx
+            : _currentMonitor.BoundsPx;
+        if (work.Height <= 0)
+            return;
+
+        var heightDip = CalculateExpandedHeightDip();
+        var dpiY = _currentMonitor.SafeDpiScaleY;
+        var physH = Math.Max(1, (int)Math.Round(heightDip * dpiY));
+        var desiredTopPx = _repositionStartTopPx + deltaY;
+        var desiredCenterY = desiredTopPx + physH / 2.0;
+        var ratio = DropShelfLayoutCalculator.ClampAnchorRatio((desiredCenterY - work.Top) / work.Height);
+
+        var placement = DropShelfLayoutCalculator.CalculateShelfPlacement(
+            _currentMonitor,
+            _currentEdge,
+            DropShelfLayoutCalculator.DefaultExpandedWidthDip,
+            heightDip,
+            edgeMarginDip: 4.0,
+            verticalAnchorRatio: ratio);
+
+        e.Handled = true;
+        if (placement.PhysicalTop == _lastRepositionTopPx)
+            return;
+
+        _lastRepositionTopPx = placement.PhysicalTop;
+        _repositionAnchorRatio = DropShelfLayoutCalculator.ClampAnchorRatio(
+            (placement.PhysicalTop + placement.PhysicalHeight / 2.0 - work.Top) / work.Height);
+
+        DisplayMonitorService.MoveAndResizeWindowPhysical(
+            this,
+            placement.PhysicalLeft,
+            placement.PhysicalTop,
+            placement.PhysicalWidth,
+            placement.PhysicalHeight,
+            topmost: true);
+    }
+
+    private void OnTitleDragMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (!_isRepositioning)
+            return;
+
+        e.Handled = true;
+        FinishTitleDrag(commit: _repositionStarted);
+    }
+
+    private void OnTitleDragLostCapture(object sender, MouseEventArgs e)
+    {
+        if (_isRepositioning)
+            FinishTitleDrag(commit: _repositionStarted);
+    }
+
+    private void FinishTitleDrag(bool commit)
+    {
+        var wasStarted = _repositionStarted;
+        _isRepositioning = false;
+        _repositionStarted = false;
+        if (Mouse.Captured is not null)
+            Mouse.Capture(null);
+
+        if (!wasStarted)
+            return;
+
+        if (!commit)
+        {
+            ApplyPlacementForCurrentState();
+            return;
+        }
+
+        _verticalAnchorRatio = DropShelfLayoutCalculator.ClampAnchorRatio(_repositionAnchorRatio);
+        VerticalAnchorCommitted?.Invoke(this, _verticalAnchorRatio);
+        StartShelfSettleAnimation();
+        if (!IsMouseOver && !_isDragOverWindow)
+            StartAutoCollapseTimer();
+    }
+
+    private void StartShelfSettleAnimation()
+    {
+        StopShelfSettleAnimation();
+        if (_visualState != DropShelfVisualState.Expanded ||
+            _currentMonitor is null ||
+            !SystemParameters.ClientAreaAnimation ||
+            !DisplayMonitorService.TryGetWindowPhysicalRect(this, out var rect) ||
+            rect.IsEmpty)
+        {
+            return;
+        }
+
+        _settleRestLeftPx = rect.Left;
+        _settleRestTopPx = rect.Top;
+        _settleWidthPx = rect.Width;
+        _settleHeightPx = rect.Height;
+        _settleAmplitudePx = Math.Max(4.0, ShelfSettleAmplitudeDip * _currentMonitor.SafeDpiScaleY);
+        _settleDirection = _repositionDragDirection >= 0 ? 1 : -1;
+        _settleStartTick = Environment.TickCount64;
+        _isShelfSettling = true;
+        CompositionTarget.Rendering += OnShelfSettleRendering;
+    }
+
+    private void OnShelfSettleRendering(object? sender, EventArgs e)
+    {
+        if (!_isShelfSettling)
+        {
+            CompositionTarget.Rendering -= OnShelfSettleRendering;
+            return;
+        }
+
+        var elapsed = Environment.TickCount64 - _settleStartTick;
+        var duration = ShelfSettleDuration.TotalMilliseconds;
+        if (elapsed >= duration)
+        {
+            StopShelfSettleAnimation();
+            DisplayMonitorService.MoveAndResizeWindowPhysical(
+                this,
+                _settleRestLeftPx,
+                _settleRestTopPx,
+                _settleWidthPx,
+                _settleHeightPx,
+                topmost: true);
+            return;
+        }
+
+        var progress = elapsed / duration;
+        var decay = (1.0 - progress) * (1.0 - progress);
+        var offset = _settleDirection *
+                     _settleAmplitudePx *
+                     Math.Sin(progress * Math.PI * 3.0) *
+                     decay;
+        var top = _settleRestTopPx + (int)Math.Round(offset);
+        DisplayMonitorService.MoveAndResizeWindowPhysical(
+            this,
+            _settleRestLeftPx,
+            top,
+            _settleWidthPx,
+            _settleHeightPx,
+            topmost: true);
+    }
+
+    private void StopShelfSettleAnimation()
+    {
+        if (!_isShelfSettling)
+            return;
+
+        _isShelfSettling = false;
+        CompositionTarget.Rendering -= OnShelfSettleRendering;
     }
 
     private void OnPinItemClick(object sender, RoutedEventArgs e)

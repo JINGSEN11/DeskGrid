@@ -74,9 +74,18 @@ public sealed class DropShelfSettings
     public const int MinAutoCollapseDelayMs = 100;
     public const int MaxAutoCollapseDelayMs = 3000;
     public const int DefaultAutoCollapseDelayMs = 400;
+    public const double MinVerticalAnchor = 0.0;
+    public const double MaxVerticalAnchor = 1.0;
+    public const double DefaultVerticalAnchor = 0.5;
 
     public bool IsEnabled { get; set; } = true;
     public DropShelfPreferredEdge PreferredEdge { get; set; } = DropShelfPreferredEdge.Auto;
+
+    /// <summary>
+    /// Normalized vertical anchor (0 = top of work area, 0.5 = center, 1 = bottom) shared by
+    /// the edge trigger and the shelf; updated by dragging the expanded shelf header.
+    /// </summary>
+    public double VerticalAnchor { get; set; } = DefaultVerticalAnchor;
 
     /// <summary>
     /// When true, the collapsed Drop Shelf uses a taskbar/Dock-style translucent glass capsule

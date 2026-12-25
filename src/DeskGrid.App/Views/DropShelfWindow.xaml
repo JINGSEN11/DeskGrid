@@ -202,7 +202,22 @@
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <StackPanel x:Name="TitleDragArea"
+                                Orientation="Horizontal"
+                                VerticalAlignment="Center"
+                                Background="Transparent"
+                                Cursor="SizeAll"
+                                ToolTip="按住标题可上下拖动调整位置"
+                                PreviewMouseLeftButtonDown="OnTitleDragMouseDown"
+                                PreviewMouseMove="OnTitleDragMouseMove"
+                                PreviewMouseLeftButtonUp="OnTitleDragMouseUp"
+                                LostMouseCapture="OnTitleDragLostCapture">
+                        <TextBlock Text="⋮⋮"
+                                   FontSize="11"
+                                   FontWeight="Bold"
+                                   Foreground="{DynamicResource DsSecondaryTextBrush}"
+                                   Margin="0,0,5,0"
+                                   VerticalAlignment="Center"/>
                         <TextBlock Text="暂存屉"
                                    FontSize="13"
                                    FontWeight="SemiBold"
