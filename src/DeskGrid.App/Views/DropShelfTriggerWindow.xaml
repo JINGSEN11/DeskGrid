@@ -7,6 +7,8 @@
         WindowStartupLocation="Manual"
         WindowStyle="None"
         AllowsTransparency="True"
+        MinWidth="1"
+        MinHeight="1"
         Background="Transparent"
         AllowDrop="True"
         Topmost="True"

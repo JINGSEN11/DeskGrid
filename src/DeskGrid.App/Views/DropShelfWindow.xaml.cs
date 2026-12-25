@@ -81,6 +81,7 @@ public partial class DropShelfWindow : Window
 
         InitializeComponent();
         ShelfItemsControl.ItemsSource = _viewItems;
+        ApplyCollapsedPillStyle();
 
         _autoCollapseTimer = new DispatcherTimer
         {
@@ -113,7 +114,9 @@ public partial class DropShelfWindow : Window
     {
         _themePreference = themePreference;
         var isDark = ThemePalette.IsDarkMode(themePreference);
-        Resources["DsOuterTintBrush"] = new SolidColorBrush(isDark ? Color.FromArgb(0x28, 0x14, 0x18, 0x22) : Color.FromArgb(0x40, 0xF5, 0xF7, 0xFC));
+        // Layered transparent window: no DWM acrylic backdrop behind it, so use a slightly denser
+        // tinted surface that approximates the Start panel's frosted translucent black/white look.
+        Resources["DsOuterTintBrush"] = new SolidColorBrush(isDark ? Color.FromArgb(0xC8, 0x14, 0x18, 0x22) : Color.FromArgb(0xCC, 0xF5, 0xF7, 0xFC));
         Resources["DsOuterBorderBrush"] = new SolidColorBrush(isDark ? Color.FromArgb(0x3A, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x4A, 0x18, 0x22, 0x33));
         Resources["DsCardBrush"] = new SolidColorBrush(isDark ? Color.FromArgb(0x1C, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x52, 0xFF, 0xFF, 0xFF));
         Resources["DsCardHoverBrush"] = new SolidColorBrush(isDark ? Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x78, 0xFF, 0xFF, 0xFF));
@@ -121,8 +124,19 @@ public partial class DropShelfWindow : Window
         Resources["DsPinnedCardBorderBrush"] = new SolidColorBrush(isDark ? Color.FromArgb(0x7A, 0x0A, 0x84, 0xFF) : Color.FromArgb(0x88, 0x0A, 0x84, 0xFF));
         Resources["DsPrimaryTextBrush"] = new SolidColorBrush(isDark ? Color.FromRgb(0xFA, 0xFC, 0xFF) : Color.FromRgb(0x14, 0x19, 0x24));
         Resources["DsSecondaryTextBrush"] = new SolidColorBrush(isDark ? Color.FromArgb(0xB8, 0xE6, 0xEC, 0xF5) : Color.FromArgb(0xB8, 0x30, 0x3A, 0x4A));
+        // Taskbar/Dock-style translucent glass capsule tokens (match ThemePalette.DgDockSurfaceBrush).
+        Resources["DsPillGlassSurfaceBrush"] = new SolidColorBrush(isDark ? Color.FromArgb(0x59, 0x12, 0x14, 0x1A) : Color.FromArgb(0x61, 0xFF, 0xFF, 0xFF));
+        Resources["DsPillGlassBorderBrush"] = new SolidColorBrush(isDark ? Color.FromArgb(0x3A, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x4A, 0x18, 0x22, 0x33));
 
+        ApplyCollapsedPillStyle();
         ApplyChrome();
+    }
+
+    private void ApplyCollapsedPillStyle()
+    {
+        var useGlass = _settings.UseGlassPillStyle;
+        CollapsedPillRoot.Background = (Brush)Resources[useGlass ? "DsPillGlassSurfaceBrush" : "DsAccentBrush"];
+        CollapsedPillRoot.BorderBrush = (Brush)Resources[useGlass ? "DsPillGlassBorderBrush" : "DsPillAccentBorderBrush"];
     }
 
     private void ApplyChrome()
@@ -131,7 +145,6 @@ public partial class DropShelfWindow : Window
         if (hwnd == 0)
             return;
 
-        DwmBackdropService.ApplyAcrylicPopupChrome(hwnd, ThemePalette.IsDarkMode(_themePreference));
         DesktopHostService.ConfigureNoActivateToolWindow(this);
         DesktopHostService.AttachNoActivateMessageHook(this);
     }
@@ -173,6 +186,7 @@ public partial class DropShelfWindow : Window
     public void UpdateSettings(DropShelfSettings settings)
     {
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+        ApplyCollapsedPillStyle();
     }
 
     public void RefreshStateFromSettings()
@@ -258,6 +272,7 @@ public partial class DropShelfWindow : Window
                     return;
                 }
 
+                ApplyCollapsedPillStyle();
                 ExpandedRoot.Visibility = Visibility.Collapsed;
                 CollapsedPillRoot.Visibility = Visibility.Visible;
                 CollapsedPillRoot.ToolTip = $"暂存屉 ({_service.Items.Count}) - 移入展开";
@@ -293,6 +308,12 @@ public partial class DropShelfWindow : Window
             heightDip,
             edgeMarginDip: _visualState == DropShelfVisualState.CollapsedPill ? 0.0 : 4.0);
 
+        // Keep WPF's logical size in sync with the physical placement. Otherwise WPF can keep
+        // its initial 240 DIP width: the overflow is hidden past the right screen edge, but on
+        // the left edge the collapsed pill expands into the screen and looks huge/thick.
+        Width = widthDip;
+        Height = heightDip;
+
         var moved = DisplayMonitorService.MoveAndResizeWindowPhysical(
             this,
             placement.PhysicalLeft,
@@ -305,8 +326,6 @@ public partial class DropShelfWindow : Window
         {
             Left = placement.DipLeft;
             Top = placement.DipTop;
-            Width = widthDip;
-            Height = heightDip;
         }
     }
 

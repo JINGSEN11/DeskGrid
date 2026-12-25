@@ -77,6 +77,13 @@ public sealed class DropShelfSettings
 
     public bool IsEnabled { get; set; } = true;
     public DropShelfPreferredEdge PreferredEdge { get; set; } = DropShelfPreferredEdge.Auto;
+
+    /// <summary>
+    /// When true, the collapsed Drop Shelf uses a taskbar/Dock-style translucent glass capsule
+    /// that follows the dark/light theme; when false, the original solid accent pill is kept.
+    /// </summary>
+    public bool UseGlassPillStyle { get; set; } = false;
+
     public int AutoCollapseDelayMs { get; set; } = DefaultAutoCollapseDelayMs;
     public List<string> PinnedPaths { get; set; } = [];
 }

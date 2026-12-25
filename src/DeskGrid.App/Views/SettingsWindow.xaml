@@ -299,6 +299,11 @@
                                 <ComboBoxItem Content="右侧边缘" Tag="Right"/>
                             </ComboBox>
                         </Grid>
+                        <CheckBox x:Name="DropShelfGlassPillCheck"
+                                  Content="收起时使用任务栏风格半透明小胶囊（跟随深浅色主题）"
+                                  Margin="24,0,0,12"
+                                  Checked="OnSettingChanged"
+                                  Unchecked="OnSettingChanged"/>
 
                         <Border Background="{DynamicResource DgSettingsCardBackgroundBrush}"
                                 BorderBrush="{DynamicResource DgSettingsCardBorderBrush}"

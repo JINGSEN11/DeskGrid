@@ -347,6 +347,8 @@ public partial class SettingsWindow : Window
 
         EnableDropShelfCheck.IsChecked = _config.DropShelf.IsEnabled;
         DropShelfEdgeRow.IsEnabled = _config.DropShelf.IsEnabled;
+        DropShelfGlassPillCheck.IsEnabled = _config.DropShelf.IsEnabled;
+        DropShelfGlassPillCheck.IsChecked = _config.DropShelf.UseGlassPillStyle;
         DropShelfEdgeCombo.SelectedIndex = _config.DropShelf.PreferredEdge switch
         {
             DropShelfPreferredEdge.Left => 1,
@@ -567,6 +569,8 @@ public partial class SettingsWindow : Window
 
         _config.DropShelf.IsEnabled = EnableDropShelfCheck.IsChecked == true;
         DropShelfEdgeRow.IsEnabled = _config.DropShelf.IsEnabled;
+        DropShelfGlassPillCheck.IsEnabled = _config.DropShelf.IsEnabled;
+        _config.DropShelf.UseGlassPillStyle = DropShelfGlassPillCheck.IsChecked == true;
         if (DropShelfEdgeCombo.SelectedItem is ComboBoxItem shelfEdgeItem &&
             shelfEdgeItem.Tag is string shelfEdgeTag &&
             Enum.TryParse<DropShelfPreferredEdge>(shelfEdgeTag, out var shelfPreferredEdge))

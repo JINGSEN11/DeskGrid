@@ -5,9 +5,11 @@
         Width="240"
         Height="200"
         WindowStartupLocation="Manual"
-        WindowStyle="SingleBorderWindow"
-        AllowsTransparency="False"
+        WindowStyle="None"
+        AllowsTransparency="True"
         ResizeMode="NoResize"
+        MinWidth="1"
+        MinHeight="1"
         ShowInTaskbar="False"
         ShowActivated="False"
         Topmost="True"
@@ -24,22 +26,17 @@
         MouseEnter="OnWindowMouseEnter"
         MouseLeave="OnWindowMouseLeave">
 
-    <WindowChrome.WindowChrome>
-        <WindowChrome CaptionHeight="0"
-                      CornerRadius="0"
-                      GlassFrameThickness="-1"
-                      ResizeBorderThickness="0"
-                      UseAeroCaptionButtons="False"/>
-    </WindowChrome.WindowChrome>
-
     <Window.Resources>
-        <SolidColorBrush x:Key="DsOuterTintBrush" Color="#1F141822"/>
+        <SolidColorBrush x:Key="DsOuterTintBrush" Color="#C8141822"/>
         <SolidColorBrush x:Key="DsOuterBorderBrush" Color="#3AFFFFFF"/>
         <SolidColorBrush x:Key="DsCardBrush" Color="#1AFFFFFF"/>
         <SolidColorBrush x:Key="DsCardHoverBrush" Color="#2CFFFFFF"/>
         <SolidColorBrush x:Key="DsCardBorderBrush" Color="#26FFFFFF"/>
         <SolidColorBrush x:Key="DsPinnedCardBorderBrush" Color="#7A0A84FF"/>
         <SolidColorBrush x:Key="DsAccentBrush" Color="#FF0A84FF"/>
+        <SolidColorBrush x:Key="DsPillAccentBorderBrush" Color="#66FFFFFF"/>
+        <SolidColorBrush x:Key="DsPillGlassSurfaceBrush" Color="#5912141A"/>
+        <SolidColorBrush x:Key="DsPillGlassBorderBrush" Color="#3AFFFFFF"/>
         <SolidColorBrush x:Key="DsAccentTintBrush" Color="#330A84FF"/>
         <SolidColorBrush x:Key="DsPrimaryTextBrush" Color="#FAFCFF"/>
         <SolidColorBrush x:Key="DsSecondaryTextBrush" Color="#B8E6ECF5"/>
@@ -360,7 +357,7 @@
         <!-- Collapsed Pill State -->
         <Border x:Name="CollapsedPillRoot"
                 Background="{DynamicResource DsAccentBrush}"
-                BorderBrush="#66FFFFFF"
+                BorderBrush="{DynamicResource DsPillAccentBorderBrush}"
                 BorderThickness="1"
                 CornerRadius="4"
                 Visibility="Collapsed"

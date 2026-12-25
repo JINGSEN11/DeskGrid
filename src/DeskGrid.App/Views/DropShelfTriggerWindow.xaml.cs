@@ -75,6 +75,9 @@ public partial class DropShelfTriggerWindow : Window
     private void ApplyPlacement(DisplayMonitorInfo monitor, ShelfEdge edge)
     {
         var placement = DropShelfLayoutCalculator.CalculateTriggerPlacement(monitor, edge);
+        Width = DropShelfLayoutCalculator.DefaultTriggerWidthDip;
+        Height = Math.Max(40.0, placement.PhysicalHeight / monitor.SafeDpiScaleY);
+
         var moved = DisplayMonitorService.MoveAndResizeWindowPhysical(
             this,
             placement.PhysicalLeft,
@@ -87,8 +90,6 @@ public partial class DropShelfTriggerWindow : Window
         {
             Left = placement.DipLeft;
             Top = placement.DipTop;
-            Width = DropShelfLayoutCalculator.DefaultTriggerWidthDip;
-            Height = Math.Max(40.0, placement.PhysicalHeight / monitor.SafeDpiScaleY);
         }
     }
 

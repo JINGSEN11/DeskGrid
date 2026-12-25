@@ -22,4 +22,27 @@ public static class DropShelfEdgeResolverTests
         AssertEx.Equal(ShelfEdge.Right, DropShelfService.ResolveShelfEdge(DropShelfPreferredEdge.Right, DockEdge.Right));
         AssertEx.Equal(ShelfEdge.Right, DropShelfService.ResolveShelfEdge(DropShelfPreferredEdge.Right, DockEdge.Left));
     }
+
+    [TestFact]
+    public static void DropShelfSettings_GlassPillStyleDefaultsOffAndPersists()
+    {
+        AssertEx.False(new DropShelfSettings().UseGlassPillStyle);
+
+        var tempDir = Path.Combine(Path.GetTempPath(), "DeskGridTests_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var svc = new ConfigService(tempDir);
+            var config = new AppConfig();
+            config.DropShelf.UseGlassPillStyle = true;
+            svc.Save(config);
+
+            var reloaded = svc.LoadOrCreate(() => new AppConfig());
+            AssertEx.True(reloaded.DropShelf.UseGlassPillStyle);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
 }
