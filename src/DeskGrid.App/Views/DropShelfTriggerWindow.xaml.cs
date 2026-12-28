@@ -12,6 +12,7 @@ public partial class DropShelfTriggerWindow : Window
     private readonly Action? _onDragEnded;
     private ShelfEdge _currentEdge = ShelfEdge.Right;
     private DisplayMonitorInfo? _currentMonitor;
+    private double _verticalAnchorRatio = DropShelfSettings.DefaultVerticalAnchor;
     private bool _isDragActive;
 
     public bool IsDragActive => _isDragActive;
@@ -44,10 +45,11 @@ public partial class DropShelfTriggerWindow : Window
         DesktopHostService.DetachNoActivateMessageHook(this);
     }
 
-    public void UpdatePlacement(DisplayMonitorInfo monitor, ShelfEdge edge)
+    public void UpdatePlacement(DisplayMonitorInfo monitor, ShelfEdge edge, double verticalAnchorRatio = DropShelfSettings.DefaultVerticalAnchor)
     {
         _currentMonitor = monitor;
         _currentEdge = edge;
+        _verticalAnchorRatio = DropShelfLayoutCalculator.ClampAnchorRatio(verticalAnchorRatio);
         ApplyPlacement(monitor, edge);
     }
 
@@ -74,7 +76,10 @@ public partial class DropShelfTriggerWindow : Window
 
     private void ApplyPlacement(DisplayMonitorInfo monitor, ShelfEdge edge)
     {
-        var placement = DropShelfLayoutCalculator.CalculateTriggerPlacement(monitor, edge);
+        var placement = DropShelfLayoutCalculator.CalculateTriggerPlacement(monitor, edge, verticalAnchorRatio: _verticalAnchorRatio);
+        Width = DropShelfLayoutCalculator.DefaultTriggerWidthDip;
+        Height = Math.Max(40.0, placement.PhysicalHeight / monitor.SafeDpiScaleY);
+
         var moved = DisplayMonitorService.MoveAndResizeWindowPhysical(
             this,
             placement.PhysicalLeft,
@@ -87,8 +92,6 @@ public partial class DropShelfTriggerWindow : Window
         {
             Left = placement.DipLeft;
             Top = placement.DipTop;
-            Width = DropShelfLayoutCalculator.DefaultTriggerWidthDip;
-            Height = Math.Max(40.0, placement.PhysicalHeight / monitor.SafeDpiScaleY);
         }
     }
 

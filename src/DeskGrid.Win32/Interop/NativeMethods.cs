@@ -54,6 +54,7 @@ internal static partial class NativeMethods
     public const uint WM_CLOSE = 0x0010;
     public const uint WM_SETTINGCHANGE = 0x001A;
     public const uint WM_MOUSEACTIVATE = 0x0021;
+    public const uint WM_GETMINMAXINFO = 0x0024;
     public const int MA_NOACTIVATE = 3;
     public const uint WM_WINDOWPOSCHANGING = 0x0046;
     public const uint WM_GETICON = 0x007F;
@@ -220,6 +221,16 @@ internal static partial class NativeMethods
     {
         public int X;
         public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MINMAXINFO
+    {
+        public POINT ptReserved;
+        public POINT ptMaxSize;
+        public POINT ptMaxPosition;
+        public POINT ptMinTrackSize;
+        public POINT ptMaxTrackSize;
     }
 
     [StructLayout(LayoutKind.Sequential)]

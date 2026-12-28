@@ -321,6 +321,9 @@ public sealed class ConfigService
             config.DropShelf.AutoCollapseDelayMs,
             DropShelfSettings.MinAutoCollapseDelayMs,
             DropShelfSettings.MaxAutoCollapseDelayMs);
+        config.DropShelf.VerticalAnchor = double.IsFinite(config.DropShelf.VerticalAnchor)
+            ? Math.Clamp(config.DropShelf.VerticalAnchor, DropShelfSettings.MinVerticalAnchor, DropShelfSettings.MaxVerticalAnchor)
+            : DropShelfSettings.DefaultVerticalAnchor;
         config.DropShelf.PinnedPaths ??= [];
         var seenPinnedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var cleanPinnedPaths = new List<string>(config.DropShelf.PinnedPaths.Count);

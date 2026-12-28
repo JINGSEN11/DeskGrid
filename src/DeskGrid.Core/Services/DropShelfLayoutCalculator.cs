@@ -14,7 +14,8 @@ public static class DropShelfLayoutCalculator
         DisplayMonitorInfo monitor,
         ShelfEdge edge,
         double triggerWidthDip = DefaultTriggerWidthDip,
-        double heightRatio = DefaultTriggerHeightRatio)
+        double heightRatio = DefaultTriggerHeightRatio,
+        double verticalAnchorRatio = DropShelfSettings.DefaultVerticalAnchor)
     {
         ArgumentNullException.ThrowIfNull(monitor);
 
@@ -35,7 +36,9 @@ public static class DropShelfLayoutCalculator
         var physLeft = edge == ShelfEdge.Left
             ? work.Left
             : work.Right - physW;
-        var physTop = work.Top + (int)Math.Round((work.Height - physH) / 2.0);
+        var anchorRatio = ClampAnchorRatio(verticalAnchorRatio);
+        var anchorCenterY = work.Top + work.Height * anchorRatio;
+        var physTop = (int)Math.Round(anchorCenterY - physH / 2.0);
 
         var maxLeft = Math.Max(work.Left, work.Right - physW);
         var maxTop = Math.Max(work.Top, work.Bottom - physH);
@@ -57,7 +60,8 @@ public static class DropShelfLayoutCalculator
         double widthDip,
         double heightDip,
         double edgeMarginDip = 0.0,
-        double verticalMarginDip = 12.0)
+        double verticalMarginDip = 12.0,
+        double verticalAnchorRatio = DropShelfSettings.DefaultVerticalAnchor)
     {
         ArgumentNullException.ThrowIfNull(monitor);
 
@@ -79,7 +83,9 @@ public static class DropShelfLayoutCalculator
         var physLeft = edge == ShelfEdge.Left
             ? work.Left + safeEdgeMarginPx
             : work.Right - physW - safeEdgeMarginPx;
-        var physTop = work.Top + (int)Math.Round((work.Height - physH) / 2.0);
+        var anchorRatio = ClampAnchorRatio(verticalAnchorRatio);
+        var anchorCenterY = work.Top + work.Height * anchorRatio;
+        var physTop = (int)Math.Round(anchorCenterY - physH / 2.0);
 
         var minLeft = work.Left;
         var maxLeft = Math.Max(work.Left, work.Right - physW);
@@ -97,6 +103,11 @@ public static class DropShelfLayoutCalculator
             DipLeft: Math.Round(physLeft / dpiX, 2),
             DipTop: Math.Round(physTop / dpiY, 2));
     }
+
+    public static double ClampAnchorRatio(double verticalAnchorRatio) =>
+        double.IsFinite(verticalAnchorRatio)
+            ? Math.Clamp(verticalAnchorRatio, DropShelfSettings.MinVerticalAnchor, DropShelfSettings.MaxVerticalAnchor)
+            : DropShelfSettings.DefaultVerticalAnchor;
 
     private static PhysicalRect ResolveWorkArea(DisplayMonitorInfo monitor) =>
         monitor.WorkingAreaPx.Width > 0 && monitor.WorkingAreaPx.Height > 0

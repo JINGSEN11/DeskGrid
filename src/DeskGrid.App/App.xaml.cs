@@ -1901,6 +1901,7 @@ public partial class App : Application
         {
             _dropShelfWindow = new DropShelfWindow(_dropShelfService, _shellService, _config.DropShelf);
             _dropShelfWindow.VisualStateChanged += OnDropShelfVisualStateChanged;
+            _dropShelfWindow.VerticalAnchorCommitted += OnDropShelfVerticalAnchorCommitted;
         }
         else
         {
@@ -1937,6 +1938,17 @@ public partial class App : Application
         SyncDropShelfTriggerVisibility();
     }
 
+    private void OnDropShelfVerticalAnchorCommitted(object? sender, double anchor)
+    {
+        if (_config is null || _configService is null)
+            return;
+
+        _config.DropShelf ??= new DropShelfSettings();
+        _config.DropShelf.VerticalAnchor = DropShelfLayoutCalculator.ClampAnchorRatio(anchor);
+        _configService.Save(_config);
+        SyncDropShelfState();
+    }
+
     private void SyncDropShelfTriggerVisibility()
     {
         if (_config is null || _dropShelfTriggerWindow is null || _dropShelfWindow is null)
@@ -1958,11 +1970,12 @@ public partial class App : Application
         _config.DropShelf ??= new DropShelfSettings();
         var monitor = DisplayMonitorService.GetPrimaryMonitor();
         var edge = DropShelfService.ResolveShelfEdge(_config.DropShelf.PreferredEdge, _config.Dock.DockEdge);
+        var verticalAnchor = DropShelfLayoutCalculator.ClampAnchorRatio(_config.DropShelf.VerticalAnchor);
 
-        _dropShelfTriggerWindow.UpdatePlacement(monitor, edge);
+        _dropShelfTriggerWindow.UpdatePlacement(monitor, edge, verticalAnchor);
 
         _dropShelfWindow.ApplyTheme(_config.Appearance.Theme);
-        _dropShelfWindow.UpdatePlacement(monitor, edge);
+        _dropShelfWindow.UpdatePlacement(monitor, edge, verticalAnchor);
         _dropShelfWindow.RefreshStateFromSettings();
 
         SyncDropShelfTriggerVisibility();
@@ -2495,6 +2508,10 @@ public partial class App : Application
 
             try { _dropShelfTriggerWindow?.Close(); } catch { }
             _dropShelfTriggerWindow = null;
+            if (_dropShelfWindow is not null)
+            {
+                try { _dropShelfWindow.VerticalAnchorCommitted -= OnDropShelfVerticalAnchorCommitted; } catch { }
+            }
             try { _dropShelfWindow?.Close(); } catch { }
             _dropShelfWindow = null;
             if (_dropShelfService is not null)

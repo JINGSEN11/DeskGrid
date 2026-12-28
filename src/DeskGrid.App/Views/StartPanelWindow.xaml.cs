@@ -54,6 +54,11 @@ public partial class StartPanelWindow : Window
         public required Brush ToastUndo { get; init; }
     }
 
+    // Layered fallback (Windows 10 / no DWM system backdrop) has no real blur behind it,
+    // so use slightly denser theme tints that approximate the acrylic look.
+    private static readonly Brush LayeredDarkSurfaceBrush = CreateFrozenBrush(Color.FromArgb(0xC8, 0x14, 0x18, 0x22));
+    private static readonly Brush LayeredLightSurfaceBrush = CreateFrozenBrush(Color.FromArgb(0xCC, 0xF5, 0xF7, 0xFC));
+
     private static readonly ThemeBrushSet DarkBrushSet = new()
     {
         Surface = CreateFrozenBrush(Color.FromArgb(0x1A, 0x14, 0x18, 0x22)),
@@ -451,6 +456,8 @@ public partial class StartPanelWindow : Window
 
     private static double TileHeightForIcon(double iconDip) => iconDip + 40.0;
 
+    private readonly bool _useLayeredRoundedChrome;
+
     public StartPanelWindow(
         AppConfig config,
         StartMenuManager startMenuManager,
@@ -472,7 +479,32 @@ public partial class StartPanelWindow : Window
         _requestMemoryTrim = requestMemoryTrim;
         _pinToDock = pinToDock;
 
+        // Win11 22H2+ keeps native DWM Acrylic + system rounded corners via WindowChrome.
+        // Older systems (Win10) use a layered transparent window with a self-drawn rounded
+        // surface instead, avoiding the SCA-acrylic/WindowChrome first-frame black-window race.
+        _useLayeredRoundedChrome = !DwmBackdropService.SupportsSystemBackdrop;
+
         InitializeComponent();
+
+        if (_useLayeredRoundedChrome)
+        {
+            WindowStyle = WindowStyle.None;
+            AllowsTransparency = true;
+            Background = Brushes.Transparent;
+        }
+        else
+        {
+            WindowStyle = WindowStyle.SingleBorderWindow;
+            WindowChrome.SetWindowChrome(this, new WindowChrome
+            {
+                CaptionHeight = 0,
+                CornerRadius = new CornerRadius(0),
+                GlassFrameThickness = new Thickness(-1),
+                ResizeBorderThickness = new Thickness(0),
+                UseAeroCaptionButtons = false
+            });
+        }
+
         ApplyThemeResources();
 
         SourceInitialized += OnSourceInitialized;
@@ -690,6 +722,9 @@ public partial class StartPanelWindow : Window
 
     private void ApplyDwmAcrylicChrome()
     {
+        if (_useLayeredRoundedChrome)
+            return;
+
         var hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd == 0)
             return;
@@ -712,7 +747,9 @@ public partial class StartPanelWindow : Window
         _lastAppliedDarkTheme = dark;
         var palette = dark ? DarkBrushSet : LightBrushSet;
 
-        Resources["SpSurfaceBrush"] = palette.Surface;
+        Resources["SpSurfaceBrush"] = _useLayeredRoundedChrome
+            ? (dark ? LayeredDarkSurfaceBrush : LayeredLightSurfaceBrush)
+            : palette.Surface;
         Resources["SpBorderBrush"] = palette.Border;
         Resources["SpCardBrush"] = palette.Card;
         Resources["SpCardHoverBrush"] = palette.CardHover;

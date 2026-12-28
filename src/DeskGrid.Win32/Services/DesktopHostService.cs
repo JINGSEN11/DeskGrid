@@ -307,6 +307,23 @@ public sealed class DesktopHostService : IDisposable
             return NativeMethods.MA_NOACTIVATE;
         }
 
+        if (msg == NativeMethods.WM_GETMINMAXINFO && lParam != 0)
+        {
+            // Borderless tool windows (Drop Shelf pill/trigger) resize far below the system's
+            // minimum tracking size; without this, tiny widths near the left screen edge get
+            // clamped to the default minimum window width and appear thick/large.
+            var info = Marshal.PtrToStructure<NativeMethods.MINMAXINFO>(lParam);
+            info.ptMinTrackSize.X = 1;
+            info.ptMinTrackSize.Y = 1;
+            if (info.ptMaxTrackSize.X <= 0)
+                info.ptMaxTrackSize.X = 32767;
+            if (info.ptMaxTrackSize.Y <= 0)
+                info.ptMaxTrackSize.Y = 32767;
+            Marshal.StructureToPtr(info, lParam, false);
+            handled = true;
+            return 0;
+        }
+
         return 0;
     }
 

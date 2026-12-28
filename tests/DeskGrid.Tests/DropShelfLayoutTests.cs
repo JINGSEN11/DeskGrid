@@ -82,6 +82,60 @@ public static class DropShelfLayoutTests
     }
 
     [TestFact]
+    public static void CalculateShelfPlacement_HonorsVerticalAnchorAndClampsAtEdges()
+    {
+        var monitor = new DisplayMonitorInfo(
+            DeviceName: "DISPLAY1",
+            Handle: 1,
+            IsPrimary: true,
+            BoundsPx: new PhysicalRect(0, 0, 2560, 1440),
+            WorkingAreaPx: new PhysicalRect(0, 0, 2560, 1368),
+            DpiScaleX: 1.5,
+            DpiScaleY: 1.5);
+
+        // 240x320 DIP -> 360x480 px; work height 1368; anchor 0.25 -> center 342 -> top 102
+        var quarter = DropShelfLayoutCalculator.CalculateShelfPlacement(
+            monitor, ShelfEdge.Right, 240, 320, edgeMarginDip: 4, verticalAnchorRatio: 0.25);
+        AssertEx.Equal(102, quarter.PhysicalTop);
+
+        // Anchor clamping at top/bottom keeps the shelf inside the work area (with 12 DIP margin).
+        var top = DropShelfLayoutCalculator.CalculateShelfPlacement(
+            monitor, ShelfEdge.Left, 240, 320, edgeMarginDip: 4, verticalAnchorRatio: -1.0);
+        AssertEx.Equal(18, top.PhysicalTop);
+
+        var bottom = DropShelfLayoutCalculator.CalculateShelfPlacement(
+            monitor, ShelfEdge.Right, 240, 320, edgeMarginDip: 4, verticalAnchorRatio: 2.0);
+        AssertEx.Equal(1368 - 480 - 18, bottom.PhysicalTop);
+    }
+
+    [TestFact]
+    public static void CalculateTriggerPlacement_FollowsVerticalAnchor()
+    {
+        var monitor = new DisplayMonitorInfo(
+            DeviceName: "DISPLAY1",
+            Handle: 1,
+            IsPrimary: true,
+            BoundsPx: new PhysicalRect(0, 0, 2560, 1440),
+            WorkingAreaPx: new PhysicalRect(0, 0, 2560, 1368),
+            DpiScaleX: 1.0,
+            DpiScaleY: 1.0);
+
+        var centered = DropShelfLayoutCalculator.CalculateTriggerPlacement(monitor, ShelfEdge.Left, verticalAnchorRatio: 0.5);
+        AssertEx.Equal(0, centered.PhysicalLeft);
+        AssertEx.Equal((int)Math.Round(1368 * 0.5 - centered.PhysicalHeight / 2.0), centered.PhysicalTop);
+
+        var lower = DropShelfLayoutCalculator.CalculateTriggerPlacement(
+            monitor, ShelfEdge.Right, heightRatio: 0.25, verticalAnchorRatio: 0.75);
+        var expectedCenter = 1368 * 0.75;
+        AssertEx.Equal((int)Math.Round(expectedCenter - lower.PhysicalHeight / 2.0), lower.PhysicalTop);
+        AssertEx.Equal(2560, lower.PhysicalLeft + lower.PhysicalWidth);
+
+        // A tall trigger near the bottom is clamped inside the work area.
+        var clamped = DropShelfLayoutCalculator.CalculateTriggerPlacement(monitor, ShelfEdge.Left, verticalAnchorRatio: 1.0);
+        AssertEx.Equal(1368 - clamped.PhysicalHeight, clamped.PhysicalTop);
+    }
+
+    [TestFact]
     public static void CalculateShelfPlacement_ClampsOversizedHeightToWorkArea()
     {
         var smallMonitor = new DisplayMonitorInfo(
