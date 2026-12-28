@@ -722,12 +722,15 @@ public partial class StartPanelWindow : Window
 
     private void ApplyDwmAcrylicChrome()
     {
-        if (_useLayeredRoundedChrome)
-            return;
-
         var hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd == 0)
             return;
+
+        if (_useLayeredRoundedChrome)
+        {
+            DwmBackdropService.ApplyLayeredPopupToolWindowStyle(hwnd);
+            return;
+        }
 
         if (HwndSource.FromHwnd(hwnd) is { CompositionTarget: not null } source)
             source.CompositionTarget.BackgroundColor = Colors.Transparent;

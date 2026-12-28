@@ -206,7 +206,7 @@
                                 Orientation="Horizontal"
                                 VerticalAlignment="Center"
                                 Background="Transparent"
-                                Cursor="SizeAll"
+                                Cursor="SizeNS"
                                 ToolTip="按住标题可上下拖动调整位置"
                                 PreviewMouseLeftButtonDown="OnTitleDragMouseDown"
                                 PreviewMouseMove="OnTitleDragMouseMove"

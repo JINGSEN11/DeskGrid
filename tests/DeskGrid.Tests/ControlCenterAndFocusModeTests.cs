@@ -969,4 +969,18 @@ public sealed class ControlCenterAndFocusModeTests
         AssertEx.True((updated & NativeMethods.WS_EX_TOPMOST) != 0, "Unrelated extended styles such as WS_EX_TOPMOST must be preserved.");
         AssertEx.Equal(updated, DwmBackdropService.ComputeAcrylicPopupExStyle(updated), "ComputeAcrylicPopupExStyle must be idempotent.");
     }
+
+    [TestFact]
+    public void DwmBackdropService_ComputeLayeredPopupExStyle_SetsToolWindowClearsAppWindowAndPreservesLayered()
+    {
+        var initial = (nint)(NativeMethods.WS_EX_TOPMOST | NativeMethods.WS_EX_APPWINDOW | NativeMethods.WS_EX_LAYERED);
+        var updated = DwmBackdropService.ComputeLayeredPopupExStyle(initial);
+
+        AssertEx.True((updated & NativeMethods.WS_EX_TOOLWINDOW) != 0, "Layered Win10 Start panel must set WS_EX_TOOLWINDOW so it stays out of Alt+Tab.");
+        AssertEx.True((updated & NativeMethods.WS_EX_APPWINDOW) == 0, "Layered Win10 Start panel must clear WS_EX_APPWINDOW.");
+        AssertEx.True((updated & NativeMethods.WS_EX_LAYERED) != 0, "Layered popup must preserve WS_EX_LAYERED for AllowsTransparency=True.");
+        AssertEx.True((updated & NativeMethods.WS_EX_NOACTIVATE) == 0, "Start panel must not set WS_EX_NOACTIVATE so SearchBox can focus.");
+        AssertEx.True((updated & NativeMethods.WS_EX_TOPMOST) != 0, "Unrelated extended styles such as WS_EX_TOPMOST must be preserved.");
+        AssertEx.Equal(updated, DwmBackdropService.ComputeLayeredPopupExStyle(updated), "ComputeLayeredPopupExStyle must be idempotent.");
+    }
 }

@@ -68,6 +68,40 @@ public static class DwmBackdropService
         & ~NativeMethods.WS_EX_LAYERED;
 
     /// <summary>
+    /// Computes the extended window style for borderless layered popup windows (e.g. Win10 / Win11 21H2
+    /// Start panel fallback): adds WS_EX_TOOLWINDOW and strips WS_EX_APPWINDOW so the popup stays out
+    /// of Alt+Tab while preserving WS_EX_LAYERED and normal activation (no WS_EX_NOACTIVATE).
+    /// </summary>
+    internal static nint ComputeLayeredPopupExStyle(nint currentExStyle) =>
+        (currentExStyle | NativeMethods.WS_EX_TOOLWINDOW)
+        & ~NativeMethods.WS_EX_APPWINDOW;
+
+    /// <summary>
+    /// Applies WS_EX_TOOLWINDOW (and strips WS_EX_APPWINDOW) to a layered transparent popup window
+    /// without clearing WS_EX_LAYERED or blocking activation.
+    /// </summary>
+    public static void ApplyLayeredPopupToolWindowStyle(nint hwnd)
+    {
+        if (hwnd == 0) return;
+
+        var exStyle = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE);
+        var updatedExStyle = ComputeLayeredPopupExStyle(exStyle);
+        if (updatedExStyle != exStyle)
+        {
+            NativeMethods.SetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE, updatedExStyle);
+            NativeMethods.SetWindowPos(
+                hwnd,
+                0,
+                0,
+                0,
+                0,
+                0,
+                NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER |
+                NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_FRAMECHANGED);
+        }
+    }
+
+    /// <summary>
     /// Configures a borderless Win11 floating popup window with native DWM Acrylic
     /// (DWMSBT_TRANSIENTWINDOW = 3), Win11 rounded corners (DWMWCP_ROUND = 2),
     /// and full-window client glass frame extension.
